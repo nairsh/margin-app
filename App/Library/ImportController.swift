@@ -32,6 +32,8 @@ extension UTType {
     /// They may exist nowhere else, so the report offers to try again; closing it lets them go.
     private var failedItems: [Item] = []
     var canRetry: Bool { !failedItems.isEmpty }
+    /// Protected PDFs of this import, by their place in the results: the report asks for their password.
+    @ObservationIgnored private var locked: [Int: Item] = [:]
     private func keep(_ item: Item) {
         if item.url.map(PickedFile.isInboxCopy) ?? true { failedItems.append(item) }
     }
@@ -51,8 +53,37 @@ extension UTType {
         if batch?.finished == false { hidden = true }
         if batch?.finished == true {
             batch = nil
-            for url in failedItems.compactMap(\.url) { PickedFile.discardInboxCopy(url) }
+            for url in (failedItems + locked.values).compactMap(\.url) { PickedFile.discardInboxCopy(url) }
             failedItems = []
+            locked = [:]
+        }
+    }
+
+    /// The password for a protected PDF of the report. The only file asked for opens, like any other import of one.
+    func unlock(_ index: Int, password: String) async {
+        guard let session, let item = locked[index], let url = item.url, let started = batch?.started, batch?.unlocking == nil else { return }
+        batch?.unlocking = index
+        let result: LibraryImport.Result
+        var imported: UUID?
+        do {
+            imported = try await PickedFile.withAccess(to: url) {
+                let copy = try await UnlockedPDF.write(url, password: password)
+                defer { try? FileManager.default.removeItem(at: copy) }
+                return try await session.library.importPDF(at: copy, title: url.deletingPathExtension().lastPathComponent, folderID: item.folder).id
+            }
+            result = .warning("Imported without its password. Your own file is still protected.")
+        } catch PDFError.passwordProtected { result = .locked(wrongPassword: true) }
+        catch { result = .failed(error.localizedDescription) }
+        guard batch?.started == started else { return }
+        batch?.unlocking = nil
+        batch?.results[index] = result
+        if case .locked = result { return }
+        locked[index] = nil
+        guard let imported else { return keep(item) }
+        PickedFile.discardInboxCopy(url)
+        if batch?.names.count == 1 {
+            dismissReport()
+            session.open(imported)?.notice = EditorNotice(text: "This copy has no password. Your own file is still protected.")
         }
     }
 
@@ -96,6 +127,8 @@ extension UTType {
             return
         }
         hidden = false
+        locked.values.forEach(keep)   // of a report that is still open
+        locked = [:]
         batch = LibraryImport(names: names, folderID: folder, destination: session.library.folderPathText(to: folder) ?? "Home")
         let opensBenchmark = TestHooks.current.pdfPages == 500
         showsReport = !opensBenchmark && !opensWhenDone
@@ -128,9 +161,11 @@ extension UTType {
                     }
                     #endif
                 } catch is CancellationError { break }
+                catch PDFError.passwordProtected { batch?.results.append(.locked(wrongPassword: false)) }
                 catch { batch?.results.append(.failed(item.url.map(Self.isFolder) == true ? TransferMessage.importError(error) : error.localizedDescription)) }
                 batch?.pageProgress = nil
-                if batch?.results.last?.kind == .failed { keep(item) } else { item.url.map(PickedFile.discardInboxCopy) }
+                if case .locked = batch?.results.last { locked[(batch?.results.count ?? 1) - 1] = item }
+                else if batch?.results.last?.kind == .failed { keep(item) } else { item.url.map(PickedFile.discardInboxCopy) }
                 queue.removeFirst()
             }
             if Task.isCancelled { queue.forEach(keep) }   // the one that was stopped, and those behind it

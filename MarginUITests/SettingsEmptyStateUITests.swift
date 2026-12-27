@@ -35,14 +35,18 @@ final class SettingsEmptyStateUITests: XCTestCase {
     func testCustomizeSidebarAndInlineDocuments() {
         useLandscape()
         let app = launch(demo: true)
-        // Recents opens in place.
-        let recents = app.buttons["sidebarRecents"]
-        XCTAssertTrue(recents.appears(timeout: 10))
+        // Recents lists its documents in the sidebar; See All opens the page.
+        let inline = app.element("sidebar_recents_Welcome to Margin"), home = app.buttons["libraryHomeButton"]
+        XCTAssertTrue(inline.appears(timeout: 10))
+        XCTAssertTrue(app.staticTexts["No favorites yet"].exists)
         shot("sidebar before", app)
-        let inline = app.element("sidebar_recents_Welcome to Margin")
-        XCTAssertFalse(inline.exists)
-        recents.point(0.94, 0.5).tap()   // its chevron
-        XCTAssertTrue(inline.appears(timeout: 5))
+        let recents = app.buttons["sidebarRecents"]
+        recents.tap()
+        XCTAssertTrue(wait("isSelected == true", recents))
+        home.tap()
+        XCTAssertTrue(wait("isSelected == true", home))
+        // The Customize button is on Home's line and doesn't open Home.
+        XCTAssertEqual(app.buttons["customizeSidebarButton"].frame.midY, home.frame.midY, accuracy: 4)
         // Hide Favorites: it moves under More.
         app.buttons["customizeSidebarButton"].tap()
         let toggle = app.switches["sidebarItem_favorites"]
@@ -60,7 +64,7 @@ final class SettingsEmptyStateUITests: XCTestCase {
         shot("sidebar with More open", app)
         relaunch(app)
         XCTAssertTrue(more.appears(timeout: 15), "remembered")
-        XCTAssertTrue(inline.exists, "Recents is still open")
+        XCTAssertTrue(inline.exists, "Recents still lists its documents")
         app.buttons["sidebarAddFolder"].tap()
         XCTAssertTrue(app.textFields["folderNameField"].appears(timeout: 5))
     }

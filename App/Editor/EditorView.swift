@@ -25,6 +25,9 @@ struct EditorView: View {
     }
     @State var renaming = false
     @State var insertPDF = false
+    @State private var lockedPDF: LockedPDF?
+    /// A protected PDF picked for this notebook, and the page it goes after.
+    private struct LockedPDF { let url: URL, after: UUID? }
     @State var scanning = false
     @State var imageMenu = false
     @State private var imageFile = false
@@ -415,9 +418,23 @@ struct EditorView: View {
             .environment(\.toolbarLayout, $toolbarLayout)
             .microphoneDeniedAlert(editor.audio)
             .fileImporter(isPresented: $insertPDF, allowedContentTypes: [.pdf], allowsMultipleSelection: false) { result in
+                let after = currentPageID
                 insertPages {
                     guard let url = try result.get().first else { return nil }
-                    return try await PickedFile.withAccess(to: url) { try await document.preparePDF(at: url) }
+                    do { return try await PickedFile.withAccess(to: url) { try await document.preparePDF(at: url) } }
+                    catch PDFError.passwordProtected { lockedPDF = LockedPDF(url: url, after: after); return nil }
+                }
+            }
+            .pdfPasswordAlert($lockedPDF, name: \.url.lastPathComponent) { file, password in
+                insertPages(after: file.after) {
+                    do {
+                        let copy = try await UnlockedPDF.write(file.url, password: password)
+                        defer { try? FileManager.default.removeItem(at: copy) }
+                        return try await document.preparePDF(at: copy)
+                    } catch PDFError.passwordProtected {
+                        editor.errorMessage = "That password didn’t open “\(file.url.lastPathComponent)”."
+                        return nil
+                    }
                 }
             }
             .documentScanner(isPresented: $scanning, failed: { editor.errorMessage = $0 }) { scan in
@@ -940,7 +957,7 @@ struct EditorView: View {
                 .overlay(alignment: pageDirection == .vertical ? .bottom : .trailing) { PagePullHint(pull: pull, direction: pageDirection).padding(20) }
                 #endif
                 // "Page deleted" · Undo, floating above the bottom of the canvas.
-                .mToast(inWorkspace ? editor.noticeToast(undo: "noticeUndoButton", "editorNotice") : nil, bottom: 72) { editor.notice = nil }
+                .mToast(inWorkspace ? editor.noticeToast(undo: "noticeUndoButton", "editorNotice") : nil, bottom: noticeBottom) { editor.notice = nil }
                 .onChange(of: zoom) { _, _ in pulseZoomCapsule() }
                 #if os(iOS)
                 .gesture(PagePinch { pinched(spread: $0, at: $1, size: geometry.size) } ended: { endPinch(size: geometry.size) })
@@ -1044,6 +1061,10 @@ struct EditorView: View {
         }
     }
 
+    private var stripBottom: CGFloat { MPlatformMetrics.current.isMac ? 52 : 5 }
+    /// Above the page strip while it is open: a notice without Undo stays until it is closed, and lay over the thumbnails.
+    private var noticeBottom: CGFloat { showStrip && !compact ? stripBottom + PageStrip.height + 12 : 72 }
+
     /// N4a: the strip floats above the bottom of the canvas; a tap outside it closes it (like a popover).
     @ViewBuilder private var pageStripLayer: some View {
         if showStrip && !compact {
@@ -1059,7 +1080,7 @@ struct EditorView: View {
                               setStrip(false)
                               pendingDeletePage = id
                           }, goToPage: stripJumpAction)
-                    .padding(.bottom, MPlatformMetrics.current.isMac ? 52 : 5)
+                    .padding(.bottom, stripBottom)
                     .transition(DS.motion.slide(.bottom))
             }
             #if os(macOS)

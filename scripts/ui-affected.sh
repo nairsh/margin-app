@@ -70,6 +70,7 @@ App/Debug/TestProbes.swift                                  AccessibilitySizesUI
 App/WindowErrors.swift                                      SMOKE SheetErrorsUITests SelectionKeysUITests
 App/Platform/PageGlide.swift                                GlideInkUITests FocusModeUITests
 App/Platform/PencilGestures.swift                           ToolPopoverUITests
+App/Platform/UnlockedPDF.swift                              PDFSearchUITests
 App/Platform/PDFTextLines.swift                             ToolPopoverUITests
 App/Platform/TextFocus.swift                                SelectionKeysUITests FindInDocumentUITests LassoUITests
 App/Platform/StrokeGesture.swift|App/Platform/PlatformCanvas.swift|App/Platform/CanvasLayers.swift  SMOKE GlideInkUITests ShapesUITests EditorBasicsUITests ZoomRotateUITests PageRenderingUITests

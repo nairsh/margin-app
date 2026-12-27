@@ -13,7 +13,8 @@ enum PDFFixture {
     static func make() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appending(path: "Orchard.pdf")
         var box = CGRect(x: 0, y: 0, width: 612, height: 792)
-        guard let context = CGContext(url as CFURL, mediaBox: &box, nil) else { throw CocoaError(.fileWriteUnknown) }
+        let password = TestHooks.current.lockedPDF ? [kCGPDFContextUserPassword: "orchard", kCGPDFContextOwnerPassword: "orchard"] as CFDictionary : nil
+        guard let context = CGContext(url as CFURL, mediaBox: &box, password) else { throw CocoaError(.fileWriteUnknown) }
         let font = CTFontCreateWithName("Helvetica" as CFString, 28, nil)
         for page in 1...TestHooks.current.pdfPages {
             context.beginPDFPage(nil)

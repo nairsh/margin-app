@@ -4,19 +4,24 @@ import SwiftUI
 struct LibraryImport {
     enum Result {
         case imported, warning(String), failed(String)
+        /// A PDF that opens only with a password; the report asks for it.
+        case locked(wrongPassword: Bool)
 
         var detail: String? {
             switch self {
             case .imported: nil
             case .warning(let detail), .failed(let detail): detail
+            case .locked(let wrong): wrong ? "That password didn’t open this PDF. Try again." : "This PDF opens only with its password."
             }
         }
+
+        var isLocked: Bool { if case .locked = self { true } else { false } }
 
         var kind: Kind {
             switch self {
             case .imported: .imported
             case .warning: .warning
-            case .failed: .failed
+            case .failed, .locked: .failed
             }
         }
     }
@@ -58,6 +63,8 @@ struct LibraryImport {
     var pageProgress: (done: Int, total: Int)?
     var finished = false
     var cancelled = false
+    /// The protected PDF that is being opened with its password now.
+    var unlocking: Int?
 
     var progressFraction: Double {
         let active = pageProgress.map { Double($0.done) / Double(max(1, $0.total)) } ?? 0
@@ -73,6 +80,7 @@ struct LibraryImport {
         if finished {
             return switch failures {
             case 0: "Import finished"
+            case names.count where results.allSatisfy(\.isLocked): names.count == 1 ? "This PDF needs its password" : "These PDFs need their passwords"
             case names.count: "Import failed"
             default: "\(names.count - failures) of \(names.count) files imported"
             }
@@ -89,6 +97,9 @@ struct ImportReportSheet: View {
     let showInLibrary: () -> Void
     /// Set when something that may exist nowhere else (a scan) isn't in the library.
     var retry: (() -> Void)?
+    /// The place of a protected PDF in the results, and the password for it.
+    let unlock: (Int, String) -> Void
+    @State private var asking: Int?
     @State private var rowsHeight: CGFloat?
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -164,11 +175,12 @@ struct ImportReportSheet: View {
                 Spacer(minLength: 0)
                 Button(batch.finished ? "Done" : "Cancel", action: batch.finished ? close : cancel)
                     .buttonStyle(.mPlain)
+                    .disabled(batch.unlocking != nil)
                     .accessibilityIdentifier(batch.finished ? "importDone" : "cancelImportButton")
                 if batch.finished, let retry {
-                    Button("Try Again", action: retry).buttonStyle(.mPrimary).accessibilityIdentifier("importRetry")
+                    Button("Try Again", action: retry).buttonStyle(.mPrimary).disabled(batch.unlocking != nil).accessibilityIdentifier("importRetry")
                 } else if batch.finished {
-                    Button("Show in Library", action: showInLibrary).buttonStyle(.mPrimary)
+                    Button("Show in Library", action: showInLibrary).buttonStyle(.mPrimary).disabled(batch.unlocking != nil)
                         .accessibilityIdentifier("importShowInLibrary")
                 } else {
                     Button("Hide", action: close).buttonStyle(.mSecondary)
@@ -180,6 +192,7 @@ struct ImportReportSheet: View {
         // A container, so the id doesn't replace the ids of the rows and buttons inside.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("importReportSheet")
+        .pdfPasswordAlert($asking, name: { batch.names[$0] }, unlock: unlock)
     }
 
     /// As tall as its rows, up to about five.
@@ -227,9 +240,15 @@ struct ImportReportSheet: View {
             }
             Spacer(minLength: 4)
             if result.detail == nil { Text(result.kind.title).mText(.caption).foregroundStyle(DS.token.textSecondary) }
+            if batch.unlocking == index {
+                ProgressView().controlSize(.small)
+            } else if result.isLocked {
+                Button("Enter Password") { asking = index }.buttonStyle(.mSecondary).disabled(batch.unlocking != nil)
+                    .accessibilityIdentifier("importEnterPassword_\(batch.names[index])")
+            }
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: result.isLocked ? .contain : .combine)
     }
 }
 

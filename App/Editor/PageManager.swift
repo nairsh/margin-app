@@ -157,6 +157,8 @@ struct PageStrip: View {
 
     private static let thumb = CGSize(width: 76, height: 95)
     private static let spacing: CGFloat = 12
+    /// At the default text size.
+    static let height: CGFloat = 173
 
     var body: some View {
         let pages = editor.document.notebook.pages

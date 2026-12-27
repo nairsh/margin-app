@@ -46,6 +46,33 @@ final class PDFSearchUITests: XCTestCase {
         XCTAssertTrue(app.buttons["notebookTile_Orchard"].appears(timeout: 8))
     }
 
+    /// THE-126: a protected PDF asks for its password in the report. A wrong one says so; the right one opens the PDF,
+    /// saved without the password, so its text is found like any other.
+    func testProtectedPDFAsksForItsPassword() {
+        useLandscape()
+        let app = launch(extra: ["-MarginLockedPDF", "YES"])
+        let enter = app.buttons["importEnterPassword_Orchard.pdf"]
+        func answer(_ password: String) {
+            enter.waitAndTap(timeout: 15)
+            let field = app.secureTextFields.firstMatch
+            XCTAssertTrue(field.appears(timeout: 5))
+            field.tap()
+            field.typeText(password)
+            shot("password for a protected PDF", app)
+            app.alerts.buttons["Import"].tap()
+        }
+        answer("pear")
+        XCTAssertTrue(app.staticTexts["That password didn’t open this PDF. Try again."].appears(timeout: 10))
+        shot("wrong password", app)
+        answer("orchard")
+        XCTAssertTrue(wait("label == 'Page 1 of 3'", app.staticTexts["currentPageLabel"], timeout: 20))
+        shot("protected PDF open", app)
+        openFind(app, typing: "Apricot")
+        XCTAssertTrue(app.otherElements["searchHighlight"].firstMatch.appears(timeout: 15))
+        tapHome(app)
+        XCTAssertTrue(app.buttons["notebookTile_Orchard"].appears(timeout: 10))
+    }
+
     func testFiveHundredPagePDFImportOpenAndScrollBenchmark() {
         let app = launch(pages: 500)
         XCTAssertTrue(app.staticTexts["benchmarkMemory"].appears(timeout: 30))
