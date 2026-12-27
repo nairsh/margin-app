@@ -86,6 +86,30 @@ final class EditorBasicsUITests: XCTestCase {
         XCTAssertTrue(waitCount(6, app.pageCanvas))
     }
 
+    /// Typing low on the page: the pages scroll so the line stays above the keyboard, and the last line is drawn whole.
+    func testTheLineBeingTypedStaysAboveTheKeyboard() {
+        let app = launchApp(Seed.demoNoPages, canvasTimeout: 10)
+        app.buttons["toolText"].tap()
+        app.point(0.3, 0.88).tap()
+        let box = app.textViews["inlineTextEditor"]
+        XCTAssertTrue(box.appears(timeout: 5))
+        box.typeText("First line")
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.appears(timeout: 5), "the on-screen keyboard is part of this test")
+        waitStill(box)
+        shot("Text box above the keyboard", app)
+        XCTAssertLessThan(box.frame.maxY, keyboard.frame.minY, "\(box.frame) under \(keyboard.frame)")
+        for line in 2...8 { box.typeText("\nLine \(line)") }
+        waitStill(box)
+        shot("Eight lines above the keyboard", app)
+        XCTAssertLessThan(box.frame.maxY, keyboard.frame.minY, "\(box.frame) under \(keyboard.frame)")
+        XCTAssertGreaterThan(box.frame.minY, 0)
+        // Closed, the page takes the text; the pages are not left scrolled past their end.
+        app.buttons["finishTextButton"].tap()
+        XCTAssertTrue(waitCount(5, app.pageCanvas))
+        shot("After the keyboard has gone", app)
+    }
+
     /// Killed without a warning (a crash, an empty battery), with a text box still open: at most the last seconds are lost.
     func testAKilledAppKeepsInkAndTextStillBeingTyped() {
         let app = launchApp(Seed.demoNoPages, canvasTimeout: 10)

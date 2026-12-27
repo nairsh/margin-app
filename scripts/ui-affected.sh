@@ -48,6 +48,7 @@ App/Library/*                                               SMOKE GlideInkUITest
 App/Editor/LassoSelection.swift|App/Editor/LineToolbar.swift  LassoUITests LineToolbarUITests
 App/Editor/SendPagesSheet.swift                             SendPagesUITests
 App/Editor/PagePull.swift|App/Editor/PinchZoom.swift        PageDirectionUITests ZoomRotateUITests EditorBasicsUITests
+App/Editor/PageFastScroll.swift                             PDFSearchUITests PageNavigatorUITests
 App/Editor/PageNavigator.swift|App/Editor/PageManager.swift  PageNavigatorUITests OutlineBookmarksUITests UndoNoticesUITests SendPagesUITests
 App/Editor/DocumentTabs.swift|App/Debug/TabsFixture.swift  DocumentTabsUITests SplitViewUITests
 App/Editor/SplitEditor.swift                                SplitViewUITests

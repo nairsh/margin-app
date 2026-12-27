@@ -276,11 +276,13 @@ extension View {
     /// The V3.5 floating material: focus toolbar, page pill, popover chrome. Never behind content or menu text.
     /// Native Liquid Glass on iOS/macOS 26 and later. The opaque `glass/solid` fallback is used on older systems,
     /// in dark mode, with Reduce Transparency, and with Increase Contrast (where the Figma glass tint is opaque).
-    func mGlass<S: Shape>(in shape: S) -> some View { modifier(MGlassModifier(shape: shape)) }
+    /// `opaque`: always the fallback, for small text over anything that can be on a page.
+    func mGlass<S: Shape>(in shape: S, opaque: Bool = false) -> some View { modifier(MGlassModifier(shape: shape, opaque: opaque)) }
 }
 
 private struct MGlassModifier<S: Shape>: ViewModifier {
     let shape: S
+    let opaque: Bool
     @Environment(\.mReduceTransparency) private var reduceTransparency
     @Environment(\.mStroke) private var stroke
     @Environment(\.colorSchemeContrast) private var contrast
@@ -289,7 +291,7 @@ private struct MGlassModifier<S: Shape>: ViewModifier {
     func body(content: Content) -> some View {
         // Reduce Transparency and Increase Contrast both use the opaque `glass/solid` token (handoff, "Materials"). Dark
         // mode too: the paper under it stays white, which makes system glass light and the white text on it unreadable.
-        if reduceTransparency || scheme == .dark || contrast == .increased || stroke.increasedContrast {
+        if opaque || reduceTransparency || scheme == .dark || contrast == .increased || stroke.increasedContrast {
             solid(content)
         } else if #available(iOS 26.0, macOS 26.0, *) {
             content.glassEffect(.regular, in: shape)

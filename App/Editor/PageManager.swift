@@ -157,6 +157,8 @@ struct PageStrip: View {
 
     private static let thumb = CGSize(width: 76, height: 95)
     private static let spacing: CGFloat = 12
+    /// At the default text size.
+    static let height: CGFloat = 173
 
     var body: some View {
         let pages = editor.document.notebook.pages
@@ -240,6 +242,7 @@ struct PageStrip: View {
                 send: { editor.open(.sendPages([$0], moving: $1)) }))
         }
         .draggable(page.id.uuidString)
+        .background(alignment: .top) { PageGhost(page: page).frame(width: Self.thumb.width, height: Self.thumb.height) }
         .modifier(dropsPages(before: index))
     }
 
@@ -301,6 +304,8 @@ struct AllPagesView: View {
 
     private var notebook: Notebook { editor.document.notebook }
     private var order: [UUID] { notebook.pages.map(\.id) }
+    private var shownPages: [PageInfo] { filter == .bookmarked ? notebook.bookmarkedPages : notebook.pages }
+    private var allSelected: Bool { !shownPages.isEmpty && shownPages.allSatisfy { selected.contains($0.id) } }
     private var selection: [UUID] { PageArrangement.inOrder(selected, order) }
 
     var body: some View {
@@ -316,10 +321,10 @@ struct AllPagesView: View {
         .alert(deleteTitle, isPresented: Binding(get: { confirmingDelete != nil }, set: { if !$0 { confirmingDelete = nil } })) {
             Button("Cancel", role: .cancel) { confirmingDelete = nil }
             Button("Delete", role: .destructive) {
-                if let ids = confirmingDelete { editor.deletePages(ids); selected.subtract(ids) }
+                if let ids = confirmingDelete { editor.deletePages(ids); setSelecting(false) }
                 confirmingDelete = nil
             }.accessibilityIdentifier("confirmDeletePages")
-        } message: { Text("You can undo this, or restore them later from Deleted Pages.") }
+        } message: { Text("You can undo this, or restore \((confirmingDelete?.count ?? 1) == 1 ? "it" : "them") later from Deleted Pages.") }
         .sheet(item: $templateFor) { set in
             ChangeTemplateView(editor: editor, pageIDs: set.ids).windowSheet()
         }
@@ -339,7 +344,7 @@ struct AllPagesView: View {
     private func sendPages(_ ids: [UUID], moving: Bool) { if editor.commitText() { sending = PageSet(ids: ids, moving: moving) } }
 
     private var deleteTitle: String {
-        let n = confirmingDelete?.count ?? 0
+        let n = confirmingDelete?.count ?? 1
         return n == 1 ? "Delete this page?" : "Delete \(n) pages?"
     }
 
@@ -351,13 +356,18 @@ struct AllPagesView: View {
                 MSegmented(items: [.init(id: Filter.all, title: "All pages", identifier: "allPagesFilterAll"),
                                    .init(id: Filter.bookmarked, title: "Bookmarked", identifier: "allPagesFilterBookmarked")],
                            selection: $filter)
+                if selecting {
+                    Button(allSelected ? "Deselect All" : "Select All") { selected = allSelected ? [] : Set(shownPages.map(\.id)) }
+                        .blueTextButton(.bodyMedium).padding(.leading, 12).disabled(shownPages.isEmpty)
+                        .accessibilityIdentifier("allPagesSelectAll")
+                }
                 Spacer()
                 HStack(spacing: 16) {
                     if selecting {
                         Text(selected.count == 1 ? "1 selected" : "\(selected.count) selected").mText(.callout)
                             .foregroundStyle(DS.token.textSecondary).monospacedDigit()
                             .accessibilityIdentifier("allPagesSelectionCount")
-                        Button("Done") { setSelecting(false) }
+                        Button("Cancel") { setSelecting(false) }
                             #if os(iOS)
                             .blueTextButton(.bodyMedium).padding(.horizontal, 16)
                             #else
@@ -389,7 +399,7 @@ struct AllPagesView: View {
 
     private var grid: some View {
         let numbers = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
-        let shown = filter == .bookmarked ? notebook.bookmarkedPages : notebook.pages
+        let shown = shownPages
         return ScrollView {
             if shown.isEmpty {
                 Text("No bookmarked pages. Bookmark a page from its menu or the action bar.").mText(.callout)
@@ -452,6 +462,9 @@ struct AllPagesView: View {
         .pageMoveAccessibilityActions(editor: editor, pageID: page.id) { moveTarget = $0 }
         .contextMenu { pageMenu(page) }
         .draggable(page.id.uuidString)
+        .background(alignment: .top) {
+            PageGhost(page: page).frame(width: size.width, height: size.height).frame(width: Self.card.width, height: Self.card.height)
+        }
         .modifier(dropsPages(before: index))
     }
 
@@ -530,16 +543,46 @@ struct RotatePageItems: View {
     let editor: EditorState
     let pageID: UUID
     var body: some View {
-        Button("Rotate Clockwise", systemImage: "rotate.right") { editor.rotatePages([pageID], clockwise: true) }
+        Button("Rotate Right", systemImage: "rotate.right") { editor.rotatePages([pageID], clockwise: true) }
             .accessibilityIdentifier("rotateClockwiseButton")
-        Button("Rotate Counterclockwise", systemImage: "rotate.left") { editor.rotatePages([pageID], clockwise: false) }
+        Button("Rotate Left", systemImage: "rotate.left") { editor.rotatePages([pageID], clockwise: false) }
             .accessibilityIdentifier("rotateCounterclockwiseButton")
+    }
+}
+
+/// Holds a thumbnail's place in the list while the system lifts the thumbnail itself for a menu or a drag. Otherwise it is
+/// covered.
+struct PageGhost: View {
+    let page: PageInfo
+    var body: some View {
+        Rectangle().fill(page.paper.backgroundColor.swiftUIColor)
+            .overlay(Rectangle().strokeBorder(DS.token.borderSeparator))
+            .opacity(0.45).padding(1).accessibilityHidden(true)
+    }
+}
+
+/// The thumbnails on screen, for a drag: the system draws the preview at once, before a thumbnail of its own could load.
+@MainActor @Observable
+final class PagePreviews { var shown: [UUID: CGImage] = [:] }
+
+/// A page under the finger while it is dragged to another place.
+struct PageDragPreview: View {
+    let page: PageInfo
+    let pictures: PagePreviews
+    let size: CGSize
+    var body: some View {
+        Rectangle().fill(page.paper.backgroundColor.swiftUIColor)
+            .overlay { if let picture = pictures.shown[page.id] { Image(decorative: picture, scale: 1).resizable().scaledToFit() } }
+            .frame(width: size.width * 0.85, height: size.height * 0.85)
+            .overlay(Rectangle().strokeBorder(DS.token.borderSeparator))
     }
 }
 
 struct PageThumbnail: View {
     let page: PageInfo
     let editor: EditorState
+    /// Told the picture when it is there, and nil when the thumbnail goes off the screen.
+    var loaded: ((CGImage?) -> Void)? = nil
     @State private var image: CGImage?
     private struct ThumbKey: Hashable {
         let id: UUID
@@ -558,11 +601,11 @@ struct PageThumbnail: View {
                     let content = try await editor.document.loadContentForThumbnail(for: page.id)
                     try Task.checkCancellation()
                     let result = await ThumbnailCache.shared.image(page: page, content: content, pdfURL: page.pdfBacking.map { editor.document.assetURL($0.assetID) }, assetsURL: editor.document.assetURL(""), key: "\(page.id)-\(page.modifiedAt.timeIntervalSinceReferenceDate)-\(rev)")
-                    if !Task.isCancelled { image = result.image }
+                    if !Task.isCancelled { image = result.image; loaded?(result.image) }
                 } catch {
                     if !Task.isCancelled, editor.document.notebook.pages.contains(where: { $0.id == page.id }) { editor.errorMessage = error.localizedDescription }
                 }
             }
-            .onDisappear { image = nil }
+            .onDisappear { image = nil; loaded?(nil) }
     }
 }

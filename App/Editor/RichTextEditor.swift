@@ -391,6 +391,7 @@ struct RichTextView: UIViewRepresentable {
     func updateUIView(_ view: Container, context: Context) {
         view.scale = scale
         view.pageWidth = draft.frame.width
+        context.coordinator.container = view
         if context.coordinator.loaded != draft.id { load(view.text, context: context) }
         view.setNeedsLayout()
     }
@@ -414,13 +415,47 @@ struct RichTextView: UIViewRepresentable {
         var text: UITextView!
         var scale: CGFloat = 1
         var pageWidth: CGFloat = 1
+        /// The cursor moved, or the keyboard did: the next layout brings the line being typed into view. Not every layout,
+        /// or the pages would jump back when someone scrolls away from an open box.
+        private var showsCaret = false
+        private var keyboard: NSObjectProtocol?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if let keyboard { NotificationCenter.default.removeObserver(keyboard) }
+            // Once it has arrived: by then the pages have the room they can scroll in.
+            keyboard = window == nil ? nil : NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidChangeFrameNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.revealCaret() }
+            }
+        }
+        func revealCaret() { showsCaret = true; setNeedsLayout() }
+
+        private func scrollToCaret() {
+            guard showsCaret, text.isFirstResponder, let window, let end = text.selectedTextRange?.end else { return }
+            showsCaret = false
+            guard let keyboard = TextFocus.shared.keyboard,
+                  let scroll = sequence(first: self as UIView, next: \.superview).lazy.compactMap({ $0 as? UIScrollView }).first, !scroll.isTracking,
+                  let parent = scroll.superview else { return }
+            let caret = text.convert(text.caretRect(for: end), to: window), inset = scroll.adjustedContentInset
+            let pages = parent.convert(scroll.frame, to: window), top = pages.minY + inset.top
+            let bottom = min(pages.maxY, window.convert(keyboard, from: window.screen.coordinateSpace).minY)
+            guard caret.minY.isFinite, caret.maxY.isFinite, caret.maxY >= caret.minY, bottom > top else { return }
+            let first = -inset.top, last = max(first, scroll.contentSize.height + inset.bottom - scroll.bounds.height)
+            let by = CaretReveal.scroll(caret: caret.minY...caret.maxY, visible: top...bottom, offset: scroll.contentOffset.y, range: first...last)
+            guard abs(by) > 0.5 else { return }
+            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: scroll.contentOffset.y + by), animated: !UIAccessibility.isReduceMotionEnabled)
+        }
+
         override func layoutSubviews() {
             super.layoutSubviews()
             let s = max(scale, 0.01)
             text.transform = .identity
-            text.frame = CGRect(x: 0, y: 0, width: pageWidth, height: bounds.height / s)
+            // As tall as UIKit's own lines need. They can be a little taller than the page's (`PageRenderer.fittingHeight`, the
+            // box's height), and a text view leaves out a last line that doesn't fit.
+            let needed = text.sizeThatFits(CGSize(width: pageWidth, height: .greatestFiniteMagnitude)).height
+            text.frame = CGRect(x: 0, y: 0, width: pageWidth, height: max(bounds.height / s, needed.rounded(.up)))
             text.transform = CGAffineTransform(scaleX: s, y: s)
-            text.center = CGPoint(x: bounds.midX, y: bounds.midY)
+            text.center = CGPoint(x: text.bounds.width * s / 2, y: text.bounds.height * s / 2)   // the first line stays at the top
             // At most about 100 MB of pixels (4 bytes each), and no side longer than a layer can have. Only a box that fills
             // much of the page reaches this, from about 200 %; it is then a little soft while it is open. In steps of a half,
             // so not every new line draws the whole box again.
@@ -428,6 +463,7 @@ struct RichTextView: UIViewRepresentable {
             let screen = window?.screen.scale ?? 2, most = max(screen, (min(sqrt(25_000_000 / area), 16_000 / side) * 2).rounded(.down) / 2)
             text.layoutIfNeeded()   // makes the views of the lines, which start at the screen's scale
             sharpen(text, min(screen * s, most))
+            scrollToCaret()
         }
         /// Draws at the zoomed size. A transform alone enlarges what was drawn at page size, so the words looked soft while
         /// typing. Runs again after every edit (`draft` changes), because UIKit adds views for new lines.
@@ -440,11 +476,16 @@ struct RichTextView: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate, @preconcurrency NSTextStorageDelegate {
         let controller: RichTextController
         var loaded: UUID?
+        weak var container: Container?
         init(_ controller: RichTextController) { self.controller = controller }
         func textStorage(_ storage: NSTextStorage, didProcessEditing edited: NSTextStorage.EditActions, range: NSRange, changeInLength: Int) {
             DispatchQueue.main.async { [controller] in controller.sync() }
         }
-        func textViewDidChangeSelection(_ view: UITextView) { controller.refreshCurrent() }
+        /// The keyboard may be up already, from another box or field.
+        func textViewDidBeginEditing(_ view: UITextView) { container?.revealCaret() }
+        /// After the new line has its place on the page.
+        func textViewDidChange(_ view: UITextView) { DispatchQueue.main.async { [weak container] in container?.revealCaret() } }
+        func textViewDidChangeSelection(_ view: UITextView) { controller.refreshCurrent(); container?.revealCaret() }
         func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
             if text.contains("\u{FFFC}") { return false }
             if text == "\n" { return !controller.handleReturn() }

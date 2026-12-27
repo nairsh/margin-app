@@ -41,6 +41,9 @@ struct NewButton: View {
 extension LibraryView {
     func pressNew(_ button: CGRect) {
         // A third press in a row still finds the button, on its way out, and would open the options over the new note.
+        // On a busy device it is handled long after it was made, so the time alone doesn't tell: with a document open and
+        // the sidebar folded away no "+" is on screen.
+        if session.editor != nil, sidebarCollapsed(workspaceSize) { return }
         if let quickNoteMade, quickNoteMade.duration(to: .now) < .seconds(Self.doubleClick) { return }
         guard let menu = newMenu else {
             afterNewMenu = nil

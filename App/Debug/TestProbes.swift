@@ -86,7 +86,7 @@ struct PageOrderProbe: View {
 
     var body: some View {
         if TestHooks.current.reset {
-            Text("Page order").font(.caption2).opacity(0.02).allowsHitTesting(false)
+            Text("Page order").font(.caption2).foregroundStyle(.clear).allowsHitTesting(false)
                 .accessibilityLabel("Page order")
                 .accessibilityValue(order.map { String($0.uuidString.prefix(8)) }.joined(separator: ","))
                 .accessibilityIdentifier("pageOrderProbe")
@@ -143,6 +143,7 @@ private struct LiveEditorCount: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
             Text("\(shared.liveEditorCount) editors").font(.caption).padding(8).accessibilityIdentifier("liveEditorCount")
+                .accessibilityValue(shared.liveEditorHolds)
         }
         .allowsHitTesting(false)
         .onAppear {

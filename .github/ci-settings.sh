@@ -45,5 +45,5 @@ done
 xcode=$(get_key xcode)
 {
     for k in $keys; do [ "$k" = xcode ] || echo "$k=$(get_key "$k")"; done
-    echo "xcode_glob=/Applications/${xcode:-Xcode_26*.app}"
+    echo "xcode_glob=/Applications/${xcode:-Xcode_27*.app}"
 } | tee -a "$GITHUB_OUTPUT"

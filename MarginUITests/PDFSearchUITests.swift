@@ -11,9 +11,8 @@ final class PDFSearchUITests: XCTestCase {
     func testImportPDFLibrarySearchAndNotebookHighlights() {
         useLandscape()
         let app = launch()
-        app.buttons["importShowInLibrary"].waitAndTap(timeout: 15)
-        app.buttons["notebookTile_Orchard"].waitAndTap(timeout: 15)
-        XCTAssertTrue(app.pageCanvas.appears(timeout: 10))
+        XCTAssertTrue(app.pageCanvas.appears(timeout: 20), "one imported PDF opens by itself")
+        XCTAssertFalse(app.buttons["importShowInLibrary"].exists, "nothing to close first")
         shot("PDF first page with real text", app)
         tapHome(app)
         librarySearchField(app).enter("Apricot")
@@ -23,7 +22,7 @@ final class PDFSearchUITests: XCTestCase {
         shot("w3-l6-r4-library-search", app)
         result.tap()
         XCTAssertTrue(wait("label == 'Page 2 of 3'", app.staticTexts["currentPageLabel"]))
-        openFind(app, typing: "Apricot")
+        XCTAssertEqual(app.textFields["findField"].value as? String, "Apricot", "find is open on the word")
         XCTAssertTrue(app.otherElements["searchHighlight"].firstMatch.appears(timeout: 15))
         shot("PDF notebook search highlighted word", app)
         app.buttons["Next match"].tap()
@@ -61,6 +60,29 @@ final class PDFSearchUITests: XCTestCase {
         XCTAssertTrue(app.pageCanvas.exists)
     }
 
+    /// A long document's handle at the right edge comes with a scroll, and one drag goes to any page (UX-110).
+    func testDraggingTheHandleAtTheEdgeGoesThroughTheWholeDocument() {
+        continueAfterFailure = false
+        let app = launch(pages: 500, extra: ["-MarginSlowMotion", "YES"])   // the handle stays
+        let page = app.staticTexts["currentPageLabel"].firstMatch, handle = app.element("fastScrollHandle")
+        XCTAssertTrue(page.appears(timeout: 30))
+        XCTAssertFalse(handle.exists, "nothing in the way before a scroll")
+        app.swipeUp()
+        XCTAssertTrue(handle.appears(timeout: 5))
+        func number() -> Int { Int(page.label.split(separator: " ").dropFirst().first ?? "") ?? 0 }
+        func drag(to y: CGFloat) {
+            handle.point(0.5, 0.5).press(forDuration: 0.1, thenDragTo: app.point(0.98, y), withVelocity: .slow, thenHoldForDuration: 0.5)
+        }
+        drag(to: 0.5)
+        XCTAssertTrue(waitFor { (150...350).contains(number()) }, page.label)
+        XCTAssertTrue(app.pageCanvas.appears(timeout: 10))
+        shot("Handle in the middle of 500 pages", app)
+        drag(to: 0.99)
+        XCTAssertTrue(wait("label == 'Page 500 of 500'", page), page.label)
+        drag(to: 0.02)
+        XCTAssertTrue(wait("label == 'Page 1 of 500'", page), page.label)
+    }
+
     func testGoToPageScrubberAndFieldReachPage500() {
         continueAfterFailure = false
         useLandscape()
@@ -87,5 +109,24 @@ final class PDFSearchUITests: XCTestCase {
         page.tap()
         field.enter("500\n", clearing: 3)
         XCTAssertTrue(wait("label == 'Page 500 of 500'", page, timeout: 5))
+        // Typing replaces the number there: no deleting first.
+        page.tap()
+        field.waitAndTap()
+        field.typeText("7")
+        XCTAssertEqual(field.value as? String, "7")
+        app.buttons["goToPageSubmit"].tap()
+        XCTAssertTrue(wait("label == 'Page 7 of 500'", page, timeout: 5))
+        // A page that isn't there says so and stays open for another try.
+        page.tap()
+        field.enter("501\n")
+        let error = app.staticTexts["goToPageError"]
+        XCTAssertTrue(error.appears(timeout: 5))
+        XCTAssertEqual(error.label, "Enter a page from 1 to 500.")
+        shot("Go to page 501 of 500", app)
+        XCTAssertTrue(field.exists)
+        field.enter("12", clearing: 3)
+        XCTAssertTrue(error.waitForNonExistence(timeout: 5))
+        field.typeText("\n")
+        XCTAssertTrue(wait("label == 'Page 12 of 500'", page, timeout: 5))
     }
 }

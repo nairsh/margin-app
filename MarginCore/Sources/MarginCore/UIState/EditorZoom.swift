@@ -13,6 +13,17 @@ public enum EditorZoom {
         return min(maximum, max(minimum, value))
     }
 
+    /// The zoom a pinch comes to rest at. Near fit width it is fit width, or every pinch back to reading size would stop a few
+    /// percent beside it. Near a limit it is the limit.
+    public static func released(_ value: CGFloat) -> CGFloat {
+        let value = clamped(value)
+        if abs(value - 1) <= 0.06 { return 1 }
+        if value >= maximum * 0.9 { return maximum }
+        if value <= minimum * 1.1 { return minimum }
+        return value
+    }
+    public static func isFitWidth(_ zoom: CGFloat) -> Bool { abs(zoom - 1) < 0.005 }
+
     /// The zoom a pinch shows: past the limits it gives way less and less (half as far again at most), and eases back when
     /// the fingers lift (THE-141).
     public static func stretched(_ value: CGFloat) -> CGFloat {

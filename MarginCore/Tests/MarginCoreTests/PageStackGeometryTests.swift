@@ -236,6 +236,54 @@ private func laidOut(_ stack: PageStackGeometry, page index: Int, offset: CGPoin
     #expect(PageStackGeometry(pageSizes: [], pageWidth: 984, gap: 6, viewport: view).pages(near: .zero).isEmpty)
 }
 
+// MARK: Another width
+
+private func stack(_ size: CGSize, pages: Int = 3) -> PageStackGeometry {
+    PageStackGeometry(pageSizes: Array(repeating: portrait, count: pages), pageWidth: size.width - 48, gap: 6, viewport: size)
+}
+private let upright = CGSize(width: 1032, height: 1280), sideways = CGSize(width: 1376, height: 936)
+
+@Test func anotherWidthKeepsTheTopOfTheView() {
+    let old = stack(upright), new = stack(sideways)
+    #expect(new.offset(from: old, scrolledTo: .zero) == .zero, "the space above page 1 stays")
+    let read = CGPoint(x: 0, y: old.top(ofPage: 1) + 300)
+    let turned = new.offset(from: old, scrolledTo: read)
+    #expect(near(turned.y, new.top(ofPage: 1) + 300 * new.pageWidth / old.pageWidth))
+    #expect(near(old.offset(from: new, scrolledTo: turned).y, read.y), "and back")
+}
+
+@Test func anotherWidthKeepsTheWritingInView() {
+    let old = stack(upright), new = stack(sideways)
+    func place(_ stack: PageStackGeometry, _ offset: CGPoint, _ y: CGFloat) -> CGFloat { stack.top(ofPage: 0) + y * stack.height(ofPage: 0) - offset.y }
+    // Written two thirds down page 1: in view upright, below the edge of a view that only keeps its top.
+    let part = CGRect(x: 0.2, y: 0.62, width: 0.5, height: 0.05)
+    #expect(place(new, .zero, part.maxY) > sideways.height)
+    let kept = new.offset(from: old, scrolledTo: .zero, keeping: (0, part))
+    #expect(place(new, kept, part.minY) > 0 && place(new, kept, part.maxY) < sideways.height)
+    // Still in view, or not in view before: nothing extra.
+    #expect(new.offset(from: old, scrolledTo: .zero, keeping: (0, CGRect(x: 0, y: 0.1, width: 1, height: 0.1))) == .zero)
+    #expect(new.offset(from: old, scrolledTo: .zero, keeping: (2, part)) == .zero)
+    // Taller than the view: its beginning.
+    let tall = new.offset(from: old, scrolledTo: .zero, keeping: (0, CGRect(x: 0, y: 0.1, width: 1, height: 0.75)))
+    #expect(place(new, tall, 0.1) >= 0 && place(new, tall, 0.1) < 200)
+}
+
+@Test func anotherWidthKeepsAPassageAtTheTopWhenAPanelCloses() {
+    let narrow = PageStackGeometry(pageSizes: Array(repeating: portrait, count: 3), pageWidth: 1036 - 48, gap: 6, viewport: CGSize(width: 1036, height: 936))
+    let wide = stack(sideways), offset = CGPoint(x: 0, y: narrow.top(ofPage: 1) - 24)
+    let closed = wide.offset(from: narrow, scrolledTo: offset, keeping: (1, CGRect(x: 0.1, y: 0.05, width: 0.6, height: 0.03)))
+    let y = wide.top(ofPage: 1) + 0.05 * wide.height(ofPage: 1) - closed.y
+    #expect(y > 0 && y < 200)
+}
+
+@Test func anotherWidthWhileZoomedKeepsTheMiddleSideways() {
+    var old = stack(upright), new = stack(sideways)
+    old.pageWidth *= 3; new.pageWidth *= 3
+    let offset = CGPoint(x: 700, y: 900), turned = new.offset(from: old, scrolledTo: offset)
+    let before = (offset.x + upright.width / 2 - old.left(ofPage: 0)) / old.pageWidth
+    #expect(near((turned.x + sideways.width / 2 - new.left(ofPage: 0)) / new.pageWidth, before))
+}
+
 // MARK: Left to right (THE-134)
 
 private func row(_ sizes: [CGSize], width: CGFloat = 984, viewport: CGSize = view) -> PageStackGeometry {
@@ -277,4 +325,46 @@ private func row(_ sizes: [CGSize], width: CGFloat = 984, viewport: CGSize = vie
     let (scale, move) = target.magnify(page: 2, fraction: fraction, at: at, laidOutAt: now.origin(ofPage: 2), width: now.pageWidth, scrolledTo: scrolled)
     let x = (now.left(ofPage: 2) + fraction.x * now.pageWidth) * scale + move.width - scrolled.x
     #expect(near(x, at.x))
+}
+
+/// Turned to landscape, the old offset lies between two pages of the wider layout: which page was being read, only the old one says.
+@Test func leftToRightThePageBeingReadComesFromTheLayoutBeforeTheTurn() {
+    let sizes = Array(repeating: portrait, count: 5)
+    let before = PageStackGeometry(pageSizes: sizes, pageWidth: 984, gap: 48, viewport: view, direction: .horizontal)
+    let wide = CGSize(width: 1376, height: 775)
+    let after = PageStackGeometry(pageSizes: sizes, pageWidth: 1328, gap: 48, viewport: wide, direction: .horizontal)
+    let offset = before.jumpOffset(page: 2, anchor: CGPoint(x: 0.5, y: 0))
+    #expect(before.page(at: CGPoint(x: offset.x + view.width / 2, y: offset.y)) == 2)
+    #expect(after.left(ofPage: 1) < offset.x + wide.width / 2 - after.pageWidth / 2)
+    #expect(offset.x < after.left(ofPage: 1) + after.pageWidth, "page 2 is in view too, at the old offset")
+}
+
+// MARK: The page that counts as current
+
+@Test func theCurrentPageIsTheOneWithTheMostInView() {
+    let stack = PageStackGeometry(pageSizes: Array(repeating: portrait, count: 13), pageWidth: 984, gap: 6, viewport: view)
+    #expect(stack.mostVisiblePage(at: .zero) == 0)
+    // Page 5 (index 4) fills three quarters of the view, page 4 the rest.
+    let y = stack.top(ofPage: 4) - view.height / 4
+    #expect(stack.mostVisiblePage(at: CGPoint(x: 0, y: y)) == 4)
+    #expect(stack.mostVisiblePage(at: CGPoint(x: 0, y: stack.top(ofPage: 4) - view.height * 0.6)) == 3)
+    #expect(stack.mostVisiblePage(at: stack.maxOffset) == 12)
+    var none = stack
+    none.viewport = .zero
+    #expect(none.mostVisiblePage(at: .zero) == nil)
+    let turning = row([portrait, portrait])
+    #expect(turning.mostVisiblePage(at: CGPoint(x: 400, y: 0)) == 0 && turning.mostVisiblePage(at: CGPoint(x: 700, y: 0)) == 1)
+}
+
+@Test func twoWholePagesInViewCountAsTheFirst() {
+    let stack = PageStackGeometry(pageSizes: [portrait, portrait], pageWidth: 300, gap: 6, viewport: view)
+    #expect(stack.mostVisiblePage(at: .zero) == 0)
+}
+
+@Test func theHandleReachesEveryPage() {
+    let scrub = PageScrub(pageCount: 500, travel: 900)
+    #expect(scrub.page(at: scrub.progress(handleTop: -20)) == 0 && scrub.page(at: scrub.progress(handleTop: 2000)) == 499)
+    #expect(scrub.page(at: 0.5) == 250)
+    #expect(Set((0...998).map { scrub.page(at: CGFloat($0) / 998) }).count == 500)
+    #expect(PageScrub(pageCount: 1, travel: 900).page(at: 1) == 0 && PageScrub(pageCount: 30, travel: 0).progress(handleTop: 5) == 0)
 }
