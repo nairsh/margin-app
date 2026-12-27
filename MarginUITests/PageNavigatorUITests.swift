@@ -118,7 +118,14 @@ final class PageNavigatorUITests: XCTestCase {
         strip.scrollViews.firstMatch.swipeLeft()
         // A swipe can fling far on a 500-page strip, so check that page 1 scrolled out rather than which page landed.
         XCTAssertTrue(wait("hittable == false", app.buttons["stripPage_1"]), "the strip scrolled")
-        XCTAssertTrue(waitFor { self.thumbnailSample(app).requests > first.requests }, "new thumbnails are asked for")
+        // The strip builds some thumbnails past its edge, and on a slow machine a swipe doesn't fling: then one swipe
+        // stays inside those.
+        var asked = waitFor(timeout: 2) { self.thumbnailSample(app).requests > first.requests }
+        for _ in 0..<4 where !asked {
+            strip.scrollViews.firstMatch.swipeLeft()
+            asked = waitFor(timeout: 2) { self.thumbnailSample(app).requests > first.requests }
+        }
+        XCTAssertTrue(asked, "new thumbnails are asked for")
 
         app.buttons["showAllPagesButton"].tap()
         let all = app.element("allPages")
