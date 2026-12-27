@@ -334,6 +334,8 @@ jobs:
           xcrun xcresulttool get test-results summary --path .build/ui.xcresult || true
           mkdir -p .build/ui-shots
           xcrun xcresulttool export attachments --path .build/ui.xcresult --output-path .build/ui-shots || true
+          # An artifact can't hold a file with a colon in its name ("slide 16:9.jpg").
+          find .build/ui-shots -depth -name '*:*' | while IFS= read -r f; do mv "$f" "$(dirname "$f")/$(basename "$f" | tr ':' '-')"; done
           ls .build/ui-shots | head -100
       - name: Upload screenshots
         # Always for a run someone started, so they can look at the screens; otherwise only when something failed.
