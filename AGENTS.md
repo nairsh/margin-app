@@ -118,7 +118,7 @@ Turn these into a researched backlog before building features beyond the foundat
 ## Two repositories
 
 - **`nairsh/margin` (private) is the main one.** All work, branches, reviews and merges happen there. If you are in the other one, stop and switch.
-- **`nairsh/margin-app` (public) only runs CI**, because GitHub's Mac runners are free there. `scripts/ci-copy.sh ci-run/<name> [KEY=value ...]` sends your commit and starts a run. After a merge into `dev`, run `scripts/ci-copy.sh dev`. Never push to it any other way, and never merge or edit there: this repository's history holds private documents.
+- **`nairsh/margin-app` (public) only runs CI**, because GitHub's Mac runners are free there. `scripts/ci-copy.sh ci-run/<name> [KEY=value ...]` sends your commit and starts a run. It refuses to send things that look private (keys, email addresses, private addresses, home folders). It knows people's names only from `~/.margin-tools/private-words.txt`, one regex per line, on each machine; it warns when that file is missing. After a merge into `dev`, run `scripts/ci-copy.sh dev`. Never push to it any other way, and never merge or edit there: this repository's history holds private documents.
 - The backlog, the decision log (ADR-n), the study and AI design, the UI plans and `docs/reports/` are in the main repository only. Text that cites them doesn't resolve in the copy. A new document stays private until it is added to the list in `scripts/ci-copy.sh`; don't quote private documents in code comments or test names.
 
 ## Decisions made (details: `docs/decisions.md`)
