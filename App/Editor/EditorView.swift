@@ -940,7 +940,7 @@ struct EditorView: View {
                 .overlay(alignment: pageDirection == .vertical ? .bottom : .trailing) { PagePullHint(pull: pull, direction: pageDirection).padding(20) }
                 #endif
                 // "Page deleted" · Undo, floating above the bottom of the canvas.
-                .mToast(inWorkspace ? editor.noticeToast(undo: "noticeUndoButton", "editorNotice") : nil, bottom: 72) { editor.notice = nil }
+                .mToast(inWorkspace ? editor.noticeToast(undo: "noticeUndoButton", "editorNotice") : nil, bottom: noticeBottom) { editor.notice = nil }
                 .onChange(of: zoom) { _, _ in pulseZoomCapsule() }
                 #if os(iOS)
                 .gesture(PagePinch { pinched(spread: $0, at: $1, size: geometry.size) } ended: { endPinch(size: geometry.size) })
@@ -1044,6 +1044,10 @@ struct EditorView: View {
         }
     }
 
+    private var stripBottom: CGFloat { MPlatformMetrics.current.isMac ? 52 : 5 }
+    /// Above the page strip while it is open: a notice without Undo stays until it is closed, and lay over the thumbnails.
+    private var noticeBottom: CGFloat { showStrip && !compact ? stripBottom + PageStrip.height + 12 : 72 }
+
     /// N4a: the strip floats above the bottom of the canvas; a tap outside it closes it (like a popover).
     @ViewBuilder private var pageStripLayer: some View {
         if showStrip && !compact {
@@ -1059,7 +1063,7 @@ struct EditorView: View {
                               setStrip(false)
                               pendingDeletePage = id
                           }, goToPage: stripJumpAction)
-                    .padding(.bottom, MPlatformMetrics.current.isMac ? 52 : 5)
+                    .padding(.bottom, stripBottom)
                     .transition(DS.motion.slide(.bottom))
             }
             #if os(macOS)
