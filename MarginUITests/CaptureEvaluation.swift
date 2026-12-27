@@ -56,8 +56,8 @@ final class CaptureEvaluation: CaptureCase {
         from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -frame.height * 0.55)), withVelocity: .slow, thenHoldForDuration: 0.1)
         pause(0.3)
     }
-    private func write(_ text: String, _ x: CGFloat, _ y: CGFloat, height: Double = 26) {
-        mark("write: \(text)"); Handwriter.write(text, at: CGPoint(x: x, y: y), height: height); pause(0.4)
+    private func write(_ text: String, _ x: CGFloat, _ y: CGFloat, height: Double = 26, lift: Double = 0.42) {
+        mark("write: \(text)"); Handwriter.write(text, at: CGPoint(x: x, y: y), height: height, lift: lift); pause(0.6)
     }
     private func line(_ from: CGPoint, _ to: CGPoint, seconds: TimeInterval = 0.8, hold: TimeInterval = 0) {
         let steps = 24
@@ -356,6 +356,59 @@ final class CaptureEvaluation: CaptureCase {
         for _ in 0..<2 { app.swipeUp() }
         mark("pull and hold"); line(at(0.5, 0.85), at(0.5, 0.25), seconds: 0.8, hold: 1.6); pause(1.2); step("page added")
         tap(id: "undoButton"); pause(0.8); step("page undone")
+    }
+
+    // MARK: Second looks
+
+    func testFingerWritingSpeed() {
+        start([], canvas: false)
+        newDocument("Finger writing", template: "lined")
+        write("photosynthesis", 160, 300, height: 40); step("written slowly")
+        write("photosynthesis", 160, 420, height: 40, lift: 0.2); step("written at a normal speed")
+        write("photosynthesis", 160, 540, height: 40, lift: 0.1); step("written fast")
+        mark("zoom in"); Fingers.pinch(at: at(0.4, 0.5), from: 150, to: 330, seconds: 0.8); pause(1); step("zoomed in")
+        write("plant", 200, 700, height: 40, lift: 0.2); step("written while zoomed in")
+    }
+
+    func testTextNearTheKeyboard() {
+        start(Seed.demoNoPages)
+        for (name, y) in [("middle", 0.6), ("low", 0.85)] {
+            tap(id: "toolText"); mark("tap the page: \(name)"); app.point(0.2, y).tap()
+            let editor = app.textViews["inlineTextEditor"].firstMatch
+            guard editor.appears(timeout: 5) else { mark("MISSING text editor"); continue }
+            pause(1); step("text box opened, \(name)")
+            for part in ["The light reactions make ATP. ", "The Calvin cycle uses it to fix carbon. ", "On a hot day the stomata close, ", "so less carbon dioxide gets in and the rate falls."] { mark("type"); editor.typeText(part); pause(0.6) }
+            step("four sentences typed, \(name)"); tap(id: "finishTextButton"); pause(1); step("text box closed, \(name)")
+        }
+    }
+
+    func testNewDocumentBars() {
+        for (i, template) in ["lined", "dotted", "blank"].enumerated() {
+            start([], canvas: false)
+            newDocument("Notebook \(i + 1)", template: template); pause(1); step("first notebook, \(template)")
+            home(); newDocument("Notebook \(i + 1) again", template: template); step("second notebook, \(template)")
+            app.terminate()
+        }
+    }
+
+    func testUndoAfterRestoring() {
+        start(Seed.folders)
+        home(); newDocument("Chapter one"); home(); newDocument("Chapter two"); home(); step("three documents")
+        for title in ["Chapter one", "Chapter two"] { hold(tile(title), title); tap(app.button(where: "label IN %@", ["Delete", "Delete…", "Move to Recently Deleted"]), "delete"); pause(0.8) }
+        step("two deleted"); tap(id: "sidebarTrash"); pause(1); step("recently deleted")
+        tap(label: "Restore"); pause(1); step("one restored")
+        tap(label: "Undo"); pause(1); step("undo after restoring"); home(); step("home after that")
+    }
+
+    func testLectureRecording() {
+        start(Seed.audioCards + ["-MarginUITestToolbarLayout", "+pen,+highlighter,+eraser,+lasso,+shapes,+text,+image,+audio,+recordings"])
+        step("toolbar with the recording tools")
+        tap(id: "recordButton"); pause(2); step("recording")
+        write("carbon", 170, 1000, height: 34); step("written while recording")
+        tap(id: "stopRecordingButton"); pause(1); step("stopped")
+        tap(id: "recordingsButton"); pause(1); step("recordings")
+        tap(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Play'")).firstMatch, "play"); pause(2); step("playing")
+        tap(id: "recordingsDone"); pause(1); step("page while playing")
     }
 
     // MARK: Interruptions

@@ -7,7 +7,8 @@ enum Handwriter {
     private struct Glyph { var left: Double, right: Double, strokes: [[CGPoint]] }
 
     /// `height` is a capital's height in points; `origin` the start of the baseline.
-    static func write(_ text: String, at origin: CGPoint, height: Double = 26) {
+    /// `lift` is the time between two strokes. Under about 0.35 s the app takes two short strokes of a finger for a double tap.
+    static func write(_ text: String, at origin: CGPoint, height: Double = 26, lift: Double = 0.42) {
         var x = origin.x, seed = 7.0
         let scale = height / 21
         for word in text.split(separator: " ") {
@@ -31,12 +32,13 @@ enum Handwriter {
                         } else { path.append((time, to)) }
                         last = to
                     }
-                    paths.append(path); time += 0.09
+                    paths.append(path); time += lift
                 }
                 x += (glyph.right - glyph.left) * scale
             }
             Fingers.play(paths, paced: false)
             x += height * 0.7
+            RunLoop.current.run(until: Date().addingTimeInterval(lift))
         }
     }
 
