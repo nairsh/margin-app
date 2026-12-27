@@ -274,8 +274,8 @@ final class FoldersUITests: XCTestCase {
 
     private func openFolders(_ app: XCUIApplication, _ tile: XCUIElement) {
         tile.press(forDuration: 1)
-        XCTAssertTrue(app.buttons["notebookAlsoShowButton"].appears(timeout: 5))
-        app.buttons["notebookAlsoShowButton"].tap()
+        tapMenuItem("More Actions", app)
+        tapMenuItem("Also Show In…", app)   // by its title: a system submenu's rows have no identifiers of their own
         XCTAssertTrue(app.buttons["moveFolder_School"].appears(timeout: 5))
     }
 }

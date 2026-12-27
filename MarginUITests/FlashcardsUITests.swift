@@ -30,6 +30,7 @@ final class FlashcardsUITests: XCTestCase {
         XCTAssertEqual(badge.label, "3 cards due")
         XCTAssertTrue(app.buttons["notebookTile_Welcome to Margin"].label.contains("3 cards due"), "VoiceOver reads it with the card")
         tile.press(forDuration: 1)
+        tapMenuItem("More Actions", app)
         tapMenuItem("Flashcards…", app)
         XCTAssertTrue(wait("label == '3 cards due'", app.staticTexts["dueCount"]))
         app.buttons["studyNowButton"].tap()

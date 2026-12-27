@@ -134,7 +134,7 @@ final class LineToolbarUITests: XCTestCase {
     }
 
     private func tapMoreSwitch(_ id: String, _ app: XCUIApplication) {
-        app.buttons["editorMoreButton"].firstMatch.tap()
+        openMoreMenu(at: id, app)
         let toggle = app.switches[id].firstMatch
         revealDocumentItem(toggle, app)
         flip(toggle)

@@ -52,9 +52,7 @@ final class ZoomRotateUITests: XCTestCase {
         XCTAssertTrue(upright.appears(timeout: 8))
         let before = upright.value as? String ?? ""
 
-        tapMoreItem("rotatePageMenu", app)
-        let clockwise = menuItem(app, "rotateClockwiseButton", label: "Rotate Clockwise")
-        clockwise.waitAndTap()
+        tapMoreItem("rotateClockwiseButton", app)   // the menu stays open for another turn
         dismissDocumentMenu(app)
         let turned = pageOne(app, "size=841.89x595.28")
         XCTAssertTrue(turned.appears(timeout: 8), "page 1 is landscape")
