@@ -1,0 +1,133 @@
+import MarginCore
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// A notebook dragged inside the app. A type of its own, so a folder doesn't light up for text from another app, and
+/// another app's text field doesn't get an id.
+struct NotebookDrag: Codable, Transferable {
+    let id: UUID
+    static var transferRepresentation: some TransferRepresentation {
+        CodableRepresentation(contentType: UTType(exportedAs: "com.nairsh.margin.notebook-drag"))
+    }
+}
+
+enum FolderStyle {
+    static let colors: [(name: String, color: ColorRGBA)] = WSFolderPalette.all.map { ($0.name, $0.front) }
+    static let symbols = ["sum", "atom", "leaf", "flask", "book.closed", "graduationcap", "briefcase", "heart", "star", "music.note"]
+    static func name(for symbol: String) -> String {
+        switch symbol {
+        case "sum": "Maths"
+        case "atom": "Physics"
+        case "leaf": "Nature"
+        case "flask": "Chemistry"
+        case "book.closed": "Book"
+        case "graduationcap": "Study"
+        case "briefcase": "Work"
+        case "heart": "Heart"
+        case "star": "Star"
+        case "music.note": "Music"
+        default: "Folder"
+        }
+    }
+}
+
+#if os(iOS)
+struct FolderTile: View {
+    let folder: Folder
+    let session: AppSession
+    let listMode: Bool
+    @State private var targeted = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private var large: Bool { typeSize.isAccessibilitySize }
+
+    var body: some View {
+        HStack(spacing: large ? 12 : 16) {
+            if listMode {
+                icon.frame(width: large ? 88 : 58, height: large ? 108 : 64)
+                details
+                Spacer(minLength: 0)
+            } else {
+                VStack(alignment: .leading, spacing: 12) {
+                    icon.frame(height: 140)
+                    details
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(targeted ? 4 : 0)
+        .background(targeted ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 12))
+        .folderDrop(folder, session: session) { targeted = $0 }
+    }
+
+    private var icon: some View {
+        // The tile's label says "folder"; its style is the tile's value.
+        WSFolderIcon(folder: folder, width: listMode ? (large ? 72 : 52) : 120).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+    private var details: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(folder.name).mText(.headline).foregroundStyle(DS.token.textPrimary)
+                .lineLimit(large ? nil : 2)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(folder.modifiedAt ?? folder.createdAt, style: .date).mText(.caption).foregroundStyle(DS.token.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct NewFolderSheet: View {
+    let session: AppSession
+    let parentID: UUID?
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var colorIndex = 0
+    @State private var symbol = "sum"
+    @FocusState private var editingName: Bool
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField("Folder name", text: $name).focused($editingName).submitLabel(.done)
+                    .onSubmit { editingName = false }.accessibilityIdentifier("folderNameField")
+                Section("Color") {
+                    HStack(spacing: 0) {   // the 44 pt tap areas keep 14 pt between the circles
+                        ForEach(FolderStyle.colors.indices, id: \.self) { index in
+                            Button { editingName = false; colorIndex = index } label: {
+                                Circle().fill(FolderStyle.colors[index].color.swiftUIColor).frame(width: 30, height: 30)
+                                    .overlay { if colorIndex == index { Image(systemName: "checkmark").foregroundStyle(.black.opacity(0.65)) } }
+                                    .tapTarget()
+                            }.buttonStyle(.plain).accessibilityLabel(FolderStyle.colors[index].name)
+                                .accessibilityIdentifier("folderColour\(index)")
+                                .accessibilityAddTraits(colorIndex == index ? .isSelected : [])
+                        }
+                    }
+                }
+                Section("Symbol") {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 50))]) {
+                        ForEach(FolderStyle.symbols, id: \.self) { value in
+                            Button { editingName = false; symbol = value } label: {
+                                WSFolderGlyph(symbol: value, size: 22).frame(width: 46, height: 44)
+                                    .background(symbol == value ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+                                    .contentShape(Rectangle())
+                            }.buttonStyle(.plain).accessibilityLabel(FolderStyle.name(for: value)).accessibilityAddTraits(symbol == value ? .isSelected : [])
+                                .accessibilityIdentifier("folderSymbol_\(value)")
+                        }
+                    }
+                }
+            }
+            .mSheetPage().navigationTitle("New Folder")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Create") {
+                        do {
+                            try session.library.createFolder(name: name.trimmingCharacters(in: .whitespacesAndNewlines), parent: parentID,
+                                                             color: FolderStyle.colors[colorIndex].color, symbol: symbol)
+                            dismiss()
+                        } catch { session.errorMessage = error.localizedDescription }
+                    }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).accessibilityIdentifier("createFolderButton")
+                }
+            }
+        }
+    }
+}
+#endif

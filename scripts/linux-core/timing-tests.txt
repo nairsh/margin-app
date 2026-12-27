@@ -1,0 +1,14 @@
+# Tests with a wall-clock limit ("under 50 ms"). On a shared server they can miss it for no fault of the code, so they
+# run after all others, one at a time, with up to 3 attempts. A pass on a later attempt is always printed; three misses fail.
+# The limits were set for a Mac: neither a pass nor a miss here says anything about speed on an iPad or a Mac.
+InkPerfTests/hugeCoordinatesAndHugeStraightStrokeAreSafe()
+benchCaptureAndReadA5kStrokePage()
+benchMergeTwoDiverged5kStrokePages()
+benchmarkEraserHitTest5000Strokes()
+benchmarkLargePageSaveAndLoad()
+benchmarkLibraryLoad300Notebooks()
+benchmarkOpen500PageNotebookWithoutTouchingPages()
+inkChunksStayNear256KiBOnA5kStrokePage()
+oneTagAcross200PagesOpensAsOneView()
+tagFilter5000Notebooks()
+trackOneStrokeAddOnA5kPageIsFast()

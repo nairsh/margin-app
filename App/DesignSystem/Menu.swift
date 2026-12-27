@@ -1,0 +1,414 @@
+import SwiftUI
+
+// The app's one dropdown (THE-146), in the look of the editor's "…" menu (Figma N10 `135:19184`): V3.5/Popover with
+// `MMenuItem` rows. Use `MMenu` wherever SwiftUI has `Menu`; its content is the same plain Buttons, Toggles and Dividers,
+// so one function can fill a dropdown and a system context menu:
+//
+//     MMenu { Button("Rename", systemImage: "pencil") { … }; MSubmenu("Color") { … } } label: { Text("Edit") }
+//         .buttonStyle(.plain)            // how the label looks
+//
+// - `MSubmenu` for a menu in a menu, `MMenuChoice` for one of several choices (with a checkmark), `MMenuHeader` for a title.
+// - Press-and-hold menus (`contextMenu`) and the Mac's menu bar stay the system's.
+
+/// A button that opens a dropdown.
+struct MMenu<Content: View, Label: View>: View {
+    @ViewBuilder let content: () -> Content
+    @ViewBuilder let label: () -> Label
+    @State private var open = false
+
+    var body: some View {
+        Button { open.toggle() } label: { label() }
+            .accessibilityHint("Opens a menu")
+            // The Mac needs the edge to open downwards; the iPad finds the side with room.
+            .popover(isPresented: $open, arrowEdge: MPlatformMetrics.current.isMac ? .bottom : nil) {
+                MMenuPanel(content: content).presentationCompactAdaptation(.popover)
+            }
+    }
+}
+
+/// What an open menu shows: a card of rows that scrolls when it doesn't fit. `MMenu` puts it in a popover; the "…" menu,
+/// with its own header and rows, uses it directly.
+struct MMenuPanel<Content: View>: View {
+    var width: CGFloat = MPlatformMetrics.current.isMac ? 240 : 280
+    /// The iPad keeps a popover on the screen by itself; the Mac doesn't.
+    var maxHeight: CGFloat = MPlatformMetrics.current.isMac ? 600 : .infinity
+    var identifier = "menuPanel"
+    @ViewBuilder let content: () -> Content
+    @State private var menu = MMenuState()
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        MPopover(width: width) {
+            ScrollViewReader { proxy in
+                ScrollView {
+                    // ponytail: builds every row at once, "Move to Page" too (one per page). A lazy stack can't tell the
+                    // popover its height; add one with a fixed height if long lists open slowly.
+                    VStack(alignment: .leading, spacing: 0) {
+                        if let submenu = menu.submenus.last {
+                            MMenuBackRow(title: submenu.title) { menu.submenus.removeLast() }
+                            Divider()
+                            submenu.content
+                        } else {
+                            content()
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .buttonStyle(MMenuItemStyle(closesMenu: true))
+                    .toggleStyle(MMenuToggleStyle())
+                }
+                .id(menu.submenus.count)   // a submenu starts at its top
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicatorsFlash(onAppear: true)
+                .frame(maxHeight: maxHeight)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier(identifier)
+                .onChange(of: menu.current) { _, row in if let row { proxy.scrollTo(row) } }
+            }
+        }
+        // The label's own limits don't reach the rows: a one-line toolbar button still opens a menu at the full text size.
+        .lineLimit(nil).minimumScaleFactor(1).multilineTextAlignment(.leading)
+        #if os(iOS)
+        .dynamicTypeSize(DynamicTypeSize(UIApplication.shared.preferredContentSizeCategory) ?? .large)
+        #endif
+        .environment(\.mMenu, menu)
+        .onPreferenceChange(MMenuRowIDs.self) { [menu] ids in MainActor.assumeIsolated { menu.rows = ids } }
+        .windowSheet(isMenu: true)   // the page's own Esc and Delete wait while a menu is open
+        #if os(iOS)
+        .background(MMenuCorners())
+        .background { keys }
+        #endif
+        .presentationBackground(DS.token.surfaceRaised)
+        // Without the list, `menu` would hold this view and the view `menu`: the notebook behind it would stay in memory.
+        .onAppear { [menu, dismiss] in
+            menu.dismiss = { dismiss() }
+            #if os(macOS)
+            menu.takeKeys()
+            #endif
+        }
+        .onDisappear {
+            #if os(macOS)
+            menu.releaseKeys()
+            #endif
+            menu.runChosen()
+        }
+    }
+
+    #if os(iOS)
+    /// The keyboard, as in a system menu. Key equivalents, not focus: a menu must not end the typing it was opened from.
+    private var keys: some View {
+        Group {
+            Button("Next") { menu.step(1) }.keyboardShortcut(.downArrow, modifiers: [])
+            Button("Previous") { menu.step(-1) }.keyboardShortcut(.upArrow, modifiers: [])
+            Button("Choose") { menu.pressed = menu.current }.keyboardShortcut(.return, modifiers: [])
+            Button("Close") { menu.back() }.keyboardShortcut(.cancelAction)
+        }
+        .hidden().accessibilityHidden(true)
+    }
+    #endif
+}
+
+/// The open menu, for its rows. nil in a system menu.
+@MainActor @Observable final class MMenuState {
+    struct Submenu { let title: String; let content: AnyView }
+
+    var submenus: [Submenu] = []
+    /// The enabled rows from top to bottom, the one the arrow keys are on, and the one Return was pressed on.
+    fileprivate(set) var rows: [UUID] = []
+    fileprivate var current: UUID?
+    fileprivate var pressed: UUID?
+    @ObservationIgnored fileprivate var dismiss: () -> Void = {}
+    @ObservationIgnored private var chosen: (() -> Void)?
+
+    /// Closes the menu, then runs `action`: a sheet or file picker can't open over a menu that is still there.
+    func close(then action: @escaping () -> Void) {
+        chosen = action
+        dismiss()
+    }
+
+    fileprivate func runChosen() {
+        guard let action = chosen else { return }
+        chosen = nil
+        DispatchQueue.main.async(execute: action)
+    }
+
+    /// Out of a submenu, or closes the menu.
+    fileprivate func back() { if submenus.isEmpty { dismiss() } else { submenus.removeLast() } }
+
+    #if os(macOS)
+    @ObservationIgnored private var keyMonitor: Any?
+
+    /// Until the menu closes, it has the keyboard, as a system menu has. A popover isn't the key window, so key equivalents
+    /// in it get nothing: Return went to the text field behind the menu, and in the New Document sheet made a notebook.
+    fileprivate func takeKeys() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            guard let self, !event.modifierFlags.contains(.command) else { return event }
+            switch event.specialKey {
+            case .downArrow: step(1)
+            case .upArrow: step(-1)
+            case .carriageReturn, .enter: pressed = current
+            default: if event.keyCode == 53 { back() }   // Esc
+            }
+            return nil
+        }
+    }
+
+    fileprivate func releaseKeys() {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
+    }
+    #endif
+
+    fileprivate func step(_ by: Int) {
+        guard !rows.isEmpty else { return }
+        guard let index = rows.firstIndex(where: { $0 == current }) else { current = by > 0 ? rows.first : rows.last; return }
+        current = rows[(index + by + rows.count) % rows.count]
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var mMenu: MMenuState? = nil
+    @Entry fileprivate var mMenuRowIsCurrent = false
+}
+
+private struct MMenuRowIDs: PreferenceKey {
+    static let defaultValue: [UUID] = []
+    static func reduce(value: inout [UUID], nextValue: () -> [UUID]) { value += nextValue() }
+}
+
+/// Makes a row one the arrow keys stop at and Return runs.
+private struct MMenuKeyRow: ViewModifier {
+    let run: () -> Void
+    @State private var id = UUID()
+    @Environment(\.mMenu) private var menu
+    @Environment(\.isEnabled) private var enabled
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.mMenuRowIsCurrent, menu != nil && menu?.current == id)
+            .id(id)
+            .preference(key: MMenuRowIDs.self, value: enabled ? [id] : [])
+            .onChange(of: menu?.pressed) { _, pressed in
+                guard pressed == id else { return }
+                menu?.pressed = nil
+                run()
+            }
+    }
+}
+
+// MARK: - Rows
+
+/// Figma: MenuItem `32:3932`, `state` Default / Highlighted / Disabled. A 44 pt row (28 pt on Mac) for a menu or a
+/// custom popover.
+struct MMenuItem: View {
+    let title: String
+    var symbol: String? = nil
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            if let symbol { Label(title, systemImage: symbol) } else { Text(title) }
+        }
+        .buttonStyle(MMenuItemStyle())
+    }
+}
+
+/// `closesMenu`: a plain Button in a menu; the menu closes, then the button runs.
+struct MMenuItemStyle: PrimitiveButtonStyle {
+    var closesMenu = false
+    func makeBody(configuration: Configuration) -> some View { Row(configuration: configuration, closesMenu: closesMenu) }
+
+    private struct Row: View {
+        let configuration: PrimitiveButtonStyleConfiguration
+        let closesMenu: Bool
+        @Environment(\.mMenu) private var menu
+        @Environment(\.mMetrics) private var metrics
+
+        var body: some View {
+            let destructive = configuration.role == .destructive
+            Button(role: configuration.role, action: run) {
+                configuration.label
+                    .labelStyle(MMenuLabelStyle(destructive: destructive, mac: metrics.isMac))
+                    .mText(metrics.isMac ? .macBody : .body)
+                    .foregroundStyle(destructive ? DS.token.accentRed : DS.token.textPrimary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(MMenuRowLook())
+            .modifier(MMenuKeyRow(run: run))
+        }
+
+        private func run() {
+            if closesMenu, let menu { menu.close { configuration.trigger() } } else { configuration.trigger() }
+        }
+    }
+}
+
+private struct MMenuRowLook: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { RowBody(configuration: configuration) }
+
+    private struct RowBody: View {
+        let configuration: ButtonStyleConfiguration
+        @State private var hovered = false
+        @Environment(\.isEnabled) private var enabled
+        @Environment(\.isFocused) private var focused
+        @Environment(\.mMenuRowIsCurrent) private var current
+        @Environment(\.mMetrics) private var metrics
+
+        var body: some View {
+            let mac = metrics.isMac
+            configuration.label
+                .padding(.horizontal, mac ? 10 : 14)
+                .padding(.vertical, mac ? 4 : 8)   // a title over several lines at large text
+                .frame(minHeight: mac ? 28 : 44)
+                .background(highlighted ? DS.token.controlActive : .clear)
+                .opacity(enabled ? 1 : disabledOpacity)
+                .contentShape(Rectangle())
+                .onHover { hovered = $0 }
+        }
+
+        /// Figma "Highlighted": pointer over it, pressed, or on it with the keyboard.
+        private var highlighted: Bool { enabled && (hovered || focused || current || configuration.isPressed) }
+    }
+}
+
+/// Icon (18 pt, `text/secondary`), then the title.
+private struct MMenuLabelStyle: LabelStyle {
+    let destructive: Bool
+    let mac: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: mac ? 8 : 12) {
+            configuration.icon.font(.system(size: mac ? 13 : 16))
+                .foregroundStyle(destructive ? DS.token.accentRed : DS.token.textSecondary)
+                .frame(width: mac ? 16 : 18, height: mac ? 16 : 18)
+                .accessibilityHidden(true)
+            configuration.title
+        }
+    }
+}
+
+/// A switch in a menu; the menu stays open.
+private struct MMenuToggleStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        let mac = MPlatformMetrics.current.isMac
+        Toggle(isOn: configuration.$isOn) {
+            configuration.label.labelStyle(MMenuLabelStyle(destructive: false, mac: mac))
+                .mText(mac ? .macBody : .body).foregroundStyle(DS.token.textPrimary)
+        }
+        .toggleStyle(.marginSwitch)
+        .padding(.horizontal, mac ? 10 : 14).frame(minHeight: mac ? 28 : 44)
+        .modifier(MMenuKeyRow { configuration.isOn.toggle() })
+    }
+}
+
+/// One of several choices, with a checkmark when it is the current one.
+struct MMenuChoice: View {
+    let title: String
+    var symbol: String? = nil
+    let chosen: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Group { if let symbol { Label(title, systemImage: symbol) } else { Text(title) } }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if chosen {
+                    Image(systemName: "checkmark").mText(MPlatformMetrics.current.isMac ? .macCaption : .callout)
+                        .foregroundStyle(DS.token.accentBlue).accessibilityHidden(true)
+                }
+            }
+        }
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+    }
+}
+
+/// What a menu is about, above its rows.
+struct MMenuHeader: View {
+    let title: String
+    var details: [String] = []
+
+    var body: some View {
+        let mac = MPlatformMetrics.current.isMac
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).mText(mac ? .macBodyEmphasised : .headlineSmall).foregroundStyle(DS.token.textPrimary).lineLimit(2)
+            ForEach(details.filter { !$0.isEmpty }, id: \.self) { detail in
+                Text(detail).mText(mac ? .macCaption : .caption).foregroundStyle(DS.token.textSecondary).lineLimit(2)
+            }
+        }
+        .padding(.horizontal, mac ? 10 : 14).padding(.top, mac ? 4 : 8).padding(.bottom, mac ? 6 : 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        Divider()
+    }
+}
+
+/// A menu in a menu. In a dropdown its rows take the place of the others, under a row that leads back; in a system
+/// context menu it is a system submenu.
+struct MSubmenu<Content: View>: View {
+    private let title: String
+    private let symbol: String
+    private let content: () -> Content
+    @Environment(\.mMenu) private var menu
+
+    init(_ title: String, systemImage: String = "", @ViewBuilder content: @escaping () -> Content) {
+        (self.title, symbol, self.content) = (title, systemImage, content)
+    }
+
+    var body: some View {
+        if let menu {
+            Button { menu.submenus.append(.init(title: title, content: AnyView(content()))) } label: {
+                HStack(spacing: 8) {
+                    Group { if symbol.isEmpty { Text(title) } else { Label(title, systemImage: symbol) } }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Image(systemName: "chevron.right").mText(MPlatformMetrics.current.isMac ? .macCaption : .caption)
+                        .foregroundStyle(DS.token.textTertiary).accessibilityHidden(true)
+                }
+            }
+            .buttonStyle(MMenuItemStyle())
+            .accessibilityHint("Opens a submenu")
+        } else if symbol.isEmpty {
+            Menu(title, content: content)
+        } else {
+            Menu(title, systemImage: symbol, content: content)
+        }
+    }
+}
+
+private struct MMenuBackRow: View {
+    let title: String
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Label { Text(title).mText(MPlatformMetrics.current.isMac ? .macBodyEmphasised : .bodyMedium) } icon: { Image(systemName: "chevron.left") }
+        }
+        .buttonStyle(MMenuItemStyle())
+        .accessibilityLabel("Back from \(title)")
+        .accessibilityIdentifier("menuBack")
+    }
+}
+
+#if os(iOS)
+/// Gives the popover around a menu `DS.radius.menu`: SwiftUI has no setting for it (`presentationCornerRadius` is for
+/// sheets) and the system's is 34 pt. Before iOS 26 the system's own, smaller radius stays.
+// ponytail: sets the public corner configuration on the system's popover views. If a later iOS draws popovers another way,
+// menus fall back to the system radius and `testMenusHaveTheSmallCorner` fails.
+private struct MMenuCorners: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView { Probe() }
+    func updateUIView(_ view: UIView, context: Context) {}
+
+    private final class Probe: UIView {
+        override func didMoveToWindow() { super.didMoveToWindow(); round() }
+        override func layoutSubviews() { super.layoutSubviews(); round() }
+
+        private func round() {
+            guard #available(iOS 26.0, *), window != nil else { return }
+            let controller = sequence(first: self as UIResponder, next: \.next).lazy.compactMap { $0 as? UIViewController }.first
+            // Not a sheet: the "…" menu is one in a compact window.
+            guard let popover = controller?.activePresentationController as? UIPopoverPresentationController else { return }
+            for view in sequence(first: self as UIView, next: \.superview).prefix(while: { $0 !== popover.containerView && !($0 is UIWindow) }) {
+                view.cornerConfiguration = .corners(radius: .fixed(DS.radius.menu))
+            }
+        }
+    }
+}
+#endif

@@ -1,0 +1,32 @@
+name: Set up Xcode
+description: Point DEVELOPER_DIR at the newest released Xcode matching $XCODE_GLOB (no betas or RCs); optionally install XcodeGen and generate the project.
+inputs:
+  xcodegen:
+    description: Install XcodeGen and run xcodegen generate
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: Select Xcode
+      shell: bash
+      run: |
+        set -euo pipefail
+        ls -d /Applications/Xcode*.app
+        xcode=$(ls -d ${XCODE_GLOB:-/Applications/Xcode_26*.app} 2>/dev/null | grep -viE 'beta|release_candidate|_rc' | sort -V | tail -1 || true)
+        if [ -z "$xcode" ]; then
+          echo "::error::No Xcode matching ${XCODE_GLOB:-/Applications/Xcode_26*.app} on this runner"
+          exit 1
+        fi
+        echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+        # Build caches are only valid for one compiler.
+        echo "XCODE_ID=$(basename "$xcode" .app)" >> "$GITHUB_ENV"
+        DEVELOPER_DIR="$xcode/Contents/Developer" xcodebuild -version
+        DEVELOPER_DIR="$xcode/Contents/Developer" swift --version
+    - name: Install XcodeGen and generate the project
+      if: inputs.xcodegen == 'true'
+      shell: bash
+      env:
+        HOMEBREW_NO_AUTO_UPDATE: "1"
+      run: |
+        brew install xcodegen
+        xcodegen generate

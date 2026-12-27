@@ -1,0 +1,97 @@
+name: Margin
+options:
+  bundleIdPrefix: com.nairsh
+  deploymentTarget:
+    iOS: "18.0"
+    macOS: "15.0"
+packages:
+  MarginCore:
+    path: MarginCore
+targets:
+  Margin:
+    type: application
+    supportedDestinations: [iOS, macOS]
+    sources: [App]
+    info:
+      path: App/Info.plist
+      properties:
+        UIAppFonts: [MarginInstrumentSans.ttf]
+        # The daily backup, at night on the charger (THE-107).
+        BGTaskSchedulerPermittedIdentifiers: [com.nairsh.margin.backup]
+        UIBackgroundModes: [audio, processing]   # audio: a recording goes on when the iPad locks (THE-65)
+        ATSApplicationFontsPath: .
+        # "Open in Margin" (THE-103). In place: no second copy of a big PDF; the import copies it into the library.
+        LSSupportsOpeningDocumentsInPlace: true
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: PDF or image
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.adobe.pdf, public.image]
+          - CFBundleTypeName: Margin File
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Owner
+            LSTypeIsPackage: true
+            LSItemContentTypes: [com.nairsh.margin.export]
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.nairsh.margin.export
+            UTTypeDescription: Margin File
+            UTTypeConformsTo: [com.apple.package]
+            UTTypeTagSpecification:
+              public.filename-extension: [marginexport]
+          - UTTypeIdentifier: com.nairsh.margin.notebook-drag   # NotebookDrag (App/Library/FolderTile.swift)
+            UTTypeDescription: Margin notebook drag
+            UTTypeConformsTo: [public.data]
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleExternalDisplayNonInteractive:
+              - UISceneConfigurationName: Presentation
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).ExternalDisplaySceneDelegate
+    dependencies:
+      - package: MarginCore
+      - package: MarginCore
+        product: MarginCloud
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.nairsh.margin
+        # App/Assets.xcassets/AppIcon.appiconset is drawn by scripts/make-icon.swift.
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: YES
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        # Audio recording synced to ink (M7). The app isn't sandboxed, but the hardened runtime (below) refuses the
+        # microphone to a signed Mac build without com.apple.security.device.audio-input. That entitlement needs no team.
+        CODE_SIGN_ENTITLEMENTS[sdk=macosx*]: App/Margin-macOS.entitlements
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "Margin records audio while you write, so you can play it back with your notes."
+        INFOPLIST_KEY_NSCameraUsageDescription: "Margin uses the camera to scan paper pages into your documents."
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: NO   # App/Info.plist carries the manifest (external display scene)
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        SWIFT_VERSION: "6.0"
+        ENABLE_HARDENED_RUNTIME: YES
+      configs:
+        Debug:
+          CODE_SIGNING_ALLOWED: NO
+  MarginUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [MarginUITests]
+    dependencies:
+      - target: Margin
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.nairsh.margin.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
+schemes:
+  Margin:
+    build:
+      targets:
+        Margin: all
+    test:
+      # Tests attach the screenshots we need; avoid capturing every UI action.
+      captureScreenshotsAutomatically: false
+      preferredScreenCaptureFormat: screenshots
+      targets:
+        - MarginUITests

@@ -1,0 +1,142 @@
+import XCTest
+
+/// The editor's basics: create a notebook, draw, undo and redo, erase (whole stroke and partial), inline text, add a
+/// page, and finger drags that scroll when only the Pencil draws; ink is saved when going back to the library.
+@MainActor
+final class EditorBasicsUITests: XCTestCase {
+    func testCreateDrawUndoRedoAndReturnToLibrary() throws {
+        let app = launchApp(canvasTimeout: nil)
+        showLibrary(app)
+        shot("Library", app)
+        createNotebook("UI Test Notes", app)
+        let canvas = app.pageCanvas
+        XCTAssertTrue(app.buttons["toolPen"].isHittable)
+        XCTAssertTrue((canvas.value as? String)?.hasPrefix("0 elements;") == true, "\(String(describing: canvas.value))")
+        canvas.point(0.25, 0.25).press(forDuration: 0.1, thenDragTo: canvas.point(0.70, 0.35), withVelocity: .slow, thenHoldForDuration: 0.1)
+        XCTAssertTrue(app.buttons["undoButton"].isEnabled)
+        XCTAssertTrue(waitCount(1, canvas))
+        shot("Editor with ink", app)
+        app.buttons["undoButton"].tap()
+        XCTAssertTrue(waitCount(0, canvas))
+        app.buttons["redoButton"].tap()
+        XCTAssertTrue(waitCount(1, canvas))
+        tapHome(app)
+        XCTAssertTrue(app.buttons["notebookTile_UI Test Notes"].appears(timeout: 5))
+        shot("Library with notebook", app)
+        app.buttons["notebookTile_UI Test Notes"].tap()
+        XCTAssertTrue(waitCount(1, app.pageCanvas))
+    }
+
+    func testDemoLaunchAndPageTools() throws {
+        let app = launchApp(Seed.demo, canvasTimeout: 10)
+        if app.windows.firstMatch.horizontalSizeClass == .regular, !app.buttons["pageThumbnail1"].exists {
+            // Without the page sidebar the page is centred under the toolbar (V3.5: the sidebar folds away in the editor).
+            let page = app.pageCanvas.frame
+            let card = app.element("editorToolbar").frame
+            XCTAssertEqual(page.minX - card.minX, card.maxX - page.maxX, accuracy: 6, "page \(page) card \(card)")
+        }
+        shot("Demo editor", app)
+        tapMoreItem("addPageButton", app)
+        XCTAssertTrue(app.buttons["undoButton"].isEnabled)
+        app.buttons["undoButton"].tap()
+        tapHome(app)
+        XCTAssertTrue(app.buttons["notebookTile_Welcome to Margin"].appears(timeout: 5))
+    }
+
+    func testErasersAndInlineText() throws {
+        let app = launchApp(Seed.demo, canvasTimeout: nil)
+        let canvas = app.pageCanvas
+        XCTAssertTrue(canvas.appears(timeout: 10))
+        XCTAssertTrue(waitCount(4, canvas))
+        app.buttons["toolEraser"].tap()
+        let inkPoint = canvas.point(250.0 / 595.28, 220.0 / 841.89)
+        inkPoint.tap()
+        XCTAssertTrue(waitCount(3, canvas))
+        app.buttons["undoButton"].tap()
+        XCTAssertTrue(waitCount(4, canvas))
+        app.buttons["toolEraser"].tap()
+        // The V3.5 eraser pop-up (T2a): Partial is the pixel eraser. A second tap on the tool closes the pop-up
+        // (a coordinate tap: XCTest reports the tool as covered while the popover is up; the tap still closes it).
+        app.buttons["eraserMode_partial"].tap()
+        app.buttons["toolEraser"].point(0.5, 0.5).tap()
+        inkPoint.tap()
+        XCTAssertTrue(waitCount(5, canvas))
+        app.buttons["undoButton"].tap()
+        XCTAssertTrue(waitCount(4, canvas))
+        app.buttons["toolText"].tap()
+        canvas.point(0.2, 0.48).tap()
+        let text = app.textViews["inlineTextEditor"]
+        text.enter("Inline text works")
+        app.buttons["finishTextButton"].tap()
+        XCTAssertTrue(waitCount(5, canvas))
+        // The tap reaches the page under the tick too; it must not open another box there (THE-116).
+        XCTAssertFalse(text.appears(timeout: 1))
+        XCTAssertEqual(app.buttons.matching(identifier: "finishTextButton").count, 0)
+        // Beside an open box a tap only closes it.
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.8)).tap()
+        XCTAssertTrue(text.appears(timeout: 5))
+        canvas.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.65)).tap()
+        XCTAssertTrue(text.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(text.appears(timeout: 1))
+        shot("Inline text and eraser tools", app)
+        canvas.point(0.2, 0.65).tap()
+        text.enter("Saved when closing")
+        tapHome(app)
+        app.buttons["notebookTile_Welcome to Margin"].tap()
+        XCTAssertTrue(waitCount(6, app.pageCanvas))
+    }
+
+    /// Killed without a warning (a crash, an empty battery), with a text box still open: at most the last seconds are lost.
+    func testAKilledAppKeepsInkAndTextStillBeingTyped() {
+        let app = launchApp(Seed.demoNoPages, canvasTimeout: 10)
+        let canvas = app.pageCanvas
+        XCTAssertTrue(waitCount(4, canvas))
+        canvas.point(0.25, 0.75).press(forDuration: 0.1, thenDragTo: canvas.point(0.70, 0.8), withVelocity: .slow, thenHoldForDuration: 0.1)
+        XCTAssertTrue(waitCount(5, canvas))
+        app.buttons["toolText"].tap()
+        canvas.point(0.2, 0.48).tap()
+        let text = app.textViews["inlineTextEditor"]
+        text.enter("Not closed yet")
+        // Open text goes onto the page after 5 s, and every change is saved 2 s after the last one. The time is the point here.
+        _ = XCTWaiter.wait(for: [expectation(description: "time passes")], timeout: 10)
+        XCTAssertTrue(text.exists, "the box is still open")
+        XCTAssertTrue((canvas.value as? String)?.hasPrefix("6 elements") == true, "its text is on the page: \(canvas.value ?? "")")
+        relaunch(app)
+        XCTAssertTrue(app.pageCanvas.appears(timeout: 15))
+        XCTAssertTrue(waitCount(6, app.pageCanvas), "\(app.pageCanvas.value ?? "")")
+        shot("After a kill while typing", app)
+    }
+
+    /// THE-131: pulling past the last page and holding adds one page when the finger lets go; a quick pull adds none.
+    func testPullPastTheEndAndHoldAddsOnePage() {
+        let app = launchApp(Seed.demoNoPages + ["-MarginForcePencilOnly", "YES"], canvasTimeout: 10)
+        let label = app.staticTexts["currentPageLabel"]
+        func pull(hold: TimeInterval) {
+            app.point(0.5, 0.8).press(forDuration: 0.05, thenDragTo: app.point(0.5, 0.25), withVelocity: .fast, thenHoldForDuration: hold)
+        }
+        func pages() -> Int { Int(label.label.components(separatedBy: " of ").last ?? "") ?? 0 }
+        XCTAssertTrue(label.appears(timeout: 5))
+        let before = pages()
+        XCTAssertGreaterThan(before, 0, label.label)
+        // To the very end, with flings: they bounce there and add nothing.
+        for _ in 0..<4 { app.swipeUp(velocity: .fast) }
+        XCTAssertEqual(pages(), before, "a fling adds nothing")
+        pull(hold: 1.2)
+        XCTAssertTrue(waitFor { pages() == before + 1 }, label.label)
+        shot("page added by pulling", app)
+        app.buttons["undoButton"].tap()
+        XCTAssertTrue(waitFor { pages() == before }, "one Undo removes it: \(label.label)")
+    }
+
+    func testPencilOnlyFingerDragScrollsWithoutInk() {
+        let app = launchApp(Seed.demoNoPages + ["-MarginForcePencilOnly", "YES"], canvasTimeout: 10)
+        let canvas = app.pageCanvas
+        XCTAssertFalse(fingerDrawingIsOn(app))
+        let before = canvas.frame.minY
+        let start = app.point(0.5, 0.7)
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -220)))
+        XCTAssertTrue(waitCount(4, canvas))
+        XCTAssertLessThan(canvas.frame.minY, before - 20)
+        shot("Pencil only finger scroll", app)
+    }
+}

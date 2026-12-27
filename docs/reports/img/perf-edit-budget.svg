@@ -1,0 +1,70 @@
+<svg xmlns='http://www.w3.org/2000/svg' width='1000' height='470' viewBox='0 0 1000 470'>
+<rect x='0.0' y='0.0' width='1000.0' height='470.0' fill='#FFFFFF' stroke='none' stroke-width='0' />
+<text x='500.0' y='26.0' font-size='16' text-anchor='middle' font-weight='bold' fill='#222' font-family='-apple-system, Helvetica, Arial, sans-serif'>Main-thread time per event vs the 8.3 ms frame at 120 Hz</text>
+<text x='500.0' y='44.0' font-size='11' text-anchor='middle' font-weight='normal' fill='#444' font-family='-apple-system, Helvetica, Arial, sans-serif'>Stacked from separately measured parts; sums are Inferred. Machine in each row label.</text>
+<line x1='330.0' y1='64.0' x2='330.0' y2='350.0' stroke='#EEE' stroke-width='1'/>
+<text x='330.0' y='364.0' font-size='10' text-anchor='middle' font-weight='normal' fill='#444' font-family='-apple-system, Helvetica, Arial, sans-serif'>0</text>
+<line x1='373.8' y1='64.0' x2='373.8' y2='350.0' stroke='#EEE' stroke-width='1'/>
+<text x='373.8' y='364.0' font-size='10' text-anchor='middle' font-weight='normal' fill='#444' font-family='-apple-system, Helvetica, Arial, sans-serif'>10</text>
+<line x1='417.7' y1='64.0' x2='417.7' y2='350.0' stroke='#EEE' stroke-width='1'/>
+<text x='417.7' y='364.0' font-size='10' text-anchor='middle' font-weight='normal' fill='#444' font-family='-apple-system, Helvetica, Arial, sans-serif'>20</text>
+<line x1='461.5' y1='64.0' x2='461.5' y2='350.0' stroke='#EEE' stroke-width='1'/>
+<text x='461.5' y='364.0' font-size='10' text-anchor='middle' font-weight='normal' fill='#444' font-family='-apple-system, Helvetica, Arial, sans-serif'>30</text>
+<line x1='505.4' y1='64.0' x2='505.4' y2='350.0' stroke='#EEE' stroke-width='1'/>
+<text x='505.4' y='364.0' font-size='10' text-anchor='middle' font-weight='normal' fill='#444' font-family='-apple-system, Helvetica, Arial, sans-serif'>40</text>
+<line x1='549.2' y1='64.0' x2='549.2' y2='350.0' stroke='#EEE' stroke-width='1'/>
+<text x='549.2' y='364.0' font-size='10' text-anchor='middle' font-weight='normal' fill='#444' font-family='-apple-system, Helvetica, Arial, sans-serif'>50</text>
+<line x1='593.1' y1='64.0' x2='593.1' y2='350.0' stroke='#EEE' stroke-width='1'/>
+<text x='593.1' y='364.0' font-size='10' text-anchor='middle' font-weight='normal' fill='#444' font-family='-apple-system, Helvetica, Arial, sans-serif'>60</text>
+<line x1='636.9' y1='64.0' x2='636.9' y2='350.0' stroke='#EEE' stroke-width='1'/>
+<text x='636.9' y='364.0' font-size='10' text-anchor='middle' font-weight='normal' fill='#444' font-family='-apple-system, Helvetica, Arial, sans-serif'>70</text>
+<line x1='680.8' y1='64.0' x2='680.8' y2='350.0' stroke='#EEE' stroke-width='1'/>
+<text x='680.8' y='364.0' font-size='10' text-anchor='middle' font-weight='normal' fill='#444' font-family='-apple-system, Helvetica, Arial, sans-serif'>80</text>
+<line x1='724.6' y1='64.0' x2='724.6' y2='350.0' stroke='#EEE' stroke-width='1'/>
+<text x='724.6' y='364.0' font-size='10' text-anchor='middle' font-weight='normal' fill='#444' font-family='-apple-system, Helvetica, Arial, sans-serif'>90</text>
+<line x1='768.5' y1='64.0' x2='768.5' y2='350.0' stroke='#EEE' stroke-width='1'/>
+<text x='768.5' y='364.0' font-size='10' text-anchor='middle' font-weight='normal' fill='#444' font-family='-apple-system, Helvetica, Arial, sans-serif'>100</text>
+<line x1='812.3' y1='64.0' x2='812.3' y2='350.0' stroke='#EEE' stroke-width='1'/>
+<text x='812.3' y='364.0' font-size='10' text-anchor='middle' font-weight='normal' fill='#444' font-family='-apple-system, Helvetica, Arial, sans-serif'>110</text>
+<line x1='856.2' y1='64.0' x2='856.2' y2='350.0' stroke='#EEE' stroke-width='1'/>
+<text x='856.2' y='364.0' font-size='10' text-anchor='middle' font-weight='normal' fill='#444' font-family='-apple-system, Helvetica, Arial, sans-serif'>120</text>
+<line x1='900.0' y1='64.0' x2='900.0' y2='350.0' stroke='#EEE' stroke-width='1'/>
+<text x='900.0' y='364.0' font-size='10' text-anchor='middle' font-weight='normal' fill='#444' font-family='-apple-system, Helvetica, Arial, sans-serif'>130</text>
+<text x='615.0' y='382.0' font-size='12' text-anchor='middle' font-weight='normal' fill='#222' font-family='-apple-system, Helvetica, Arial, sans-serif'>Main-thread time (ms)</text>
+<text x='322.0' y='91.0' font-size='11' text-anchor='end' font-weight='normal' fill='#222' font-family='-apple-system, Helvetica, Arial, sans-serif'>Pen stroke, 5k-stroke page, 1 canvas (M4)</text>
+<rect x='330.0' y='70.0' width='17.5' height='34.0' fill='#0072B2' stroke='#FFF' stroke-width='1' />
+<rect x='347.5' y='70.0' width='4.6' height='34.0' fill='#E69F00' stroke='#FFF' stroke-width='1' />
+<text x='372.4' y='91.0' font-size='11' text-anchor='start' font-weight='bold' fill='#222' font-family='-apple-system, Helvetica, Arial, sans-serif'>5.0 ms</text>
+<text x='322.0' y='147.0' font-size='11' text-anchor='end' font-weight='normal' fill='#222' font-family='-apple-system, Helvetica, Arial, sans-serif'>Pen stroke, same page in both split panes (M4)</text>
+<rect x='330.0' y='126.0' width='17.5' height='34.0' fill='#0072B2' stroke='#FFF' stroke-width='1' />
+<rect x='347.5' y='126.0' width='17.5' height='34.0' fill='#56B4E9' stroke='#FFF' stroke-width='1' />
+<rect x='365.0' y='126.0' width='4.6' height='34.0' fill='#E69F00' stroke='#FFF' stroke-width='1' />
+<text x='375.6' y='147.0' font-size='11' text-anchor='start' font-weight='bold' fill='#222' font-family='-apple-system, Helvetica, Arial, sans-serif'>9.0 ms  (1.1 frames)</text>
+<text x='322.0' y='203.0' font-size='11' text-anchor='end' font-weight='normal' fill='#222' font-family='-apple-system, Helvetica, Arial, sans-serif'>Autosave lands, 2,000 notebooks (M1 Pro)</text>
+<rect x='330.0' y='182.0' width='219.2' height='34.0' fill='#009E73' stroke='#FFF' stroke-width='1' />
+<text x='555.2' y='203.0' font-size='11' text-anchor='start' font-weight='bold' fill='#222' font-family='-apple-system, Helvetica, Arial, sans-serif'>50.0 ms  (6.0 frames)</text>
+<text x='322.0' y='259.0' font-size='11' text-anchor='end' font-weight='normal' fill='#222' font-family='-apple-system, Helvetica, Arial, sans-serif'>Tab switch from a 5k-stroke page (M4)</text>
+<rect x='330.0' y='238.0' width='246.4' height='34.0' fill='#D55E00' stroke='#FFF' stroke-width='1' />
+<rect x='576.4' y='238.0' width='96.9' height='34.0' fill='#CC79A7' stroke='#FFF' stroke-width='1' />
+<text x='679.3' y='259.0' font-size='11' text-anchor='start' font-weight='bold' fill='#222' font-family='-apple-system, Helvetica, Arial, sans-serif'>78.3 ms  (9.4 frames)</text>
+<text x='322.0' y='315.0' font-size='11' text-anchor='end' font-weight='normal' fill='#222' font-family='-apple-system, Helvetica, Arial, sans-serif'>Sync pull with nothing new (M4)</text>
+<rect x='330.0' y='294.0' width='466.1' height='34.0' fill='#999999' stroke='#FFF' stroke-width='1' />
+<text x='802.1' y='315.0' font-size='11' text-anchor='start' font-weight='bold' fill='#222' font-family='-apple-system, Helvetica, Arial, sans-serif'>106.3 ms  (12.8 frames)</text>
+<line x1='366.4' y1='60.0' x2='366.4' y2='332.0' stroke='#D55E00' stroke-width='2' stroke-dasharray='6,4'/>
+<text x='370.4' y='58.0' font-size='10' text-anchor='start' font-weight='bold' fill='#D55E00' font-family='-apple-system, Helvetica, Arial, sans-serif'>8.3 ms</text>
+<rect x='30.0' y='390.0' width='12.0' height='12.0' fill='#0072B2' stroke='none' stroke-width='0' />
+<text x='47.0' y='400.0' font-size='10' text-anchor='start' font-weight='normal' fill='#222' font-family='-apple-system, Helvetica, Arial, sans-serif'>canvas dictionary diff</text>
+<rect x='275.0' y='390.0' width='12.0' height='12.0' fill='#E69F00' stroke='none' stroke-width='0' />
+<text x='292.0' y='400.0' font-size='10' text-anchor='start' font-weight='normal' fill='#222' font-family='-apple-system, Helvetica, Arial, sans-serif'>sync tracker</text>
+<rect x='520.0' y='390.0' width='12.0' height='12.0' fill='#56B4E9' stroke='none' stroke-width='0' />
+<text x='537.0' y='400.0' font-size='10' text-anchor='start' font-weight='normal' fill='#222' font-family='-apple-system, Helvetica, Arial, sans-serif'>second canvas diff</text>
+<rect x='765.0' y='390.0' width='12.0' height='12.0' fill='#009E73' stroke='none' stroke-width='0' />
+<text x='782.0' y='400.0' font-size='10' text-anchor='start' font-weight='normal' fill='#222' font-family='-apple-system, Helvetica, Arial, sans-serif'>library sorts in root onChange</text>
+<rect x='30.0' y='410.0' width='12.0' height='12.0' fill='#D55E00' stroke='none' stroke-width='0' />
+<text x='47.0' y='420.0' font-size='10' text-anchor='start' font-weight='normal' fill='#222' font-family='-apple-system, Helvetica, Arial, sans-serif'>page JSON encode</text>
+<rect x='275.0' y='410.0' width='12.0' height='12.0' fill='#CC79A7' stroke='none' stroke-width='0' />
+<text x='292.0' y='420.0' font-size='10' text-anchor='start' font-weight='normal' fill='#222' font-family='-apple-system, Helvetica, Arial, sans-serif'>page file write + rest of save</text>
+<rect x='520.0' y='410.0' width='12.0' height='12.0' fill='#999999' stroke='none' stroke-width='0' />
+<text x='537.0' y='420.0' font-size='10' text-anchor='start' font-weight='normal' fill='#222' font-family='-apple-system, Helvetica, Arial, sans-serif'>applyIncoming no-op (decode, merge)</text>
+<text x='30.0' y='458.0' font-size='10' text-anchor='start' font-weight='normal' fill='#555' font-family='-apple-system, Helvetica, Arial, sans-serif' font-style='italic'>Tile drawing, background saves and OCR run off main and are not shown. Sources: I1/I2 (perf-ink), S2/S9 (perf-storage), N1 (perf-library).</text>
+</svg>
