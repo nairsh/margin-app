@@ -130,7 +130,7 @@ extension LibraryView {
             ForEach(folders) { folder in v35FolderTree(folder, level: 0) }
             if folders.isEmpty {
                 MSidebarRow(title: "New Folder", action: { newFolderAction(parent: nil) }) {
-                    Image(systemName: "folder.badge.plus").font(.system(size: isMac ? 12 : 14)).foregroundStyle(DS.token.textSecondary)
+                    Image(systemName: "folder.badge.plus").font(.system(size: isMac ? 12 : usesAccessibleSidebar ? sidebarGlyphSize : 14)).foregroundStyle(DS.token.textSecondary)
                 }
                 .accessibilityIdentifier("sidebarNewFolder")
             }
@@ -162,7 +162,7 @@ extension LibraryView {
             ForEach(documents.prefix(5)) { document in
                 MSidebarRow(title: document.title, selected: session.editor?.document.notebook.id == document.id, level: 1,
                             action: { session.openFromLibrary(document.id) }) {
-                    MDocIcon(pdf: document.hasPDF, size: isMac ? 13 : 15).foregroundStyle(DS.token.textSecondary)
+                    MDocIcon(pdf: document.hasPDF, size: isMac ? 13 : sidebarGlyphSize).foregroundStyle(DS.token.textSecondary)
                 }
                 .contextMenu { notebookMenu(document) }
                 .accessibilityIdentifier("sidebar_\(name)_\(document.title)")
@@ -185,7 +185,8 @@ extension LibraryView {
             }
             .padding(.horizontal, isMac ? 8 : 10).frame(height: isMac ? 30 : 38)
             .background(isMac ? DS.token.controlHover : DS.token.surfaceRaised, in: RoundedRectangle(cornerRadius: isMac ? 8 : 10))
-            .contentShape(RoundedRectangle(cornerRadius: isMac ? 8 : 10))
+            .mContrastEdge(RoundedRectangle(cornerRadius: isMac ? 8 : 10))
+            .mHitOutset()
         }
         .buttonStyle(MPressStyle())
         .accessibilityLabel("Search all notes").accessibilityIdentifier("librarySearchButton")
@@ -222,13 +223,13 @@ extension LibraryView {
 
     /// The Folders heading is always there, with a + that makes a folder at the top level (THE-143).
     private var folderSectionHeader: some View {
-        MSidebarSection(title: "Folders")
+        MSidebarSection(title: "Folders", hasButton: true)
             .overlay(alignment: .trailing) {
                 Button { newFolderAction(parent: nil) } label: {
-                    Image(systemName: "plus").font(.system(size: isMac ? 11 : 14, weight: .medium)).frame(minWidth: isMac ? 24 : 44, alignment: .trailing)
+                    Image(systemName: "plus").font(.system(size: isMac ? 11 : usesAccessibleSidebar ? 24 : 14, weight: .medium)).frame(minWidth: isMac ? 24 : 44, alignment: .trailing)
                 }
                     .buttonStyle(TallLabelStyle()).foregroundStyle(DS.token.textSecondary)
-                    .padding(.trailing, isMac ? 8 : 10).padding(.top, 8)
+                    .padding(.trailing, isMac ? 8 : 10).padding(.top, isMac ? 8 : 0)
                     .help("New Folder").accessibilityLabel("New Folder").accessibilityIdentifier("sidebarAddFolder")
             }
     }
@@ -236,7 +237,7 @@ extension LibraryView {
     /// The Tags section header: long-press (or right-click) for "Edit Tags…", the T1 editor opened on the
     /// library's tags. The command's own button (`editTagsButton`, from the command map) sits at the trailing end.
     private var tagSectionHeader: some View {
-        MSidebarSection(title: "Tags")
+        MSidebarSection(title: "Tags", hasButton: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contextMenu {
                 CommandMenuContent(layout: CommandMenus.tagsSection, handlers: commandHandlers)
@@ -246,7 +247,7 @@ extension LibraryView {
                 CommandButton(id: .editTags, handlers: commandHandlers)
                     .labelStyle(.titleOnly).buttonStyle(TallLabelStyle())
                     .mText(isMac ? .macCaption : .footnote).foregroundStyle(DS.token.textSecondary)
-                    .padding(.trailing, isMac ? 8 : 10).padding(.top, 8)   // centred on the header's text: 10 above, 2 below
+                    .padding(.trailing, isMac ? 8 : 10).padding(.top, isMac ? 8 : 0)   // Mac: centred on the header's text, 10 above and 2 below
             }
     }
 
@@ -258,7 +259,7 @@ extension LibraryView {
         let target = LibraryRoute.tag(tag.id)
         let count = session.library.notebookCount(withTag: tag.id)
         return MSidebarRow(title: tag.name, count: showsSidebarCounts && count > 0 ? count : nil, selected: isCurrent(target), action: { select(target) }) {
-            MTagBadge(color: TagPalette.color(for: tag).swiftUIColor, content: .letter(tag.name), size: isMac ? 15 : 18)
+            MTagBadge(color: TagPalette.color(for: tag).swiftUIColor, content: .letter(tag.name), size: isMac ? 15 : usesAccessibleSidebar ? sidebarGlyphSize : 18)
         }
         .accessibilityIdentifier("sidebarTag_\(tag.name)")
         .contextMenu {
@@ -270,7 +271,7 @@ extension LibraryView {
     private func v35Smart(_ folder: SmartFolder) -> some View {
         let target = LibraryRoute.smart(folder.id)
         return MSidebarRow(title: folder.name, selected: isCurrent(target), action: { select(target) }) {
-            Image(systemName: "folder.badge.gearshape").font(.system(size: isMac ? 12 : 14)).foregroundStyle(DS.token.textPrimary)
+            Image(systemName: "folder.badge.gearshape").font(.system(size: isMac ? 12 : usesAccessibleSidebar ? sidebarGlyphSize : 14)).foregroundStyle(DS.token.textPrimary)
         }
         .accessibilityIdentifier("sidebarSmart_\(folder.name)")
         .contextMenu { smartFolderMenu(folder) }

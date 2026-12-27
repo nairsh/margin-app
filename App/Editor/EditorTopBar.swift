@@ -326,7 +326,7 @@ struct MacEditorTopBar<Add: View, Share: View, More: View>: View {
                 }
                 .buttonStyle(WSToolStyle(selected: selected))
                 .help("\(name) width").accessibilityLabel("\(name) width")
-                .accessibilityValue("\(String(format: "%.1f", width)) points").accessibilityIdentifier("barWidth\(index)")
+                .accessibilityValue(inkWidthText(width)).accessibilityIdentifier("barWidth\(index)")
                 .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
@@ -397,10 +397,16 @@ private struct PagesButton: View {
     }
 }
 
+/// The line under the toolbar; thicker with Increase Contrast.
+private struct ToolbarEdge: View {
+    @Environment(\.mStroke) private var stroke
+    var body: some View { DS.token.borderSeparator.frame(height: stroke.hairlineWidth) }
+}
+
 private extension View {
     func editorToolbarSurface() -> some View {
         background(DS.token.surfaceWindow)
-            .overlay(alignment: .bottom) { Rectangle().fill(DS.token.borderSeparator).frame(height: 1) }
+            .overlay(alignment: .bottom) { ToolbarEdge() }
     }
     /// The bar as one element for UI tests and VoiceOver, with ⌘F: Find in Document lives in the title menu, and the
     /// Mac menu bar's item doesn't bind the key.
@@ -417,8 +423,8 @@ extension EditorState {
     func chromeToolValue(_ tool: EditorTool) -> String {
         guard self.tool == tool else { return "" }
         switch tool {
-        case .pen, .pencil, .shapes, .highlighter: return "\(color.name), \(String(format: "%.1f", width)) points"
-        case .eraser: return "\(String(format: "%.1f", width)) points"
+        case .pen, .pencil, .shapes, .highlighter: return "\(color.name), \(inkWidthText(width))"
+        case .eraser: return inkWidthText(width)
         case .lasso: return ""
         case .text, .sticky: return "\(Int(fontSize)) point text"
         case .laser: return laserLine ? "Line" : "Dot"
@@ -451,8 +457,59 @@ struct ToolOptionsPopover: ViewModifier {
         content.popover(isPresented: Binding(get: { shown == tool }, set: { if !$0 { shown = nil } })) {
             ToolPopover(editor: editor, tool: tool).presentationCompactAdaptation(horizontal: .sheet, vertical: .popover)
         }
+        // One tap switches to another tool while options are open. Without this the tap only closed them.
+        .overlay {
+            if let open = shown, open != tool {
+                OptionsTapThrough { shown = nil }
+                .accessibilityHidden(true)   // the button under it is the control
+            }
+        }
         #else
         content
         #endif
     }
 }
+
+#if os(iOS)
+/// Lies over a tool button while another tool's options are open. The popover's own gesture would take the touch that closes it
+/// away from the button. When we close it as the finger lands, that gesture is gone, and the button gets its tap as always. The
+/// touch is watched for on the window.
+private struct OptionsTapThrough: UIViewRepresentable {
+    let action: () -> Void
+    func makeUIView(context: Context) -> Target { Target() }
+    func updateUIView(_ view: Target, context: Context) { view.action = action }
+
+    final class Target: UIView, UIGestureRecognizerDelegate {
+        var action: () -> Void = {}
+        /// Never recognises anything; it only asks its delegate about each touch.
+        private lazy var watcher: UITapGestureRecognizer = {
+            let watcher = UITapGestureRecognizer()
+            watcher.cancelsTouchesInView = false
+            watcher.delegate = self
+            return watcher
+        }()
+
+        init() { super.init(frame: .zero); isUserInteractionEnabled = false }
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            watcher.view?.removeGestureRecognizer(watcher)
+            window?.addGestureRecognizer(watcher)
+        }
+
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            if isOnButton(touch) { action() }
+            return false
+        }
+        private func isOnButton(_ touch: UITouch) -> Bool {
+            guard let window, bounds.contains(touch.location(in: self)) else { return false }
+            // Scrolled out of the toolbar.
+            for case let scroll as UIScrollView in sequence(first: self as UIView, next: \.superview) where !scroll.bounds.contains(touch.location(in: scroll)) { return false }
+            // On the options themselves, where they cover the button.
+            guard let touched = touch.view, let root = window.rootViewController else { return true }
+            return !sequence(first: root, next: \.presentedViewController).dropFirst().contains { touched.isDescendant(of: $0.view) }
+        }
+    }
+}
+#endif

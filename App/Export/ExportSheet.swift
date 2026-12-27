@@ -241,7 +241,6 @@ struct ExportSheet: View {
                     // The row draws the title; the switch keeps it as its VoiceOver label.
                     Toggle("Include the paper (lines, dots)", isOn: $includeTemplate)
                         .labelsHidden().toggleStyle(.marginSwitch)
-                        .mHitOutset()
                         .accessibilityIdentifier("exportIncludeTemplate")
                 }
             case .bundle:

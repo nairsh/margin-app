@@ -2,8 +2,8 @@ import MarginCore
 import SwiftUI
 
 // Figma: 136:33869 (✓ 3.5·N6 · iPad — New document), sheet 136:33967, header 136:33968.
-/// The V3.5 "New document" sheet (N6): the paper templates, Size, Orientation, Name and Location, then Cancel /
-/// Create. Everything it decides is in `NewDocumentOptions` (MarginCore); this view binds to it. The sheet opens from "New document…" in the
+/// The V3.5 "New document" sheet (N6): the paper templates, Color, Size, Orientation, Name and Location, then Cancel /
+/// Create. Everything it decides is in `NewDocumentOptions` (MarginCore); this view binds to it. The sheet opens from "New Notebook with Options…" in the
 /// menu of every "+" (`NewMenu`); the one-tap New Notebook stays the fast path.
 struct NewDocumentSheet: View {
     let session: AppSession
@@ -26,7 +26,7 @@ struct NewDocumentSheet: View {
 
     var body: some View {
         MSheet {
-            MSheetHeader(title: "New Document", cancel: close, confirmTitle: "Create", confirmDisabled: !options.canCreate || creating != nil,
+            MSheetHeader(title: "New Notebook", cancel: close, confirmTitle: "Create", confirmDisabled: !options.canCreate || creating != nil,
                          confirm: create, cancelIdentifier: "newDocumentCancel", confirmIdentifier: "newDocumentCreate")
         } content: {
             // The Mac draws it as an overlay that hugs its content.
@@ -47,6 +47,10 @@ struct NewDocumentSheet: View {
         paperRow
         OwnTemplatesRow(templates: session.shared.templates, selected: $own)
         VStack(alignment: .leading, spacing: 12) {
+            optionRow("Color") {
+                MSegmented(items: colourItems, selection: colourSelection)
+                    .accessibilityLabel("Paper color")
+            }
             optionRow("Size") {
                 MSegmented(items: sizeItems, selection: sizeSelection)
                     .accessibilityLabel("Size")
@@ -75,9 +79,10 @@ struct NewDocumentSheet: View {
                     .submitLabel(.done)
                     .onSubmit(create)
                     .padding(.horizontal, 12)
-                    .frame(minHeight: metrics.isMac ? 28 : 40)
+                    .frame(minHeight: metrics.isMac ? 28 : 44)
                     .background(DS.token.surfaceRaised, in: fieldShape)
                     .overlay(fieldShape.strokeBorder(DS.token.borderSubtle))
+                    .contentShape(fieldShape).onTapGesture { titleFocused = true }   // the field itself is one line of text high
                     .accessibilityLabel("Name")
                     .accessibilityIdentifier("notebookTitleField")
             }
@@ -149,6 +154,14 @@ struct NewDocumentSheet: View {
         .frame(minHeight: metrics.isMac ? 30 : 34)
     }
 
+    private var colourItems: [MSegmented<PaperColour?>.Item] {
+        PaperColour.allCases.map { .init(id: $0, title: $0.title, identifier: "newDocumentColor_\($0.rawValue)") }
+    }
+
+    private var colourSelection: Binding<PaperColour?> {
+        Binding(get: { options.paper.colour }, set: { if let colour = $0 { options.paper.select(colour) } })
+    }
+
     private var sizeItems: [MSegmented<NewDocumentPaperSize>.Item] {
         NewDocumentPaperSize.allCases.map { size in
             .init(id: size, title: size.title, identifier: "newDocumentSize_\(size.rawValue)")
@@ -197,7 +210,7 @@ struct NewDocumentSheet: View {
                     .foregroundStyle(DS.token.textSecondary).frame(width: 16, height: 16).accessibilityHidden(true)
             }
             .padding(.leading, 12).padding(.trailing, 10)
-            .frame(minHeight: metrics.isMac ? 28 : 40)
+            .frame(minHeight: metrics.isMac ? 28 : 44)
             .background(DS.token.surfaceRaised, in: fieldShape)
             .overlay(fieldShape.strokeBorder(DS.token.borderSubtle))
             .contentShape(fieldShape)
@@ -234,10 +247,4 @@ struct NewDocumentSheet: View {
         }
         if made { close() }
     }
-}
-
-/// Settings > General > Skip the options (owner choice, 19 Dec): on = the one-tap New Notebook creates straight away
-/// with the last settings (the N6 note); off = it always opens the N6 sheet. A device setting, on by default.
-@MainActor enum NewNotebookPreference {
-    static var isQuick: Bool { Prefs.quickNewNotebook.value }
 }

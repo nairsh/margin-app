@@ -25,7 +25,7 @@ extension EditorView {
     func macToolTray(_ size: CGSize) -> some View {
         EditorToolTray(editor: editor, expanded: trayExpanded)
             .padding(.top, DS.metric.trayTop)
-            .padding(.leading, size.width - viewportWidth(size))
+            .padding(.trailing, size.width - viewportWidth(size))
             .animation(DS.motion.panel, value: showPages)
     }
 

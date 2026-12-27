@@ -58,6 +58,7 @@ struct PageView: View {
                                    pdfURL: page.pdfBacking.map { editor.document.assetURL($0.assetID) }, pdfRenderer: editor.pdfRenderer,
                                    input: editor.strokeInput, drawWithFinger: editor.drawWithFinger,
                                    activity: { editor.gestureActivity($0) }, fitWidth: fitWidth,
+                                   textHighlight: editor.highlightsText(on: page) ? { editor.textHighlight($0, on: page.id) } : nil,
                                    // The canvas keeps the closures of the touch-down, so these know whether a box was open then.
                                    finish: { [boxWasOpen = editor.textPageID != nil] stroke in
                                        // Closing a sticky note, by its tick or beside it, doesn't start another (THE-116).
@@ -198,6 +199,7 @@ struct PageView: View {
             }
         }
         .onChange(of: editor.tool) { _, _ in editor.commitText() }
+        .task(id: active && editor.highlightsText(on: page)) { if active { await editor.prepareTextHighlight(on: page) } }
         .onChange(of: editor.selection.map(\.id)) { _, ids in if reflow?.ids != ids { reflow = nil } }
         // An edit on this page (a drag of the selection, an undo, a merge) leaves the OCR boxes and preview out of date.
         .onChange(of: pageRevision) { _, _ in if reflow != nil { reflow = nil } }

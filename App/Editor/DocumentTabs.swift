@@ -1,7 +1,7 @@
 import MarginCore
 import SwiftUI
 
-/// The document tab row, shown only with two or more open documents. iPad (Figma R1, B9): a 40 pt `surface/window` row
+/// The document tab row, shown only with two or more open documents. iPad (Figma R1, B9; 44 pt instead of 40, for the touch areas): a 44 pt `surface/window` row
 /// above the toolbar. Mac (V3.5/MacTabStrip `119:1392`): a 36 pt strip under the toolbar with 180 pt tabs, + right
 /// after the last tab and "N tabs ▾" at the trailing end. When the tabs no longer fit, the overflow lists every tab.
 struct V35TabRow: View {
@@ -67,7 +67,7 @@ struct V35TabRow: View {
             }
         }
         .padding(.leading, (mac ? 10 : 12) + windowButtons).padding(.trailing, mac ? 8 : 12)
-        .frame(maxWidth: .infinity, alignment: .leading).frame(height: mac ? 36 : 40)
+        .frame(maxWidth: .infinity, alignment: .leading).frame(height: mac ? 36 : 44)
         .background(DS.token.surfaceWindow)
         .overlay(alignment: .bottom) { if mac { DS.token.borderSeparator.frame(height: 1) } }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }

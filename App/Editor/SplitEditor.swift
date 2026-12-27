@@ -168,7 +168,7 @@ struct MSplitTab: View {
                     } label: {
                         Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
                             .foregroundStyle(DS.token.textSecondary)
-                            .frame(width: 28, height: 32).contentShape(Rectangle())
+                            .frame(width: 28, height: 32).mHitOutset()
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Split menu")
@@ -179,18 +179,19 @@ struct MSplitTab: View {
                 Image(systemName: "xmark").font(.system(size: mac ? 9 : 11, weight: .semibold))
                     .foregroundStyle(DS.token.textSecondary)
                     .frame(width: mac ? 20 : 32, height: mac ? 20 : 32)
-                    .contentShape(Rectangle())
+                    .mHitOutset()
             }
             .buttonStyle(MPressStyle())
             .accessibilityLabel("Close split tab")
             .accessibilityIdentifier("closeSplitTabButton")
         }
         .padding(.leading, mac ? 8 : 10).padding(.trailing, 4)
-        .frame(width: mac ? 240 : 299, height: mac ? 28 : 36)
+        .frame(width: mac ? 240 : 299, height: mac ? 28 : 44)
         .background(shape.fill(DS.token.surfaceRaised)
             .overlay(shape.strokeBorder(DS.token.borderSubtle))
-            .shadow(color: .black.opacity(0.08), radius: 0.75, y: 1))
-        .contentShape(shape)
+            .shadow(color: .black.opacity(0.08), radius: 0.75, y: 1)
+            .padding(.vertical, mac ? 0 : 4))
+        .contentShape(Rectangle())
         .contextMenu { CommandMenuContent(layout: CommandMenus.split, handlers: session.splitCommands) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(titles.map { "\($0.0) and \($0.1), split tab" } ?? "Split tab")

@@ -28,7 +28,7 @@ final class LineToolbarUITests: XCTestCase {
         tapMenuItem("Dashed", app)
         XCTAssertTrue(wait("value CONTAINS 'line=dashed'", canvas))
         app.buttons["lineToolbar_thickness"].tap()
-        tapMenuItem("6 pt", app)
+        tapMenuItem("2.1 mm", app)   // 6 pt
         XCTAssertTrue(wait("value CONTAINS 'width=6.0'", canvas))
         XCTAssertTrue(style.exists, "the pill stays open between changes")
         shot("line dashed and thick", app)

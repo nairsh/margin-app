@@ -36,6 +36,22 @@ private extension DocumentFind {
         #expect(found.allSatisfy { $0.matchRects.count <= 1 })
     }
 
+    @Test func findOpenedFromAResultStartsOnItsPage() {
+        var find = DocumentFind(query: "old")
+        find.setScope(.handwriting)
+        find.open("cell", startingOn: page2)
+        #expect(find.isOpen && find.query == "cell" && find.scope == .all && find.current == nil)
+        find.update([], pageOrder: pages)   // nothing yet: still that page once the results are in
+        let first = [hit(page1, .typed, [rect(0, 0)]), hit(page2, .typed, [rect(0, 9), rect(0, 90)])]
+        find.update(first, pageOrder: pages)
+        #expect(find.current?.pageID == page2 && find.countText == "2 of 3")
+        #expect(find.scrollsToCurrent)
+        // Once only: another query starts at the first match.
+        find.query = "cells"
+        find.update([hit(page1, .typed, [rect(3, 3)]), hit(page2, .typed, [rect(0, 9)])], pageOrder: pages)
+        #expect(find.current?.pageID == page1 && find.scrollsToCurrent)
+    }
+
     @Test func titleHitsAndPagesOutsideTheNotebookAreDropped() {
         let stranger = UUID()
         let hits = [hit(nil, .title, []), hit(stranger, .typed, [rect(0, 0)]), hit(page1, .typed, [rect(0, 0)])]
@@ -161,5 +177,67 @@ extension DocumentFindTests {
         let changed = find.update([hit(page1, .typed, [rect(0, 0), rect(50, 0)]), hit(page2, .typed, [rect(0, 0)])], pageOrder: pages)
         #expect(changed)
         #expect(find.countText == "1 of 3")
+    }
+}
+
+extension DocumentFindTests {
+    private var results: NotebookFindResult {
+        NotebookFindResult(hits: [hit(page1, .typed, [rect(0, 0), rect(50, 0)]), hit(page3, .typed, [rect(0, 0)])])
+    }
+
+    @Test func aFindBarThatComesBackKeepsThePage() {
+        var find = DocumentFind()
+        find.open("fox", startingOn: page1)
+        find.update(results, pageOrder: pages)
+        #expect(find.scrollsToCurrent, "the result that was opened")
+        // Another tab and back, after reading on to page 2: the next match from there, and no jump.
+        find.leave(on: page2)
+        #expect(find.matches.isEmpty && find.isOpen)
+        find.update(results, pageOrder: pages)
+        #expect(find.countText == "3 of 3")
+        #expect(!find.scrollsToCurrent)
+        // Past the last match it starts again at the first.
+        find.leave(on: nil)
+        find.update(results, pageOrder: pages)
+        #expect(find.countText == "1 of 3")
+    }
+
+    @Test func typingAfterTheFindBarCameBackGoesToTheFirstMatch() {
+        var find = DocumentFind()
+        find.open("nothing", startingOn: nil)
+        find.leave(on: page3)
+        find.query = "fox"
+        find.update(results, pageOrder: pages)
+        #expect(find.countText == "1 of 3")
+        #expect(find.scrollsToCurrent)
+    }
+
+    @Test func anEditNearAMatchKeepsItWithoutScrolling() {
+        var find = DocumentFind()
+        find.open("fox", startingOn: page2)
+        find.update([hit(page1, .typed, [rect(0, 0)]), hit(page2, .typed, [rect(0, 40), rect(0, 200)])], pageOrder: pages)
+        find.move(by: 1)
+        #expect(find.countText == "3 of 3")
+        // A line typed above moves the word down, and another match appears before it.
+        find.update([hit(page1, .typed, [rect(0, 0), rect(0, 90)]), hit(page2, .typed, [rect(0, 40), rect(0, 220)])], pageOrder: pages)
+        #expect(find.countText == "4 of 4" && !find.scrollsToCurrent)
+        // Its page has none left: the next one after it, or else the first.
+        find.update([hit(page1, .typed, [rect(0, 0)]), hit(page3, .typed, [rect(0, 0)])], pageOrder: pages)
+        #expect(find.countText == "2 of 2" && !find.scrollsToCurrent)
+        find.update([hit(page1, .typed, [rect(0, 0)])], pageOrder: pages)
+        #expect(find.countText == "1 of 1" && !find.scrollsToCurrent)
+        // The word is gone and written again: still no jump.
+        find.update([], pageOrder: pages)
+        find.update([hit(page1, .typed, [rect(0, 0)])], pageOrder: pages)
+        #expect(find.countText == "1 of 1" && !find.scrollsToCurrent)
+    }
+
+    @Test func anotherQueryWithTheSameMatchesIsSettledToo() {
+        var find = DocumentFind(query: "fox")
+        find.update(results, pageOrder: pages)
+        find.query = "fox "
+        find.update(results, pageOrder: pages)
+        find.update([hit(page3, .typed, [rect(0, 0)])], pageOrder: pages)
+        #expect(!find.scrollsToCurrent)
     }
 }

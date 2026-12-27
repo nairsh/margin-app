@@ -18,6 +18,9 @@ struct SettingsSheet: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     /// B4: at the accessibility text sizes the sheet takes the height there is and the section names have room.
     private var large: Bool { typeSize.isAccessibilitySize }
+    /// The column of section names, and the sidebar colour drawn behind it.
+    private var columnWidth: CGFloat { large ? 360 : 230 }
+    @Environment(\.mTypeMetrics) private var typeMetrics
 
     var body: some View {
         HStack(spacing: 0) {
@@ -28,7 +31,7 @@ struct SettingsSheet: View {
                         .accessibilityAddTraits(.isHeader).padding(.horizontal, 8).padding(.top, 22).padding(.bottom, 14)
                     ForEach(SettingsSection.shown) { item in
                         MSidebarRow(title: item.title(shared), selected: item == section, action: { section = item }) {
-                            Image(systemName: item.symbol(shared)).font(.system(size: 15)).foregroundStyle(DS.token.textPrimary)
+                            Image(systemName: item.symbol(shared)).font(.system(size: large ? CGFloat(typeMetrics.sidebarIconSize) - 4 : 15)).foregroundStyle(DS.token.textPrimary)
                         }
                         .accessibilityIdentifier("settingsSection_\(item.rawValue)")
                     }
@@ -38,7 +41,7 @@ struct SettingsSheet: View {
                 .padding(.bottom, 12)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .frame(width: large ? 340 : 230)
+            .frame(width: columnWidth)
             .frame(maxHeight: .infinity, alignment: .top)
             // VoiceOver reads the section list as one group ("Settings, Sections"), then the page.
             .accessibilityElement(children: .contain)
@@ -70,7 +73,7 @@ struct SettingsSheet: View {
         // Behind the whole sheet, which iPadOS makes a little taller than its content: the sidebar reaches both edges.
         .presentationBackground {
             HStack(spacing: 0) {
-                DS.token.surfaceSidebar.frame(width: 229)
+                DS.token.surfaceSidebar.frame(width: columnWidth - 1)
                 DS.token.borderSeparator.frame(width: 1)
                 DS.token.surfaceWindow
             }
@@ -117,14 +120,13 @@ struct SettingsPage: View {
     @State private var storageUsed: String?
     @AppStorage(Prefs.theme) private var theme
     @AppStorage(Prefs.pageDirection) private var pageDirection
-    @AppStorage(Prefs.quickNewNotebook) private var quickNewNotebook
     #if os(iOS)
     @State private var drawWithFinger = EditorState.storedDrawWithFinger
     @AppStorage(Prefs.startScreen) private var startScreen
     @AppStorage(Prefs.sidebarItemCounts) private var showItemCounts
     @AppStorage(Prefs.opensInNewTab) private var opensInNewTab
-    @AppStorage(Prefs.newDocumentOptions) private var paperOptionsData
     #endif
+    @AppStorage(Prefs.newDocumentOptions) private var paperOptionsData
     private var library: LibraryStore { shared.library }
     private var settings: LibrarySettings { library.settings }
 
@@ -156,11 +158,10 @@ struct SettingsPage: View {
     // MARK: General (R5)
 
     @ViewBuilder private var general: some View {
-        #if os(iOS)
-        MSettingsGroup(title: "New notebooks", footer: "New Notebook then opens a page straight away, with your last settings. Touch and hold it for every option.") {
+        MSettingsGroup(title: "New notebooks", footer: "New Notebook opens a page straight away on this paper. New Notebook with Options… asks first.") {
             defaultPaper
-            switchRow("Skip the options", "quickNewNotebookSwitch", $quickNewNotebook)
         }
+        #if os(iOS)
         MSettingsGroup(title: "Library") {
             MMenu {
                 ForEach(StartScreen.allCases) { screen in
@@ -174,14 +175,9 @@ struct SettingsPage: View {
             switchRow("Show item counts in sidebar", "settingsItemCounts", $showItemCounts)
             switchRow("Open documents in a new tab", "settingsNewTab", $opensInNewTab)
         }
-        #else
-        MSettingsGroup(title: "New notebooks", footer: "New Notebook then opens a page straight away, with your last settings. Hold the button for every option.") {
-            switchRow("Skip the options", "quickNewNotebookSwitch", $quickNewNotebook)
-        }
         #endif
     }
 
-    #if os(iOS)
     private var defaultPaper: some View {
         let memory = NewDocumentMemory(defaults: Prefs.store)
         let options = NewDocumentMemory.decode(paperOptionsData)
@@ -191,6 +187,15 @@ struct SettingsPage: View {
                     MMenuChoice(title: NewDocumentOptions.name(of: pattern), chosen: pattern == options.paper.pattern) {
                         var next = options
                         next.select(pattern)
+                        memory.save(next)
+                    }
+                }
+            }
+            MSubmenu("Color") {
+                ForEach(PaperColour.allCases, id: \.self) { colour in
+                    MMenuChoice(title: colour.title, chosen: colour == options.paper.colour) {
+                        var next = options
+                        next.paper.select(colour)
                         memory.save(next)
                     }
                 }
@@ -212,7 +217,6 @@ struct SettingsPage: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("settingsDefaultPaper")
     }
-    #endif
 
     // MARK: Writing & Pencil
 
@@ -364,7 +368,7 @@ struct SettingsPage: View {
 
     /// The row draws the title; the switch keeps `title` as its VoiceOver label (labelsHidden only hides the drawn copy).
     private func switchRow(_ title: String, _ id: String, _ isOn: Binding<Bool>) -> some View {
-        MSettingsRow(title: title) {
+        MSettingsRow(title: title, accessoryReadsTitle: true) {
             Toggle(title, isOn: isOn).labelsHidden().toggleStyle(.marginSwitch)
                 .accessibilityIdentifier(id)
         }

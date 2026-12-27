@@ -156,6 +156,11 @@ final class SettingsEmptyStateUITests: XCTestCase {
         XCTAssertTrue(wait("value == '0'", counts))
         tapSwitch(newTab)
         XCTAssertTrue(wait("value == '1'", newTab))
+        // The 28 pt switch takes a finger just above and just below it too.
+        for (dy, value) in [(CGFloat(-19), "0"), (19, "1")] {
+            newTab.point(1, 0.5).withOffset(CGVector(dx: -23, dy: dy)).tap()
+            XCTAssertTrue(wait("value == '\(value)'", newTab), "a tap \(dy) pt from the middle")
+        }
         app.buttons["settingsDone"].tap()
         XCTAssertTrue(wait("label == 'Counted Folder'", folder))
         app.buttons["notebookTile_Untitled Notebook"].waitAndTap()

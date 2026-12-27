@@ -10,7 +10,7 @@ final class ToolPopoverUITests: XCTestCase {
 
     func testLandscapePopupParity() {
         useLandscape()
-        for (tool, popup, width) in [("Pen", "penPopover", 328.0), ("Eraser", "eraserPopover", 300.0),
+        for (tool, popup, width) in [("Pen", "penPopover", 372.0), ("Eraser", "eraserPopover", 300.0),
                                      ("Highlighter", "highlighterPopover", 320.0)] {
             let app = launch()
             let button = app.buttons["tool\(tool)"]
@@ -38,12 +38,24 @@ final class ToolPopoverUITests: XCTestCase {
         app.buttons["toolPen"].tap()   // pen is selected at launch, so this opens the N2 pop-up
         let popup = app.element("penPopover")
         XCTAssertTrue(popup.appears(timeout: 5))
+        // Every colour and every saved pen has 44 pt of its own.
+        for prefix in ["penColor_", "penPreset_"] {
+            let chips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", prefix)).allElementsBoundByIndex.map(\.frame)
+            XCTAssertGreaterThan(chips.count, 1, prefix)
+            for (index, chip) in chips.enumerated() {
+                XCTAssertTrue(chip.width > 43 && chip.height > 43, "\(prefix) \(chip)")
+                for other in chips.dropFirst(index + 1) {
+                    let shared = chip.intersection(other)
+                    XCTAssertTrue(shared.isNull || shared.width < 1 || shared.height < 1, "\(prefix) \(chip) lies over \(other)")
+                }
+            }
+        }
         XCTAssertTrue(app.buttons["penType_ball"].exists)
         app.buttons["penType_ball"].tap()
         app.buttons["penColor_Red"].tap()
         // Move the width slider; the step snaps it, so read back what it landed on.
         app.sliders["penWidthSlider"].adjust(toNormalizedSliderPosition: 4.5 / 11.5)
-        let width = app.sliders["penWidthSlider"].value as? String ?? ""   // "N.N points"
+        let width = app.sliders["penWidthSlider"].value as? String ?? ""   // "N.N mm"
         shot("5a N2 Pen pop-up", app)
         // Add the current pen, then edit mode removes a preset again (net: the row keeps its count).
         let presets = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'penPreset_'"))
@@ -65,6 +77,27 @@ final class ToolPopoverUITests: XCTestCase {
         XCTAssertTrue(app.buttons["penType_ball"].isSelected)
         retapTool("toolPen", app)
         XCTAssertTrue(wait("exists == false", popup))
+    }
+
+    /// With a tool's options open, one tap on another tool selects that one and closes them.
+    func testOneTapSwitchesToolsWhileOptionsAreOpen() {
+        let app = launch()
+        app.buttons["toolPen"].tap()
+        let popup = app.element("penPopover")
+        if !popup.appears(timeout: 2) { app.buttons["toolPen"].tap() }   // the pen was not in use yet
+        XCTAssertTrue(popup.appears(timeout: 5))
+        retapTool("toolEraser", app)
+        XCTAssertTrue(wait("isSelected == true", app.buttons["toolEraser"]))
+        XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
+        shot("eraser after one tap", app)
+        let partial = app.buttons["eraserMode_partial"]
+        XCTAssertFalse(partial.exists, "one tap selects the tool, and doesn't open its options")
+        // The eraser's own options still open and close on its button.
+        app.buttons["toolEraser"].tap()
+        XCTAssertTrue(partial.appears(timeout: 5))
+        retapTool("toolEraser", app)
+        XCTAssertTrue(partial.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["toolEraser"].isSelected)
     }
 
     /// THE-100: what the Pencil's double-tap and squeeze do, for each choice in the iPad's Settings.
@@ -115,7 +148,9 @@ final class ToolPopoverUITests: XCTestCase {
         app.buttons["toolPen"].tap()
         let popup = app.descendants(matching: .any)["penPopover"]
         XCTAssertTrue(popup.appears(timeout: 5))
+        waitStill(popup)   // a tap while it opens misses the switch
         tapSwitch("penScribbleErases", app)
+        XCTAssertTrue(wait("value == '1'", app.switches["penScribbleErases"]))
         shot("pen options with scribble to erase", app)
         closePopover(app)
         XCTAssertTrue(wait("exists == false", popup))
@@ -143,13 +178,33 @@ final class ToolPopoverUITests: XCTestCase {
         // unreachable while a popover is open on iPadOS 27).
         closePopover(app)
         XCTAssertFalse(popup.appears(timeout: 1))
-        XCTAssertEqual(app.buttons["toolHighlighter"].value as? String, "Green, 18.0 points")
+        XCTAssertEqual(app.buttons["toolHighlighter"].value as? String, "Green, 6.4 mm")
         // Straight mode: a diagonal drag lands as a two-point ruler line.
         let canvas = app.pageCanvas
         canvas.drag(from: (0.25, 0.55), to: (0.6, 0.35))
         XCTAssertTrue(wait("value CONTAINS 'samples=2'", canvas))
         XCTAssertTrue(app.buttons["undoButton"].isEnabled)
         app.buttons["undoButton"].tap()
+    }
+
+    /// A highlight stays as it was drawn; holding still at the end straightens it, and Undo first brings the drawn one back.
+    func testHoldingStraightensTheHighlight() {
+        let app = launch()
+        app.buttons["toolHighlighter"].tap()
+        let canvas = app.pageCanvas
+        func highlight(hold: TimeInterval) {
+            canvas.point(0.25, 0.55).press(forDuration: 0.05, thenDragTo: canvas.point(0.6, 0.35), withVelocity: .slow, thenHoldForDuration: hold)
+        }
+        highlight(hold: 0)
+        XCTAssertTrue(wait("value BEGINSWITH '5 elements'", canvas), "\(canvas.value ?? "")")
+        highlight(hold: 1)
+        XCTAssertTrue(wait("value BEGINSWITH '6 elements'", canvas), "\(canvas.value ?? "")")
+        shot("highlight straightened by holding", app)
+        let straight = canvas.value as? String ?? ""
+        app.buttons["undoButton"].tap()
+        XCTAssertTrue(wait("value BEGINSWITH '6 elements' AND value != %@", canvas, straight), "the first Undo only takes the straightening back")
+        app.buttons["undoButton"].tap()
+        XCTAssertTrue(wait("value BEGINSWITH '5 elements'", canvas))
     }
 
     /// THE-101: a highlight drawn a little askew over a line of the PDF becomes a flat one as high as the line; with the
@@ -160,14 +215,8 @@ final class ToolPopoverUITests: XCTestCase {
         tapHome(app)
         app.buttons["newButton"].tap()
         app.buttons["importPDFFixture"].tap()
-        let show = app.buttons["importShowInLibrary"]
-        XCTAssertTrue(show.appears(timeout: 15))
-        show.tap()
-        let notebook = app.buttons["notebookTile_Orchard"]
-        XCTAssertTrue(notebook.appears(timeout: 15))
-        notebook.tap()
         let canvas = app.otherElements["pageCanvas"].firstMatch
-        XCTAssertTrue(canvas.appears(timeout: 10))
+        XCTAssertTrue(canvas.appears(timeout: 20))
         app.buttons["toolHighlighter"].tap()
         // "Margin reference page 1": 28 pt type, its baseline 92 pt from the top of a 612 x 792 pt page.
         func highlight() {
@@ -250,13 +299,13 @@ final class ToolPopoverUITests: XCTestCase {
         shot("Per-tool pen options", app)
         retapTool("toolPen", app)   // closes the pop-up
         app.buttons["toolHighlighter"].tap()
-        XCTAssertEqual(app.buttons["toolHighlighter"].value as? String, "Green, 18.0 points")
+        XCTAssertEqual(app.buttons["toolHighlighter"].value as? String, "Green, 6.4 mm")
     }
 
     /// At accessibility text sizes the title stays on one line, and it and the choice (a menu there) stay inside the pop-up.
     func testPopupsFitAtAccessibilityTextSize() {
         let app = launchApp(Seed.demoNoPages + ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"], canvasTimeout: 10)
-        for (tool, title, choice) in [("toolPen", "Pen", "penType_fountain"), ("toolHighlighter", "Highlighter", "highlighterMode_straight"),
+        for (tool, title, choice) in [("toolPen", "Pen", "penType_fountain"), ("toolHighlighter", "Highlighter", "highlighterMode_freehand"),
                                       ("toolEraser", "Eraser", "eraserMode_stroke"), ("toolLasso", "Lasso", "lassoFreehand")] {
             let button = app.buttons[tool]
             if !button.isSelected { button.tap() }

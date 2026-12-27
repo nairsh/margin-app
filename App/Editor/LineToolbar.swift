@@ -21,10 +21,10 @@ struct LineToolbar: View {
             .accessibilityLabel("Color").accessibilityValue(stroke.color.name).accessibilityIdentifier("lineToolbar_color")
             MMenu {
                 ForEach(widths, id: \.self) { width in
-                    MMenuChoice(title: "\(width.formatted()) pt", chosen: width == stroke.width) { editor.restyleSelection(width: width) }
+                    MMenuChoice(title: inkWidthText(width), chosen: width == stroke.width) { editor.restyleSelection(width: width) }
                 }
             } label: { Image(systemName: "lineweight").modifier(Slot()) }
-                .accessibilityLabel("Thickness").accessibilityValue("\(stroke.width.formatted()) points").accessibilityIdentifier("lineToolbar_thickness")
+                .accessibilityLabel("Thickness").accessibilityValue(inkWidthText(stroke.width)).accessibilityIdentifier("lineToolbar_thickness")
             MMenu {
                 ForEach(LineStyle.allCases, id: \.self) { style in
                     MMenuChoice(title: style.rawValue.capitalized, chosen: style == stroke.lineStyle) { editor.restyleSelection(lineStyle: style) }

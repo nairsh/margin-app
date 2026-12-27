@@ -101,7 +101,9 @@ private struct PenPopup: View {
     }
 
     private var presetsRow: some View {
-        HStack(spacing: 6) {
+        // On iPad 44 pt from one to the next, and a second row when the first is full. The chip is 36 pt wide.
+        let cell: CGFloat = metrics.isMac ? 42 : 44
+        return CellGrid(cell: CGSize(width: cell, height: 44)) {
             ForEach(editor.presets) { preset in
                 MPenPresetChip(preset: preset, selected: !editingPresets && editor.currentOptions.matches(preset),
                                editing: editingPresets) {
@@ -128,6 +130,7 @@ private struct PenPopup: View {
             .accessibilityLabel(phoneLayout ? "Save this pen" : "Add pen to the toolbar")
             .accessibilityIdentifier("penPresetAdd")
         }
+        .padding(.horizontal, (36 - cell) / 2)
     }
 }
 
@@ -175,7 +178,7 @@ private struct EraserPopup: View {
                     }
                     .buttonStyle(MPressStyle())
                     .accessibilityLabel("\(["Small", "Medium", "Large"][index]) eraser")
-                    .accessibilityValue("\(String(format: "%.1f", width)) points")
+                    .accessibilityValue(inkWidthText(width))
                     .accessibilityIdentifier("eraserSize_\(["small", "medium", "large"][index])")
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
@@ -253,7 +256,7 @@ private struct HighlighterPopup: View {
                 .environment(\.colorScheme, .light)   // pages stay white in dark mode
                 .accessibilityHidden(true)
             MSectionLabel(title: "Color")
-            HStack(spacing: 8) {
+            ColourGrid {
                 ForEach(ColorRGBA.highlighterPalette, id: \.self) { color in
                     MColourChip(color: color, size: 28, selected: editor.color == color || legacyColour(for: color) == editor.color,
                                 opaque: true) {
@@ -345,7 +348,7 @@ private struct ToolPopup: View {
                 .monospacedDigit().accessibilityHidden(true)   // read by the slider as its value
         }
         Slider(value: $editor.fontSize, in: 10...64, step: 1)
-            .tint(DS.token.textPrimary).frame(height: 22)
+            .tint(DS.token.textPrimary).mContrastTrack().frame(height: 22)
             .accessibilityLabel("Text size").accessibilityValue("\(Int(editor.fontSize)) points")
     }
 }
@@ -355,7 +358,9 @@ struct ToolPopover: View {
     let editor: EditorState
     let tool: EditorTool
     private var width: CGFloat {
-        switch tool { case .highlighter: 320; case .eraser, .lasso: 300; case .shapes: 356; default: 328 }
+        // iPad: 372 holds eight 44 pt colour cells.
+        let colours: CGFloat = MPlatformMetrics.current.isMac ? 328 : 372
+        return switch tool { case .highlighter: 320; case .eraser, .lasso: 300; case .shapes: max(colours, 356); default: colours }
     }
 
     var body: some View {
@@ -411,19 +416,44 @@ private struct PopupSwitch: View {
             Spacer(minLength: 8)
             Toggle(title, isOn: $isOn)
                 .labelsHidden().toggleStyle(.marginSwitch)
-                .mHitOutset()
                 .accessibilityHint(hint)
                 .accessibilityIdentifier(identifier)
         }
     }
 }
 
-/// Eight colour chips in a row, in the 36 pt pitch of the frame.
+/// Colour chips in rows. Mac: eight, in the 36 pt pitch of the frame. iPad and iPhone: a 44 pt cell for each, so no
+/// chip's touch area lies over the next one's; as many as fit (eight in the pop-up), the first chip on the column's edge.
 private struct ColourGrid<Chips: View>: View {
     @ViewBuilder let chips: () -> Chips
+    @Environment(\.mMetrics) private var metrics
 
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 6), count: 8), alignment: .leading, spacing: 6, content: chips)
+        // The chip is 30 pt: half of what is left of the cell sits before the first one.
+        let cell: CGFloat = metrics.isMac ? 36 : 44
+        CellGrid(cell: CGSize(width: cell, height: cell)) { chips() }.padding((30 - cell) / 2)
+    }
+}
+
+/// Cells of one size, as many beside each other as fit. Unlike a lazy grid it keeps its views while a pop-up closes.
+private struct CellGrid: Layout {
+    let cell: CGSize
+
+    private func fitting(_ width: CGFloat?) -> Int { max(1, Int(((width ?? cell.width * 8) + 0.5) / cell.width)) }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let columns = proposal.width == .infinity ? subviews.count : fitting(proposal.width)
+        let rows = (subviews.count + columns - 1) / max(1, columns)
+        return CGSize(width: CGFloat(min(columns, subviews.count)) * cell.width, height: CGFloat(rows) * cell.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let columns = fitting(bounds.width)
+        for (index, view) in subviews.enumerated() {
+            view.place(at: CGPoint(x: bounds.minX + (CGFloat(index % columns) + 0.5) * cell.width,
+                                   y: bounds.minY + (CGFloat(index / columns) + 0.5) * cell.height),
+                       anchor: .center, proposal: .unspecified)
+        }
     }
 }
 
@@ -527,6 +557,9 @@ private struct ScribbleToEraseSwitch: View {
     }
 }
 
+/// A pen's width as people read and hear it: 1.5 points is "0.5 mm".
+func inkWidthText(_ points: Float) -> String { String(format: "%.1f mm", Double(points) * 25.4 / 72) }
+
 /// "Width" with its value in mm, and the slider.
 private struct InkWidthSlider: View {
     @Bindable var editor: EditorState
@@ -537,7 +570,7 @@ private struct InkWidthSlider: View {
             HStack {
                 MSectionLabel(title: "Width")
                 Spacer(minLength: 8)
-                Text(String(format: "%.1f mm", Double(editor.width) * 25.4 / 72))
+                Text(inkWidthText(editor.width))
                     .mText(.footnoteMedium).foregroundStyle(DS.token.textSecondary)
                     .monospacedDigit().accessibilityIdentifier("penWidthValue")
                     .accessibilityHidden(true)   // read by the slider as its value
@@ -545,9 +578,10 @@ private struct InkWidthSlider: View {
             Slider(value: Binding(get: { Double(editor.width) }, set: { editor.width = Float($0) }),
                    in: range, step: 0.5)
                 .tint(DS.token.textPrimary)
+                .mContrastTrack()
                 .frame(height: 22)
                 .accessibilityLabel(editor.tool == .pen ? "Pen width" : "Width")
-                .accessibilityValue(String(format: "%.1f points", editor.width))
+                .accessibilityValue(inkWidthText(editor.width))
                 .accessibilityIdentifier("penWidthSlider")
         }
     }
@@ -556,8 +590,7 @@ private struct InkWidthSlider: View {
 // MARK: - Shared colour chip
 
 /// The pop-ups' colour swatch (N2 ColorChip `2:220`, T2b colour row): a filled circle with a hairline
-/// edge; selected draws a `text/primary` ring 3 pt outside it. The ring overflows the layout box, so the
-/// grid keeps the Figma pitch (36 pt, under the 44 pt target — noted in the phase 5a plan entry).
+/// edge; selected draws a `text/primary` ring 3 pt outside it, over the edge of the layout box.
 private struct MColourChip: View {
     let color: ColorRGBA
     var size: CGFloat = 30
@@ -579,7 +612,7 @@ private struct MColourChip: View {
             .overlay(Circle().stroke(DS.token.textPrimary, lineWidth: selected ? 2 : 0).padding(opaque ? 1 : -3))
             .frame(width: size, height: size)
             .contentShape(Circle())
-            .mHitOutset()   // 30 pt chip in the Figma 36 pt pitch: 44 pt hit region on iPad
+            .mHitOutset()   // 30 pt chip in a 44 pt cell on iPad
             .onTapGesture(perform: action)
             .accessibilityElement()
             .accessibilityAddTraits(.isButton)

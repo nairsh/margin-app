@@ -96,9 +96,11 @@ final class AppSession {
         return shown
     }
 
-    func openFromLibrary(_ hit: SearchHit) {
-        guard library.summary(hit.notebookID) != nil else { return }
-        openFromLibrary(hit.notebookID)?.showSearchHit(hit)
+    @discardableResult func openFromLibrary(_ hit: SearchHit) -> EditorState? {
+        guard library.summary(hit.notebookID) != nil else { return nil }
+        let shown = openFromLibrary(hit.notebookID)
+        shown?.showSearchHit(hit)
+        return shown
     }
 
     @discardableResult func open(_ id: UUID) -> EditorState? { open(id, replacing: nil) }

@@ -104,7 +104,9 @@ final class CanvasLayers {
     /// The gesture being drawn.
     private var input = StrokeInput()
     private var tool: EditorTool { input.tool }
-    private var color: ColorRGBA { input.options.color }
+    /// As the finished stroke will show: black is light on dark paper.
+    private var color: ColorRGBA { shownInk ?? input.options.color }
+    private var shownInk: ColorRGBA?
     private var width: Float { input.options.width }
     private var penStyle: PenStyle { input.options.penStyle }
     private let merged = CAShapeLayer()
@@ -113,18 +115,41 @@ final class CanvasLayers {
 
     /// Preview only; the original samples remain available for undo at pen-up.
     func previewShape(as shape: RecognizedShape? = nil) -> RecognizedShape? {
-        guard tool == .pen || tool == .highlighter,
-              let shape = shape ?? ShapeRecognizer.recognize(points) else { return nil }
+        // Asked again where the pen rests: the last answer can be from before it got there. Along text it is straight already.
+        if shape == nil, tool == .highlighter { nextLookup = 0; showStraightHighlight() }
+        guard tool == .pen || tool == .highlighter, textLines == nil,
+              let shape = shape ?? (tool == .highlighter ? ShapeRecognizer.recognizeHighlight(points) : ShapeRecognizer.recognize(points)) else { return nil }
         let original = Stroke(tool: tool == .pen ? .pen : .highlighter, color: color, width: width, points: points, penStyle: penStyle)
-        let clean = ShapeRecognizer.cleanStroke(original, as: shape)
         CATransaction.begin(); CATransaction.setDisableActions(true)
+        showInstead([ShapeRecognizer.cleanStroke(original, as: shape)])
+        CATransaction.commit()
+        return shape
+    }
+
+    /// Hides the ink as drawn, until the next samples, and shows what it becomes.
+    private func showInstead(_ strokes: [Stroke]) {
         live.sublayers?.forEach { $0.isHidden = true }
-        shapePreview.path = StrokeGeometry.path(for: clean)
+        let path = CGMutablePath()
+        for stroke in strokes { path.addPath(StrokeGeometry.path(for: stroke)) }
+        shapePreview.path = path
         shapePreview.fillColor = ColorRGBA(r: color.r, g: color.g, b: color.b).cgColor
         shapePreview.isHidden = false
         live.addSublayer(shapePreview)
-        CATransaction.commit()
-        return shape
+    }
+
+    /// The highlight shows while it is drawn as it will be saved: along the lines of a PDF's text, or ruler-straight.
+    private func showStraightHighlight() {
+        if let textHighlight, CACurrentMediaTime() >= nextLookup {
+            let start = CACurrentMediaTime()
+            textLines = textHighlight(points)
+            let end = CACurrentMediaTime()
+            nextLookup = end + 3 * (end - start)   // on a page where it is slow, most of the time stays free for the ink
+        }
+        if let textLines {
+            showInstead(textLines)
+        } else if input.options.highlighterMode == .straight, points.count > 1 {
+            showInstead([Stroke(tool: .highlighter, color: color, width: width, points: StrokeGeometry.straightened(points), penStyle: penStyle)])
+        }
     }
 
     /// Detail levels for both tile layers: 2^bias is the most a tile is magnified over the layer's own scale (page
@@ -333,6 +358,7 @@ final class CanvasLayers {
         guard highlights.compositingFilter as? String != highlightBlend else { return }
         highlights.compositingFilter = highlightBlend
         if !highlights.isHidden { highlights.setNeedsDisplay() }
+        committed.setNeedsDisplay()   // black ink shows light on a dark page
     }
 
     /// Draws `content` instead of the page's own in `area`; nil = everywhere.
@@ -403,6 +429,11 @@ final class CanvasLayers {
         drawTiles(shown, content: content, in: dirty.insetBy(dx: -2, dy: -2))
     }
 
+    /// The strokes a highlight becomes on the lines of the PDF's text; nil when it isn't along text. Only while one is drawn.
+    private var textHighlight: (([StrokePoint]) -> [Stroke]?)?
+    private var textLines: [Stroke]?
+    private var nextLookup: CFTimeInterval = 0
+
     func releasePDF() {
         previewTask?.cancel()
         pictureTask?.cancel(); nextPicture = nil
@@ -410,11 +441,12 @@ final class CanvasLayers {
         pdfDrawing.clear()
     }
 
-    func begin(_ input: StrokeInput) {
+    func begin(_ input: StrokeInput, textHighlight: (([StrokePoint]) -> [Stroke]?)? = nil) {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         cancel()
         self.input = input
+        self.textHighlight = textHighlight
         if tool == .eraser, let elements = shown?.snapshot.content.elements {
             eraserSession = PageEditing.EraserSession(elements: elements, radius: CGFloat(width), pixelEraser: input.options.eraserMode == .partial,
                                                       eraseHighlighterOnly: input.options.eraseHighlighterOnly)
@@ -428,7 +460,10 @@ final class CanvasLayers {
     func append(_ new: [StrokePoint], predictions: [StrokePoint] = []) {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        guard !new.isEmpty else { return }
+        guard let first = new.first else { return }
+        if points.isEmpty, tool == .pen || tool == .pencil || tool == .shapes, let shown {
+            shownInk = shown.page.shownInk(input.options.color, at: CGPoint(x: CGFloat(first.x), y: CGFloat(first.y)), over: shown.snapshot.content.elements)
+        }
         shapePreview.removeFromSuperlayer()
         live.sublayers?.forEach { $0.isHidden = false }
         points.append(contentsOf: new)
@@ -495,6 +530,7 @@ final class CanvasLayers {
                 merged.fillColor = fill
                 live.insertSublayer(merged, at: 0)
             }
+            if tool == .highlighter { showStraightHighlight() }
         } else if tool == .eraser {
             eraseLive(new)
             // The eraser shows only its footprint (radius = width, as the hit test uses), never a dashed outline.
@@ -542,7 +578,8 @@ final class CanvasLayers {
             eraserSession = nil
             drawTiles(shown, content: shown.snapshot.content, in: nil)
         }
-        points.removeAll(keepingCapacity: true); ink = LiveInk()
+        points.removeAll(keepingCapacity: true); ink = LiveInk(); shownInk = nil
+        textHighlight = nil; textLines = nil; nextLookup = 0
         live.sublayers?.forEach { $0.removeFromSuperlayer() }
         // A shape preview hid them; the next stroke uses them again.
         tip.isHidden = false; merged.isHidden = false

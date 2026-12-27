@@ -51,7 +51,7 @@ struct MToolButton: View {
     }
 
     @ViewBuilder private var icon: some View {
-        if let iconAsset { Image(iconAsset) } else { Image(systemName: symbol) }
+        if let iconAsset { Image(decorative: iconAsset) } else { Image(systemName: symbol) }
     }
 }
 
@@ -209,7 +209,7 @@ struct MSegmented<ID: Hashable>: View {
     private var selectedItem: Item? { items.first { $0.id == selection } }
 
     private var segmentRow: some View {
-        let mac = metrics.isMac
+        let track = RoundedRectangle(cornerRadius: metrics.isMac ? 7 : 9)
         return HStack(spacing: 2) {
             ForEach(items) { item in
                 let selected = item.id == selection
@@ -228,7 +228,8 @@ struct MSegmented<ID: Hashable>: View {
             }
         }
         .padding(2)
-        .background(DS.token.controlActive, in: RoundedRectangle(cornerRadius: mac ? 7 : 9))
+        .background(DS.token.controlActive, in: track)
+        .mContrastEdge(track)
         .fixedSize(horizontal: !fillsWidth, vertical: true)
     }
 
@@ -320,6 +321,7 @@ struct MPopUpButton<MenuContent: View>: View {
     var body: some View {
         let mac = metrics.isMac
         let accessible = typeSize.isAccessibilitySize
+        let shape = RoundedRectangle(cornerRadius: mac ? 7 : 9)
         MMenu(content: menu) {
             HStack(spacing: 6) {
                 Text(title).mText(mac ? .macBody : .callout)
@@ -334,9 +336,9 @@ struct MPopUpButton<MenuContent: View>: View {
             .padding(.leading, mac ? 10 : 12).padding(.trailing, 8)
             .padding(.vertical, accessible ? 10 : 0)
             .frame(minHeight: mac ? 26 : 32)
-            .background(isFiltered ? DS.token.controlSelected : DS.token.controlActive,
-                        in: RoundedRectangle(cornerRadius: mac ? 7 : 9))
-            .mFocusRing(RoundedRectangle(cornerRadius: mac ? 7 : 9))
+            .background(isFiltered ? DS.token.controlSelected : DS.token.controlActive, in: shape)
+            .mContrastEdge(shape)
+            .mFocusRing(shape)
             .mHitOutset()
         }
         .buttonStyle(.plain).fixedSize(horizontal: false, vertical: true)   // a long folder name is cut short
@@ -509,6 +511,7 @@ struct MSearchField: View {
         .padding(.vertical, accessible ? 8 : 0)
         .frame(minHeight: mac ? 28 : inlineFind ? 32 : 38)
         .background(inlineFind || filled ? DS.token.controlActive : DS.token.surfaceRaised, in: shape)
+        .mContrastEdge(shape)
         .overlay { if focused && !inlineFind { shape.strokeBorder(DS.token.accentBlue, lineWidth: stroke.focusRingWidth) } }
         .contentShape(shape)
         .onTapGesture { focused = true }

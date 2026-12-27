@@ -222,7 +222,7 @@ struct BackupSettings: View {
 
     var body: some View {
         MSettingsGroup(title: "Automatic backup", footer: "Copies every document once a day into a folder you choose: on this device, in iCloud Drive or on a USB disk. It runs while Margin is open, or at night while charging. Recently Deleted and page history aren’t included.") {
-            MSettingsRow(title: "Back up automatically") {
+            MSettingsRow(title: "Back up automatically", accessoryReadsTitle: true) {
                 Toggle("Back up automatically", isOn: Binding(get: { backup.isOn }, set: { on in
                     if on, backup.folderName == nil { choose() } else { backup.setOn(on) }
                 })).labelsHidden().toggleStyle(.marginSwitch).accessibilityIdentifier("backupToggle")

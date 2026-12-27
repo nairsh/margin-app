@@ -196,7 +196,7 @@ extension LibraryView {
             let today = Calendar.current.isDateInToday(summary.modifiedAt)
             location += " · Edited " + summary.modifiedAt.formatted(date: today ? .omitted : .abbreviated, time: .shortened)
         }
-        var chrome = WorkspaceChrome(sidebarHidden: sidebarHidden, toggleSidebar: toggleSidebar, home: { select(.home) }, openSyncMenu: { syncMenu = .toolbar },
+        var chrome = WorkspaceChrome(sidebarHidden: sidebarHidden, toggleSidebar: toggleSidebar, home: leaveDocument, openSyncMenu: { syncMenu = .toolbar },
                                      documentCommands: summary.map(documentCommands(for:)) ?? CommandHandlers(), location: location)
         let liveCount = session.openTabs.reduce(0) { $0 + (session.library.summary($1) != nil ? 1 : 0) }
         // In split view the paired tab row belongs to the split editor, not to each pane's toolbar.
@@ -309,29 +309,26 @@ extension LibraryView {
     }
 
     /// The one-tap "New Notebook" (⌥⌘N on the Mac, + > New Notebook, an empty page's button): a notebook
-    /// straight away with the last-used settings, placed in the folder shown (Home = top level), unless Quick New
-    /// Notebook is off in Settings. N6, the sheet with every choice, is `newDocumentAction`.
+    /// straight away with the last-used settings, placed in the folder shown (Home = top level). N6, the sheet with
+    /// every choice, is `newDocumentAction`.
     func newNotebookAction() {
-        #if os(iOS)
-        // iPhone and compact width aren't restyled (owner decision 5): they keep the New Notebook form.
-        if compact { sheet = .newNotebook; return }
-        #else
+        #if os(macOS)
         guard overlay == nil else { return } // see `present`
         #endif
-        // Settings > General > Skip the options (on by default): straight away, or always the N6 options sheet.
-        if NewNotebookPreference.isQuick { quickNewNotebook() } else { newDocumentAction() }
+        quickNewNotebook()
     }
 
-    /// The V3.5 N6 "New document" sheet (+ > New Document…).
+    /// The V3.5 N6 "New document" sheet (+ > New Notebook with Options…).
     func newDocumentAction() {
         #if os(macOS)
         present(.newDocument)
         #else
-        sheet = .newDocument
+        // iPhone and compact width aren't restyled (owner decision 5): they keep their own form.
+        sheet = compact ? .newNotebook : .newDocument
         #endif
     }
 
-    /// A double-click on "+", or + > Quick Note: a notebook straight away, whatever "Skip the options" says. Nobody was
+    /// A double-click on "+", or the Quick Note command: a notebook straight away. Nobody was
     /// asked for a name, so the date and time tell quick notes apart.
     func quickNoteAction() {
         #if os(macOS)
@@ -641,21 +638,6 @@ extension LibraryView {
         } else {
             documentList(notebooks)
         }
-    }
-}
-
-extension View {
-    /// Notebooks dropped on a folder join it (and keep their other folders). One that can't move doesn't stop the rest.
-    func folderDrop(_ folder: Folder, session: AppSession, isTargeted: @escaping (Bool) -> Void = { _ in }) -> some View {
-        dropDestination(for: NotebookDrag.self) { items, _ in
-            for id in items.map(\.id) {
-                session.perform {
-                    let existing = session.library.summary(id)?.folderIDs ?? []
-                    try session.library.moveNotebook(id, toFolders: existing.union([folder.id]))
-                }
-            }
-            return !items.isEmpty
-        } isTargeted: { isTargeted($0) }
     }
 }
 

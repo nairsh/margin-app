@@ -52,9 +52,9 @@ struct WSAsset: View {
     init(_ name: String, size: CGFloat? = nil) { self.name = name; self.size = size }
     var body: some View {
         if let size {
-            Image("Margin" + name).resizable().renderingMode(.template).scaledToFit().frame(width: size, height: size)
+            Image(decorative: "Margin" + name).resizable().renderingMode(.template).scaledToFit().frame(width: size, height: size)
         } else {
-            Image("Margin" + name).renderingMode(.template)
+            Image(decorative: "Margin" + name).renderingMode(.template)
         }
     }
 }
@@ -151,7 +151,7 @@ struct MDocIcon: View {
     let pdf: Bool
     var size: CGFloat = 16
     var body: some View {
-        Image(pdf ? "DocPDF" : "DocNotebook").resizable().renderingMode(.template).frame(width: size, height: size)
+        Image(decorative: pdf ? "DocPDF" : "DocNotebook").resizable().renderingMode(.template).frame(width: size, height: size)
             .accessibilityHidden(true)
     }
 }
@@ -257,9 +257,10 @@ struct WSEmpty: View {
     let symbol: String
     let title: String
     let message: String
+    @ScaledMetric(relativeTo: .title) private var iconSize: CGFloat = 30
     var body: some View {
         VStack(spacing: 8) {
-            Image(systemName: symbol).font(.system(size: 30, weight: .light)).foregroundStyle(DS.token.textTertiary)
+            Image(systemName: symbol).font(.system(size: iconSize, weight: .light)).foregroundStyle(DS.token.textTertiary)
                 .accessibilityHidden(true)
             Text(title).font(DS.workspace.cardTitle).foregroundStyle(DS.token.textPrimary).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
             Text(message).font(DS.workspace.date).foregroundStyle(DS.token.textSecondary).multilineTextAlignment(.center)
@@ -287,6 +288,14 @@ struct MarginSwitchStyle: ToggleStyle {
             .toggleStyle(.switch)
             #if os(iOS)
             .tint(Color(uiColor: .systemGreen))
+            // The system's switch takes touches only on its own 28 pt. A 44 pt area behind it, at the row's end, takes
+            // the ones just above and below, and VoiceOver gets a frame of that height.
+            .mAccessibilityOutset()
+            .background(alignment: .trailing) {
+                Color.clear.frame(width: 64, height: 44).contentShape(Rectangle())
+                    .onTapGesture { withAnimation(DS.motion.quick) { configuration.isOn.toggle() } }
+                    .accessibilityHidden(true)
+            }
             #endif
     }
 }

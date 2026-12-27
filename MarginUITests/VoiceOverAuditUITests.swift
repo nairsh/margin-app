@@ -144,7 +144,7 @@ final class VoiceOverAuditUITests: XCTestCase {
 
     /// Controls on Home owned by the library package that this audit found under 44 × 44 pt (reported for P7a/P7c).
     /// They are printed on every run; they do not fail this package's test.
-    private let libraryOwnerTickets = ["libraryFilterButton", "customizeHomeButton", "libraryProfileButton"]
+    private let libraryOwnerTickets = ["libraryFilterButton", "libraryProfileButton"]
 
     func testHomeSidebar() {
         let app = launch()
@@ -156,6 +156,13 @@ final class VoiceOverAuditUITests: XCTestCase {
         // Hit regions on Home belong to LibraryView / HomePage (another package): control checks above cover the
         // parts this package owns, and the audit's hit-region check is skipped here so it only flags this package.
         audit(app, screen: "Home and sidebar", types: [.elementDetection, .sufficientElementDescription])
+        for id in ["librarySearchButton", "customizeHomeButton", "sidebarAddFolder"] {
+            XCTAssertGreaterThanOrEqual(app.buttons[id].frame.height + 0.5, 44, id)
+        }
+        let firstFolder = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sidebarFolder_'")).firstMatch
+        if firstFolder.exists {
+            XCTAssertLessThanOrEqual(app.buttons["sidebarAddFolder"].frame.maxY, firstFolder.frame.minY + 0.5, "+ stays off the first folder")
+        }
         // Sidebar rows read their names (not their identifiers).
         XCTAssertEqual(app.buttons["libraryHomeButton"].label, "Home")
         for folder in app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sidebarFolder_'")).allElementsBoundByIndex {
