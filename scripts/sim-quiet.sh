@@ -3,7 +3,7 @@
 # The wallpaper service alone starts ten processes of 100 MB each, keeps the CPU busy for minutes after a start and fills
 # the disk with previews (73 GB in one simulator, 24 Dec 2026). Without these the smoke tests take half the time.
 set -eu
-export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
 xcrun simctl bootstatus "$1" -b > /dev/null
 for s in PosterBoard contacts.postersyncd photoanalysisd mediaanalysisd mediaanalysisd.service weatherd newsd suggestd \
     duetexpertd proactiveeventtrackerd fitnessintelligenced ScreenTimeAgent hybridsearchd spotlightknowledged \

@@ -145,8 +145,9 @@ final class AudioRecordingUITests: XCTestCase {
         XCTAssertTrue(wait("value == '2'", app.buttons["recordingsButton"]), "the seeded recording and the one just saved")
         openPlayer(app, row: 1)
         let scrubber = app.sliders["playerScrubber"], canvas = app.otherElements["pageCanvas"].firstMatch
-        // 0.6 s in: the stroke written at 0.5 s shows, the one at 5 s doesn't. At 0:00 neither would, at the end both.
-        scrubber.adjust(toNormalizedSliderPosition: 0.1)
+        // About 2.5 s in: the stroke written at 0.5 s shows, the one at 5 s doesn't. At 0:00 neither would, at the end
+        // both. Well away from either, as the slider lands only near the asked place (0.1 stopped before 0.5 s on CI).
+        scrubber.adjust(toNormalizedSliderPosition: 0.25)
         XCTAssertTrue(wait("value BEGINSWITH '6 elements'", canvas), "\(canvas.value ?? "")")
         let play = app.buttons["playPauseButton"]
         play.tap()

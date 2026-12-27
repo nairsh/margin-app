@@ -20,10 +20,14 @@ final class VoiceOverAuditUITests: XCTestCase {
     private func audit(_ app: XCUIApplication, screen: String, types: XCUIAccessibilityAuditType = [.hitRegion, .elementDetection, .sufficientElementDescription]) {
         var issues = [String]()
         var detected = 0
+        // The system keyboard's word suggestions, in a bar on its top edge, have no name while they are empty. Not app UI.
+        var keyboard = app.keyboards.firstMatch.exists ? app.keyboards.firstMatch.frame : .null
+        if !keyboard.isNull { keyboard = CGRect(x: keyboard.minX, y: keyboard.minY - 60, width: keyboard.width, height: keyboard.height + 60) }
         let handler: (XCUIAccessibilityAuditIssue) -> Bool = { issue in
             let type = issue.auditType, element = issue.element
             let detail = element.map { "\($0.elementType.rawValue) id=\($0.identifier) label=\($0.label) value=\(String(describing: $0.value)) frame=\($0.frame)" }
             if type == .elementDetection { detected += 1; return true }   // counted, see the note above
+            if let element, element.identifier.isEmpty, element.label.isEmpty, !element.frame.isEmpty, keyboard.contains(element.frame) { return true }
             issues.append("[\(screen)] \(type.rawValue): \(detail ?? "no element") | \(issue.compactDescription)")
             return true   // handled: keep going and report all of them
         }
@@ -33,7 +37,7 @@ final class VoiceOverAuditUITests: XCTestCase {
             issues.append("[\(screen)] audit threw: \(error)")
         }
         if detected > 0 { print("[VoiceOverAudit] \(screen): \(detected) element-detection finding(s) (skipped: system/SwiftUI text without a named element)") }
-        XCTAssertTrue(issues.isEmpty, "Accessibility audit on \(screen):\n" + issues.joined(separator: "\n"))
+        XCTAssertTrue(issues.isEmpty, "Accessibility audit on \(screen) (keyboard \(keyboard)):\n" + issues.joined(separator: "\n"))
     }
 
     /// Screens that are part of this package: every control and icon-only button is checked strictly.
@@ -207,13 +211,14 @@ final class VoiceOverAuditUITests: XCTestCase {
         }
         // The active tool is marked selected.
         XCTAssertTrue(app.buttons["toolPen"].isSelected, "the active tool is not marked selected")
-        // The "…" menu commands read their catalog titles.
+        // The menu commands read their catalog titles.
         app.buttons["editorMoreButton"].tap()
-        XCTAssertTrue(app.buttons["exportMenuButton"].appears(timeout: 5))
-        XCTAssertEqual(app.buttons["exportMenuButton"].label, "Export…")
+        XCTAssertTrue(app.buttons["notebookSearchButton"].appears(timeout: 5))
+        XCTAssertEqual(app.buttons["notebookSearchButton"].label, "Find in Document")
+        XCTAssertEqual(app.buttons["morePageGroup"].label, "This Page")
         // Dismiss the menu from the toolbar's empty trailing edge (never the canvas).
         app.element("editorToolbar").point(0.997, 0.5).tap()
-        XCTAssertTrue(wait("exists == false", app.buttons["exportMenuButton"]))
+        XCTAssertTrue(wait("exists == false", app.buttons["morePageGroup"]))
     }
 
     // MARK: Tool pop-ups (5a)

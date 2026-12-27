@@ -96,7 +96,7 @@ Both Macs have 16 GB RAM; the MacBook Air also has a small disk. These limits ap
 
 ### CI (GitHub Actions, macOS runner)
 
-`.github/workflows/ci.yml` runs on every PR into `dev`: `swift test -j 4` in MarginCore, `xcodegen generate`, a check that `scripts/make-tokens.swift` and `scripts/make-icon.swift` reproduce the committed files, and the app build for iOS Simulator and macOS (`CODE_SIGNING_ALLOWED=NO`), with the newest Xcode 26 on a `macos-26` runner. It also runs the iPad UI tests the PR can affect (`scripts/ui-affected.sh --list`), built once and split over several simulators by `.github/ci-ui-plan.sh`; every night it runs the full UI suite on the default branch. A manual run takes a test filter, `sync_seeds` and `sync_streams` for the convergence test (e.g. filter `replicasConverge`, seeds `12`, streams `0 1 2 3` = 12 standard + 36 varied seeds), an Xcode, and `ui_test_classes` to run chosen `MarginUITests` classes (or `smoke`, `full`) on iPad simulators (screenshots are uploaded as `ui-screenshots-<shard>` artifacts; on PRs and nightly runs only when a test failed). Start it from Actions > CI > Run workflow, or (agents that can't dispatch workflows) push a `ci-run/<name>` branch whose `.github/ci-request.env` sets the same keys; see the top of `ci.yml`. Delete the `ci-run/` branch afterwards. CI needs a public repository or paid GitHub Actions minutes. Where it can't run, PRs merge on a local pass: core tests, both app builds and the UI test classes the PR touches, listed in a PR comment. Only claim something builds or passes when a run shows it, and say which run.
+`.github/workflows/ci.yml` runs on every PR into `dev`: `swift test -j 4` in MarginCore, `xcodegen generate`, a check that `scripts/make-tokens.swift` and `scripts/make-icon.swift` reproduce the committed files, and the app build for iOS Simulator and macOS (`CODE_SIGNING_ALLOWED=NO`), with the newest released Xcode 27 on GitHub's `xcode-27` runner. The tests that read text (Vision) run on `macos-26` with Xcode 26, because accurate text recognition doesn't work on GitHub's macOS 27 machines; so `MarginCore` and its tests must also compile with Xcode 26. It also runs the iPad UI tests the PR can affect (`scripts/ui-affected.sh --list`), built once and split over several simulators by `.github/ci-ui-plan.sh`; every night it runs the full UI suite on the default branch. A manual run takes a test filter, `sync_seeds` and `sync_streams` for the convergence test (e.g. filter `replicasConverge`, seeds `12`, streams `0 1 2 3` = 12 standard + 36 varied seeds), an Xcode, and `ui_test_classes` to run chosen `MarginUITests` classes (or `smoke`, `full`) on iPad simulators (screenshots are uploaded as `ui-screenshots-<shard>` artifacts; on PRs and nightly runs only when a test failed). Start it from Actions > CI > Run workflow, or with `scripts/ci-copy.sh ci-run/<name>` and the same keys (see the top of `ci.yml`). Delete the `ci-run/` branch afterwards. CI runs only in the public copy (see "Two repositories"). Where it can't run, PRs merge on a local pass: core tests, both app builds and the UI test classes the PR touches, listed in a PR comment. Only claim something builds or passes when a run shows it, and say which run.
 
 `scripts/build.sh` and `ui-affected.sh` run `xcodegen generate` for you; if you call `xcodebuild` yourself, run it after adding a file under `App/`. Edit `project.yml` for build settings. Never edit the `.xcodeproj` by hand.
 
@@ -115,11 +115,13 @@ In order of user need × feasibility.
 
 Turn these into a researched backlog before building features beyond the foundation.
 
-## Private planning documents
+## Two repositories
 
-The backlog, the decision log (ADR-n), the study and AI design, the UI plans and the performance reports are not in this repository. Text and comments that cite `docs/backlog.md`, `docs/decisions.md`, `docs/study-ai.md`, `docs/UI/implementation-plan.md`, `docs/UI/margin-design-plan.md` or `docs/reports/` mean the private copies, in `~/.margin-tools/planning-docs/` on each machine, with the same paths. Read them there if they exist. Never commit them or copy their content into this repo, a pull request or an issue.
+- **`nairsh/margin` (private) is the main one.** All work, branches, reviews and merges happen there. If you are in the other one, stop and switch.
+- **`nairsh/margin-app` (public) only runs CI**, because GitHub's Mac runners are free there. `scripts/ci-copy.sh ci-run/<name> [KEY=value ...]` sends your commit and starts a run. After a merge into `dev`, run `scripts/ci-copy.sh dev`. Never push to it any other way, and never merge or edit there: this repository's history holds private documents.
+- The backlog, the decision log (ADR-n), the study and AI design, the UI plans and `docs/reports/` are in the main repository only. Text that cites them doesn't resolve in the copy. A new document stays private until it is added to the list in `scripts/ci-copy.sh`; don't quote private documents in code comments or test names.
 
-## Decisions made (details: `docs/decisions.md`, private)
+## Decisions made (details: `docs/decisions.md`)
 
 - **Ink engine:** one custom CoreGraphics renderer for iOS and macOS (`MarginCore/Sources/MarginCore/Ink/`); saved as our own `Stroke`, never PencilKit (no native macOS canvas, no stable stroke ids). [docs/ink-engine.md](docs/ink-engine.md)
 - **Document format:** a package directory per notebook (`notebook.json` + `pages/<id>.json` + `assets/<sha256>`). ADR-001
@@ -140,4 +142,5 @@ The backlog, the decision log (ADR-n), the study and AI design, the UI plans and
 ## Not set up yet
 
 - iCloud/CloudKit entitlements. They need an Apple development team and a container ID, and adding them now breaks unsigned builds. Add them when signing is configured.
-- The UI tests in CI (affected tests on PRs, the full suite nightly) are set up but have not run yet: check the shard size and the time limits after the first runs. (The app icon is done: `scripts/make-icon.swift` draws `App/Assets.xcassets/AppIcon.appiconset`.)
+
+The UI tests run in CI, 25 per machine in 20 to 40 minutes. `scripts/make-icon.swift` draws the app icon, `App/Assets.xcassets/AppIcon.appiconset`.

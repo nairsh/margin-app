@@ -48,8 +48,9 @@ final class CompactVersionHistoryUITests: XCTestCase {
         let app = launchApp(Seed.history)
         let window = app.windows.firstMatch
         narrowWindow(app, left: 0.35)
-        XCTAssertTrue(app.buttons["versionHistoryButton"].isHittable)
-        XCTAssertTrue(app.buttons["editorMoreButton"].isHittable)
+        // The toolbar takes its narrow layout some frames after the window has its new size.
+        XCTAssertTrue(waitFor { app.buttons["versionHistoryButton"].isHittable }, app.buttons["versionHistoryButton"].debugDescription)
+        XCTAssertTrue(waitFor { app.buttons["editorMoreButton"].isHittable })
         let canvas = app.pageCanvas
         shot("Compact iPad editor with direct history")
         XCTAssertTrue(waitFor(timeout: 5) {

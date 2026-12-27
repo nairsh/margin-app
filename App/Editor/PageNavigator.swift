@@ -150,9 +150,9 @@ struct PageNavigator: View {
                 Spacer()
                 if selecting {
                     MMenu {
-                        Button("Rotate Clockwise", systemImage: "rotate.right") { rotateSelected(clockwise: true) }
+                        Button("Rotate Right", systemImage: "rotate.right") { rotateSelected(clockwise: true) }
                             .accessibilityIdentifier("selectedPagesRotateClockwise")
-                        Button("Rotate Counterclockwise", systemImage: "rotate.left") { rotateSelected(clockwise: false) }
+                        Button("Rotate Left", systemImage: "rotate.left") { rotateSelected(clockwise: false) }
                             .accessibilityIdentifier("selectedPagesRotateCounterclockwise")
                     } label: { Text("Rotate").tapTarget() }
                         .disabled(selected.isEmpty).accessibilityIdentifier("selectedPagesRotateMenu")
