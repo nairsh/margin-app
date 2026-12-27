@@ -310,6 +310,8 @@ jobs:
             | .[0].udid')
           echo "SIM=$UDID" >> "$GITHUB_ENV"
           xcrun simctl list devices | grep "$UDID"
+          # Services the tests don't need; on 3 cores they can stall a test for minutes.
+          scripts/sim-quiet.sh "$UDID"
       - name: Run UI tests
         timeout-minutes: 60
         env:
