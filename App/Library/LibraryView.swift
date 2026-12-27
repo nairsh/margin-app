@@ -148,7 +148,9 @@ struct LibraryView: View {
                 indexingStatus.padding(.horizontal, 16)
                 if !search.trimmedQuery.isEmpty {
                     LazyVStack(alignment: .leading) {
-                        ForEach(Array(search.hits.enumerated()), id: \.offset) { _, hit in
+                        let documents = SearchGrouping.byDocument(search.hits, page: search.pageNumber(ofPage:))
+                        let hits = (documents.exact + documents.similar).flatMap(\.hits)
+                        ForEach(Array(hits.enumerated()), id: \.offset) { _, hit in
                             Button { session.openFromLibrary(hit) } label: {
                                 SearchResultRow(hit: hit, summary: session.library.summary(hit.notebookID), pageNumber: search.pageNumber(of: hit))
                             }.buttonStyle(.plain).accessibilityIdentifier("librarySearchResult")
@@ -221,8 +223,9 @@ struct LibraryView: View {
                         fixtureImportButtons
                         #endif
                     } label: {
-                        HStack(spacing: 6) { Image(systemName: "plus"); Text("New") }.fontWeight(.semibold).padding(.horizontal, 12).padding(.vertical, 7)
-                            .foregroundStyle(.white).background(.blue, in: RoundedRectangle(cornerRadius: 9))
+                        // The symbol alone: the bar has no room for the word, and cut it off.
+                        Image(systemName: "plus").fontWeight(.semibold).frame(width: 36, height: 32)
+                            .foregroundStyle(DS.token.textOnAccent).background(DS.token.accentFill, in: RoundedRectangle(cornerRadius: 9))
                     }.buttonStyle(.plain).accessibilityLabel("New").accessibilityIdentifier("newButton")
                     // Sort, layout and Settings share one menu so the title keeps its room.
                     MMenu {

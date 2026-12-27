@@ -142,7 +142,8 @@ extension XCTestCase {
     }
 
     /// Waits until the element's frame is the same on two reads in a row (scrolling and window resizes settle).
-    func waitStill(_ element: XCUIElement, timeout: TimeInterval = 8, file: StaticString = #filePath, line: UInt = #line) {
+    /// The time is generous because one read can take 4 s on GitHub's machines; it ends as soon as two agree.
+    func waitStill(_ element: XCUIElement, timeout: TimeInterval = 25, file: StaticString = #filePath, line: UInt = #line) {
         var last = CGRect.null
         let still = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             let frame = element.frame

@@ -51,7 +51,7 @@ Simulator and Mac debug numbers can't settle these:
 
 ## 2026-12-26: actions on many items at once (MacBook Pro M1 Pro, release build of the core)
 
-`BulkActionBenchmarks`; before and after `next/perf-bulk-actions`, one run each. What was built and what was turned down: performance-review-2026-12-26.md.
+`BulkActionBenchmarks`; before and after `next/perf-bulk-actions`, one run each. What was built and what was turned down: `docs/reports/performance-review-2026-12-26.md`.
 
 | On the main thread | Before | After |
 |---|---|---|

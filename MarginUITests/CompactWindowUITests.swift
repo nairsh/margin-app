@@ -9,7 +9,7 @@ final class CompactWindowUITests: XCTestCase {
         let app = launchApp(Seed.ai())
         narrowWindow(app)
 
-        for id in ["backToLibraryButton", "toolPen", "undoButton", "editorMoreButton"] {
+        for id in ["backToLibraryButton", "toolPen", "undoButton", "redoButton", "editorMoreButton"] {
             XCTAssertTrue(app.buttons[id].isHittable, "\(id) fits a narrow window")
         }
         shot("editor compact")
@@ -19,6 +19,12 @@ final class CompactWindowUITests: XCTestCase {
         XCTAssertTrue(thumbnail.appears(timeout: 5))
         XCTAssertEqual(thumbnail.label, "Page 1")
         shot("page thumbnails compact")
+        thumbnail.tap()
+        XCTAssertTrue(wait("exists == false", thumbnail, timeout: 5))
+        // The page number opens them too.
+        app.staticTexts["currentPageLabel"].point(0.5, 0.5).tap()
+        XCTAssertTrue(thumbnail.appears(timeout: 5))
+        waitStill(thumbnail)
         thumbnail.tap()
         XCTAssertTrue(wait("exists == false", thumbnail, timeout: 5))
 

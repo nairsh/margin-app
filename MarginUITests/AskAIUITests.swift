@@ -85,6 +85,15 @@ final class AskAIUITests: XCTestCase {
         XCTAssertTrue(wait("label == 'Page 2 of 3'", app.staticTexts["currentPageLabel"]))
         XCTAssertTrue(app.otherElements["searchHighlight"].firstMatch.appears(timeout: 8))
         shot("Ask AI jumped to page 2", app)
+        // Closing Ask AI widens the page: the passage stays in view, still marked.
+        let mark = app.otherElements["searchHighlight"].firstMatch
+        waitStill(mark)
+        app.buttons["askAICloseButton"].firstMatch.tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(mark.exists)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(mark.frame) && mark.frame.minY > 60, "\(mark.frame)")
+        XCTAssertEqual(app.staticTexts["currentPageLabel"].label, "Page 2 of 3")
+        shot("Ask AI closed after a citation", app)
     }
 
     func testSummarizeNotebookFromTile() {

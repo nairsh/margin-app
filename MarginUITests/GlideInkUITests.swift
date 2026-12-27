@@ -104,17 +104,30 @@ final class GlideInkUITests: XCTestCase {
         let top = try settledPage()
         for (open, close) in [("pageSidebarButton", "pageSidebarButton"), ("toggleSidebarButton", "toggleSidebarButton"), ("toolbarFocusModeButton", "exitFocusModeButton")] {
             for id in [open, close] {
-                let toggle = app.buttons[id].firstMatch
-                XCTAssertTrue(toggle.appears(timeout: 5), id); waitStill(toggle)
-                let place = CGPoint(x: toggle.frame.midX, y: toggle.frame.midY)
-                Fingers.play([[(0, place), (0.04, place)]])
-                Thread.sleep(forTimeInterval: 0.4)
-                let gliding = greys()
-                Thread.sleep(forTimeInterval: 3)
-                let still = greys()
+                func tap(_ id: String) -> Date {
+                    let toggle = app.buttons[id].firstMatch
+                    XCTAssertTrue(toggle.appears(timeout: 5), id); waitStill(toggle)
+                    let place = CGPoint(x: toggle.frame.midX, y: toggle.frame.midY)
+                    Fingers.play([[(0, place), (0.04, place)]])
+                    return Date()
+                }
+                var gliding = ([UInt8](), [UInt8]()) as (page: [UInt8], sidebar: [UInt8]), still = gliding
                 func moved(_ part: KeyPath<(page: [UInt8], sidebar: [UInt8]), [UInt8]>) -> Double {
                     let still = still[keyPath: part]
-                    return Double(zip(gliding[keyPath: part], still).filter { abs(Int($0) - Int($1)) > 25 }.count) / Double(still.count)
+                    return Double(zip(gliding[keyPath: part], still).filter { abs(Int($0) - Int($1)) > 25 }.count) / Double(max(still.count, 1))
+                }
+                // A busy Mac can take the screenshot after the glide, which says nothing: back, and once more. One taken in time counts.
+                for attempt in 1...3 {
+                    let tapped = tap(id)
+                    Thread.sleep(forTimeInterval: 0.4)
+                    gliding = greys()
+                    let late = Date().timeIntervalSince(tapped)
+                    Thread.sleep(forTimeInterval: 3)
+                    still = greys()
+                    guard late > 1.5, moved(\.page) <= 0.01, attempt < 3 else { break }
+                    print("GLIDE \(id): screenshot only after \(late) s, again")
+                    _ = tap(id == open ? close : open)
+                    Thread.sleep(forTimeInterval: 3)
                 }
                 print("GLIDE \(id): \(moved(\.page)) of the page, \(moved(\.sidebar)) of the sidebar differs")
                 XCTAssertGreaterThan(moved(\.page), 0.01, "\(id): the page is on its way")

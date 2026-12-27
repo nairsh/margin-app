@@ -196,7 +196,7 @@ extension LibraryView {
             let today = Calendar.current.isDateInToday(summary.modifiedAt)
             location += " · Edited " + summary.modifiedAt.formatted(date: today ? .omitted : .abbreviated, time: .shortened)
         }
-        var chrome = WorkspaceChrome(sidebarHidden: sidebarHidden, toggleSidebar: toggleSidebar, home: { select(.home) }, openSyncMenu: { syncMenu = .toolbar },
+        var chrome = WorkspaceChrome(sidebarHidden: sidebarHidden, toggleSidebar: toggleSidebar, home: leaveDocument, openSyncMenu: { syncMenu = .toolbar },
                                      documentCommands: summary.map(documentCommands(for:)) ?? CommandHandlers(), location: location)
         let liveCount = session.openTabs.reduce(0) { $0 + (session.library.summary($1) != nil ? 1 : 0) }
         // In split view the paired tab row belongs to the split editor, not to each pane's toolbar.
@@ -291,8 +291,9 @@ extension LibraryView {
 
     /// iPad: a notebook open in a crowded window tucks the sidebar away (it comes back with the library) unless the person
     /// showed it again (`sidebarPinned`). Elsewhere the sidebar follows the toggle.
-    func sidebarCollapsed(width: CGFloat) -> Bool {
-        if WidthClass(width: width) == .compact { return !compactSidebarShown }
+    func sidebarCollapsed(width: CGFloat) -> Bool { sidebarCollapsed(WidthClass(width: width)) }
+    func sidebarCollapsed(_ size: WidthClass) -> Bool {
+        if size == .compact { return !compactSidebarShown }
         #if os(iOS)
         if session.editor != nil { return !sidebarPinned }   // V3.5: opening a document folds the sidebar away
         #endif

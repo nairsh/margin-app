@@ -23,7 +23,7 @@ final class PDFSearchUITests: XCTestCase {
         shot("w3-l6-r4-library-search", app)
         result.tap()
         XCTAssertTrue(wait("label == 'Page 2 of 3'", app.staticTexts["currentPageLabel"]))
-        openFind(app, typing: "Apricot")
+        XCTAssertEqual(app.textFields["findField"].value as? String, "Apricot", "find is open on the word")
         XCTAssertTrue(app.otherElements["searchHighlight"].firstMatch.appears(timeout: 15))
         shot("PDF notebook search highlighted word", app)
         app.buttons["Next match"].tap()
@@ -87,5 +87,24 @@ final class PDFSearchUITests: XCTestCase {
         page.tap()
         field.enter("500\n", clearing: 3)
         XCTAssertTrue(wait("label == 'Page 500 of 500'", page, timeout: 5))
+        // Typing replaces the number there: no deleting first.
+        page.tap()
+        field.waitAndTap()
+        field.typeText("7")
+        XCTAssertEqual(field.value as? String, "7")
+        app.buttons["goToPageSubmit"].tap()
+        XCTAssertTrue(wait("label == 'Page 7 of 500'", page, timeout: 5))
+        // A page that isn't there says so and stays open for another try.
+        page.tap()
+        field.enter("501\n")
+        let error = app.staticTexts["goToPageError"]
+        XCTAssertTrue(error.appears(timeout: 5))
+        XCTAssertEqual(error.label, "Enter a page from 1 to 500.")
+        shot("Go to page 501 of 500", app)
+        XCTAssertTrue(field.exists)
+        field.enter("12", clearing: 3)
+        XCTAssertTrue(error.waitForNonExistence(timeout: 5))
+        field.typeText("\n")
+        XCTAssertTrue(wait("label == 'Page 12 of 500'", page, timeout: 5))
     }
 }

@@ -11,7 +11,7 @@ name: CI
 #       SYNC_STREAMS=0 1 2 3
 #       RUN_CORE=true
 #       BUILD_APP=false
-#       XCODE=Xcode_26.2*.app
+#       XCODE=Xcode_27.2*.app
 #       UI_TEST_CLASSES=ReflowUITests CompactWindowUITests
 #       IPAD=iPad Pro 13
 #     (Agents whose GitHub access can't dispatch workflows use this.)
@@ -45,7 +45,7 @@ on:
         type: boolean
         default: true
       xcode:
-        description: "Xcode to use, as a glob under /Applications (empty = newest Xcode 26, e.g. Xcode_26.2*.app)"
+        description: "Xcode to use, as a glob under /Applications (empty = newest Xcode 27, e.g. Xcode_27.2*.app)"
         required: false
         default: ""
       ui_test_classes:
@@ -68,6 +68,8 @@ concurrency:
 jobs:
   settings:
     name: Settings
+    # Only in the public copy (scripts/ci-copy.sh): the main repository has no Mac minutes, and every run failed there.
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -98,10 +100,13 @@ jobs:
     name: MarginCore tests
     needs: settings
     if: needs.settings.outputs.run_core == 'true'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 90
     env:
       XCODE_GLOB: ${{ needs.settings.outputs.xcode_glob }}
+      # Without a limit Swift Testing starts hundreds of tests at once. On 3 cores the ones that wait on a clock
+      # (a save held for 10 s, a 60 s limit) then run out of time.
+      SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "4"
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
@@ -127,16 +132,6 @@ jobs:
             grep -E '^\[sync\]|^\[recall\]|✘|error:|Test run with' "test-stream-$stream.log" | head -200 || true
           done
           exit $status
-      - name: Handwriting recall test
-        # Its own run: 60 pages of Vision at once would slow the timing tests above (OCR cancel).
-        if: needs.settings.outputs.test_filter == ''
-        working-directory: MarginCore
-        env:
-          MARGIN_RECALL: "1"
-        run: |
-          set -o pipefail
-          swift test -j 4 --filter 'handwritingSearchRecall|hersheyFontsParse' 2>&1 | tee test-recall.log
-          grep -E '^\[recall\]' test-recall.log || true
       - name: Search benchmark (10k pages)
         # Query times for typed and handwritten pages with similar-word matching (docs/search.md). Debug build.
         if: needs.settings.outputs.test_filter == ''
@@ -161,11 +156,51 @@ jobs:
             MarginCore/test-stream-*.log
           if-no-files-found: ignore
 
+  ocr:
+    name: Text recognition tests (macOS 26)
+    # Vision's accurate text recognition fails with an empty error on GitHub's macOS 27 machines (Dec 2026), where these
+    # tests skip themselves. It works on macOS 26, so they run there, with Xcode 26.
+    needs: settings
+    if: needs.settings.outputs.run_core == 'true' && needs.settings.outputs.test_filter == ''
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      XCODE_GLOB: /Applications/Xcode_26*.app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - uses: actions/cache@v4
+        with:
+          path: MarginCore/.build
+          key: core-build-${{ env.XCODE_ID }}-${{ hashFiles('MarginCore/Package.swift') }}-${{ github.sha }}
+          restore-keys: core-build-${{ env.XCODE_ID }}-${{ hashFiles('MarginCore/Package.swift') }}-
+      - name: Tests that read text
+        working-directory: MarginCore
+        run: |
+          set -o pipefail
+          tests='cancellingRecognitionThrowsAndWritesNothing|handwrittenStrokesAreFoundWhereTheyWereWritten|pdfTextIsFoundOnceAndOnlyRereadWhenTheBackingChanges'
+          tests+='|convertsGardenPartyToTextAtTheSelectionInTheInkColour|cancelledOCRStopsPromptlyAndNeverWrites'
+          tests+='|recognizedWordBoxesLandWhereTheTextWasDrawn|pageWithMissingPDFAssetIsNotStampedAndIsRetried'
+          # One at a time: some measure how long a cancel takes.
+          swift test -j 4 --no-parallel --filter "$tests" 2>&1 | tee test-ocr.log
+          if grep -q 'Vision text recognition is unavailable here' test-ocr.log; then
+            echo "::error::Text recognition doesn't work on this machine, so these tests checked nothing"; exit 1
+          fi
+      - name: Handwriting recall test
+        # Its own run: 60 pages of Vision at once would slow the timing tests above.
+        working-directory: MarginCore
+        env:
+          MARGIN_RECALL: "1"
+        run: |
+          set -o pipefail
+          swift test -j 4 --filter 'handwritingSearchRecall|hersheyFontsParse' 2>&1 | tee test-recall.log
+          grep -E '^\[recall\]' test-recall.log || true
+
   app:
     name: App builds (iOS Simulator, macOS)
     needs: settings
     if: needs.settings.outputs.build_app == 'true'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 75
     env:
       XCODE_GLOB: ${{ needs.settings.outputs.xcode_glob }}
@@ -218,7 +253,7 @@ jobs:
     name: Build iPad UI tests
     needs: [settings, ui-plan]
     if: needs.ui-plan.outputs.count != '0'
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45
     env:
       XCODE_GLOB: ${{ needs.settings.outputs.xcode_glob }}
@@ -243,7 +278,7 @@ jobs:
   ui:
     name: iPad UI tests (${{ matrix.shard }})
     needs: [settings, ui-plan, ui-build]
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 75
     strategy:
       fail-fast: false
@@ -277,6 +312,8 @@ jobs:
             | .[0].udid')
           echo "SIM=$UDID" >> "$GITHUB_ENV"
           xcrun simctl list devices | grep "$UDID"
+          # Services the tests don't need; on 3 cores they can stall a test for minutes.
+          scripts/sim-quiet.sh "$UDID"
       - name: Run UI tests
         timeout-minutes: 60
         env:
@@ -299,6 +336,8 @@ jobs:
           xcrun xcresulttool get test-results summary --path .build/ui.xcresult || true
           mkdir -p .build/ui-shots
           xcrun xcresulttool export attachments --path .build/ui.xcresult --output-path .build/ui-shots || true
+          # An artifact can't hold a file with a colon in its name ("slide 16:9.jpg").
+          find .build/ui-shots -depth -name '*:*' | while IFS= read -r f; do mv "$f" "$(dirname "$f")/$(basename "$f" | tr ':' '-')"; done
           ls .build/ui-shots | head -100
       - name: Upload screenshots
         # Always for a run someone started, so they can look at the screens; otherwise only when something failed.

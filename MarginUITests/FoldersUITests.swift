@@ -275,6 +275,7 @@ final class FoldersUITests: XCTestCase {
     private func openFolders(_ app: XCUIApplication, _ tile: XCUIElement) {
         tile.press(forDuration: 1)
         XCTAssertTrue(app.buttons["notebookAlsoShowButton"].appears(timeout: 5))
+        waitStill(app.buttons["notebookAlsoShowButton"])   // the menu grows into place
         app.buttons["notebookAlsoShowButton"].tap()
         XCTAssertTrue(app.buttons["moveFolder_School"].appears(timeout: 5))
     }

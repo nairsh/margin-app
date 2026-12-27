@@ -104,15 +104,29 @@ final class EditorState {
     var findFocusRequest = 0
     private var highlightTask: Task<Void, Never>?
 
+    /// The find bar takes the keyboard when it opens. Not when a result of the library's search brought it: the page is to be read.
+    @ObservationIgnored private(set) var findTakesFocus = true
+    /// While All Pages is open, the page the person came from and goes back to: Undo there changes the pages, not the place.
+    @ObservationIgnored var placeToKeep: UUID?
+
+    /// A result of the library's search: its page, with find open on the same words, so the other matches are a tap away
+    /// and Done clears the marks.
+    func openFind(_ query: String, at hit: SearchHit) {
+        showSearchHit(hit)
+        findTakesFocus = false
+        find.open(query, startingOn: hit.pageID)
+    }
+
     /// The find bar's current match: scrolls to it and keeps it highlighted while the bar is open (no 6 s timeout).
-    func showFindMatch(_ hit: SearchHit) {
+    func showFindMatch(_ hit: SearchHit, scrolls: Bool = true) {
         highlightTask?.cancel()
         searchHit = hit
-        scrollRequest = hit.pageID ?? document.notebook.pages.first?.id
+        if scrolls { scrollRequest = hit.pageID ?? document.notebook.pages.first?.id }
     }
 
     /// ⌘F and the find buttons: open find, or focus its field again when it is already open.
     func openFind() {
+        findTakesFocus = true
         find.open()
         findFocusRequest += 1
     }
@@ -125,11 +139,11 @@ final class EditorState {
     }
 
     /// The find UI that drew the matches went away (resize, tab switch): drop them and the highlight. The query
-    /// stays and find stays open, so the UI that shows next searches again and restores them.
+    /// stays and find stays open, so the UI that shows next searches again and restores them, on the page being read by then.
     func clearFindMatches() {
         highlightTask?.cancel()
         searchHit = nil
-        find.clearMatches()
+        find.leave(on: currentPageID)
     }
 
     /// The document title menu's commands that need the open editor. The tab row has the same menu, outside the editor's view.
@@ -143,10 +157,15 @@ final class EditorState {
         return h
     }
 
-    func showSearchHit(_ hit: SearchHit) {
+    func showSearchHit(_ hit: SearchHit, scrolls: Bool = true) {
         searchHit = hit
-        scrollRequest = hit.pageID ?? document.notebook.pages.first?.id
+        if scrolls { scrollRequest = hit.pageID ?? document.notebook.pages.first?.id }
+        fadeSearchHit()
+    }
+    /// The mark goes after 6 s. A passage Ask AI cites stays while its answer is open: closing that starts the 6 s.
+    private func fadeSearchHit() {
         highlightTask?.cancel()
+        guard askAI == nil else { return }
         highlightTask = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(6)) } catch { return }
             self?.searchHit = nil
@@ -316,7 +335,12 @@ final class EditorState {
     /// The page most on screen, mirrored from the editor view so the tab menu can say "Pages 2 of 5".
     var currentPageID: UUID?
     /// The Ask AI panel's scope; nil = closed. Shown only while `AskAI.gate` allows (`LibraryStore.showsAI`).
-    var askAI: AIScope? { didSet { if askAI != oldValue { askAIDetent = .large } } }
+    var askAI: AIScope? {
+        didSet {
+            if askAI != oldValue { askAIDetent = .large }
+            if askAI == nil, oldValue != nil, searchHit != nil, !find.isOpen { fadeSearchHit() }
+        }
+    }
     /// The Ask AI sheet's height in compact width; a citation jump lowers it so the page shows (iPhone; iPad sheets
     /// ignore detents, so there the jump closes the sheet and `askAILast` brings the answer back on reopening).
     var askAIDetent = PresentationDetent.large
@@ -443,10 +467,12 @@ final class EditorState {
         guard commitText() else { return }
         clearSelection()
         var result: UndoResult?
+        let placeWasGone = page(placeToKeep) == nil
         change { result = try run() }
         notice = nil
         guard let result else { return }
-        scrollRequest = result.pageID
+        if placeToKeep == nil { scrollRequest = result.pageID }
+        else if placeWasGone, page(placeToKeep) != nil { scrollRequest = placeToKeep }   // deleted there, and back again
         if result.skipped > 0 {
             let text = "Part of this change was edited on another device, so it was kept."
             notice = EditorNotice(text: text + (result.kept > 0 ? " The rest is in Version History." : ""), kind: .skipped)
@@ -622,6 +648,8 @@ final class EditorState {
         guard !points.isEmpty else { return }
         // Ephemeral pointer input must never reach document edits or spelling actions.
         guard tool != .laser else { return }
+        // Writing on: a found or cited passage was read. The find bar keeps its own marks.
+        if !find.isOpen, searchHit != nil { highlightTask?.cancel(); searchHit = nil }
         if showsLineToolbar { clearSelection() }
         // A tap on a misspelled word's underline opens its suggestions instead of leaving a dot. Not the eraser:
         // tapping a word to erase it is a real action.
