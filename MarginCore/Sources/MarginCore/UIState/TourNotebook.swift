@@ -52,18 +52,30 @@ public enum TourNotebook {
             }
             return ink(points, color, width: width)
         }
+        /// Built in small typed steps: as one expression, slower machines give up on type-checking it.
+        func wave(steps: Int, from start: (Float, Float), step: Float, frequency: Float, height: Float) -> [(Float, Float)] {
+            (0...steps).map { i -> (Float, Float) in
+                let along = Float(i)
+                let x: Float = start.0 + along * step
+                let y: Float = start.1 + sin(along * frequency) * height
+                return (x, y)
+            }
+        }
         switch index {
         case 0:
-            return [ink((0...110).map { i in (80 + Float(i) * 4, 350 + sin(Float(i) * 0.17) * 30) }, grey, width: 5),
+            return [ink(wave(steps: 110, from: (80, 350), step: 4, frequency: 0.17, height: 30), grey, width: 5),
                     path([(80, 480), (510, 480)], grey, width: 1.5)]
         case 1:
             let star = (0...10).map { i -> (Float, Float) in
-                let angle = Float(i) * .pi / 5 - .pi / 2, radius: Float = i.isMultiple(of: 2) ? 34 : 14
-                return (130 + cos(angle) * radius, 560 + sin(angle) * radius)
+                let angle: Float = Float(i) * .pi / 5 - .pi / 2
+                let radius: Float = i.isMultiple(of: 2) ? 34 : 14
+                let x: Float = 130 + cos(angle) * radius
+                let y: Float = 560 + sin(angle) * radius
+                return (x, y)
             }
             return [.text(TextElement(frame: CGRect(x: 80, y: 320, width: 430, height: 30),
                                       text: "This is the one sentence worth remembering.", fontSize: 17)),
-                    ink((0...90).map { i in (90 + Float(i) * 1.6, 430 + sin(Float(i) * 0.9) * 22) }, .inkBlue),
+                    ink(wave(steps: 90, from: (90, 430), step: 1.6, frequency: 0.9, height: 22), .inkBlue),
                     path(star, .inkBlue),
                     path([(330, 500), (490, 500), (490, 620), (330, 620), (330, 500)], grey)]
         case 2:
