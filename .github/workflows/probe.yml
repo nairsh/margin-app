@@ -1,0 +1,11 @@
+name: Vision probe
+on: { push: { branches: ['ci-run/vision-probe'] } }
+permissions: { contents: read }
+jobs:
+  p:
+    strategy: { fail-fast: false, matrix: { os: [xcode-27, macos-26] } }
+    runs-on: "${{ matrix.os }}"
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift --version; swiftc -swift-version 5 .github/probe.swift -o probe && ./probe
