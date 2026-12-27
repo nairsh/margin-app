@@ -102,6 +102,9 @@ jobs:
     timeout-minutes: 90
     env:
       XCODE_GLOB: ${{ needs.settings.outputs.xcode_glob }}
+      # Without a limit Swift Testing starts hundreds of tests at once. On 3 cores the ones that wait on a clock
+      # (a save held for 10 s, a 60 s limit) then run out of time.
+      SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "4"
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
