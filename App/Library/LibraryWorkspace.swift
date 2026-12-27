@@ -291,8 +291,9 @@ extension LibraryView {
 
     /// iPad: a notebook open in a crowded window tucks the sidebar away (it comes back with the library) unless the person
     /// showed it again (`sidebarPinned`). Elsewhere the sidebar follows the toggle.
-    func sidebarCollapsed(width: CGFloat) -> Bool {
-        if WidthClass(width: width) == .compact { return !compactSidebarShown }
+    func sidebarCollapsed(width: CGFloat) -> Bool { sidebarCollapsed(WidthClass(width: width)) }
+    func sidebarCollapsed(_ size: WidthClass) -> Bool {
+        if size == .compact { return !compactSidebarShown }
         #if os(iOS)
         if session.editor != nil { return !sidebarPinned }   // V3.5: opening a document folds the sidebar away
         #endif
