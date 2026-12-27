@@ -140,4 +140,5 @@ The backlog, the decision log (ADR-n), the study and AI design, the UI plans and
 ## Not set up yet
 
 - iCloud/CloudKit entitlements. They need an Apple development team and a container ID, and adding them now breaks unsigned builds. Add them when signing is configured.
-- The UI tests in CI (affected tests on PRs, the full suite nightly) are set up but have not run yet: check the shard size and the time limits after the first runs. (The app icon is done: `scripts/make-icon.swift` draws `App/Assets.xcassets/AppIcon.appiconset`.)
+
+The UI tests run in CI, 25 per machine in 20 to 40 minutes. `scripts/make-icon.swift` draws the app icon, `App/Assets.xcassets/AppIcon.appiconset`.
