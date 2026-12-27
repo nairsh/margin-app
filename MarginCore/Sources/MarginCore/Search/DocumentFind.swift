@@ -6,16 +6,21 @@ import Foundation
 // the VoiceOver announcement. Pure value work, so `swift test` covers it without a simulator. The search itself
 // comes from `SearchIndex` (the same backend as the library search); this only arranges its hits.
 
-/// The find bar's scope chips (Figma T4: All / Handwriting / Typed). "Typed" also covers PDF text, as the design
-/// plan describes it ("typed/PDF text"); the frame has no separate PDF chip.
+/// The find bar's scope chips, named as in the library's search. "PDF text" is offered only in a document with PDF pages.
 public enum FindScope: String, CaseIterable, Hashable, Sendable {
-    case all, handwriting, typed
+    case all, handwriting, typed, pdf
+
+    /// The chips to show. A chosen one stays, also when the last PDF page goes.
+    public static func offered(hasPDF: Bool, chosen: FindScope) -> [FindScope] {
+        allCases.filter { $0 != .pdf || hasPDF || chosen == .pdf }
+    }
 
     public var title: String {
         switch self {
         case .all: "All"
         case .handwriting: "Handwriting"
         case .typed: "Typed"
+        case .pdf: "PDF text"
         }
     }
 
@@ -23,7 +28,8 @@ public enum FindScope: String, CaseIterable, Hashable, Sendable {
         switch self {
         case .all: true
         case .handwriting: source == .handwriting
-        case .typed: source == .typed || source == .pdf
+        case .typed: source == .typed
+        case .pdf: source == .pdf
         }
     }
 }
@@ -49,7 +55,24 @@ public struct DocumentFind: Equatable, Sendable {
     /// Index into `matches` of the current match; nil when there are none.
     public private(set) var index: Int?
 
+    /// The query the matches answer; nil before the first result.
+    private var answeredQuery: String?
+    /// The search for what is typed hasn't answered yet, so no matches doesn't mean "No results".
+    public var isWaiting: Bool { !query.isEmpty && answeredQuery != query }
+
+    /// The page the next results start on, when find opens on a match picked elsewhere (the library's search).
+    private var startPage: UUID?
+
     public init(query: String = "") { self.query = query }
+
+    /// Opens find for `query` with the match on `page` as the current one, once the results are in.
+    public mutating func open(_ query: String, startingOn page: UUID?) {
+        clearMatches()
+        self.query = query
+        scope = .all
+        startPage = page
+        isOpen = true
+    }
 
     /// The matches on one page, in reading order.
     public func matches(onPage page: UUID) -> [SearchHit] { matchesByPage[page] ?? [] }
@@ -57,14 +80,22 @@ public struct DocumentFind: Equatable, Sendable {
     /// Opens find. The caller runs the search for `query` again, which restores the highlights.
     public mutating func open() { isOpen = true }
 
+    /// The page to start on, once. For the find UIs that keep their own list of matches.
+    public mutating func takeStartPage() -> UUID? {
+        defer { startPage = nil }
+        return startPage
+    }
+
     /// Closes find: no matches and no highlights remain. The query and scope stay for the next open.
     public mutating func close() {
         isOpen = false
+        startPage = nil
         clearMatches()
     }
 
     /// Drops the matches (the find UI went away or changed); the query stays, so showing it again re-searches.
     public mutating func clearMatches() {
+        answeredQuery = nil
         occurrences = []
         truncated = []
         setMatches([], keeping: nil)
@@ -87,12 +118,15 @@ public struct DocumentFind: Equatable, Sendable {
     /// current match, so the user's place survives.
     @discardableResult
     public mutating func update(_ result: NotebookFindResult, pageOrder: [UUID]) -> Bool {
+        answeredQuery = query
         let next = Self.occurrences(of: result.hits, pageOrder: pageOrder)
         guard next != occurrences || result.truncated != truncated else { return false }
         truncated = result.truncated
         guard next != occurrences else { return true }
         occurrences = next
-        setMatches(next.filter { scope.includes($0.source) }, keeping: nil)
+        let shown = next.filter { scope.includes($0.source) }
+        setMatches(shown, keeping: startPage.flatMap { page in shown.first { $0.pageID == page } })
+        if !shown.isEmpty { startPage = nil }
         return true
     }
 
@@ -130,6 +164,8 @@ public struct DocumentFind: Equatable, Sendable {
         guard !others.isEmpty else { return nil }
         let numbers = others.map { "\($0.offset + 1)" }
         let total = others.reduce(0) { $0 + matches(onPage: $1.element).count }
+        // A list of page numbers would fill the bar in a long document.
+        if numbers.count > 3 { return "\(total) more matches on \(numbers.count) other pages" }
         let pages = numbers.count == 1 ? "page \(numbers[0])" : "pages \(Self.joined(numbers))"
         let matchesText = total == 1 ? "1 match" : "\(total) matches"
         return "Also on \(pages) (\(matchesText))"

@@ -171,13 +171,15 @@ Present only when the notebook has audio recordings. Compact JSON, sorted keys.
 | `recordings[].id` | UUID | |
 | `recordings[].asset` | string | The audio asset id (`assets/<asset>`, kind `"audio"`). |
 | `recordings[].startedAt` | string | When the first audio sample was captured, ISO 8601 with milliseconds. |
-| `recordings[].duration` | float | Seconds. |
+| `recordings[].duration` | float | Seconds of audio, without the pauses. |
+| `recordings[].title` | string, optional | The person's name for the recording. |
+| `recordings[].pauses[]` | optional | Where recording was paused, in order: `at` (seconds into the audio) and `length` (seconds it stood still). |
 | `recordings[].strokes[]` | | The strokes written during this recording, sorted by `at` (then `page`, then `id`). |
 | `recordings[].strokes[].page` | int | Page number (as in `pages/<n>.json`). |
 | `recordings[].strokes[].id` | UUID | The stroke's element id on that page. |
 | `recordings[].strokes[].at` | float | Seconds into the recording when the stroke began (0…`duration`). |
 
-`at` is the stroke's `startedAt` minus the recording's `startedAt`, clamped to the recording. A stroke up to 0.2 s outside a recording still belongs to it (pinned to the start or end). When two recordings overlap, a stroke belongs to the later-started one. `strokes` is derived from the strokes' `startedAt`, for readers' convenience. Margin's importer reads only `asset`, `startedAt` and `duration` (and gives the recording a new id); stroke times come from each stroke's own `startedAt`. So a hand-written bundle may leave `strokes` empty. A recording whose audio file isn't included is dropped on import.
+`at` is the stroke's `startedAt` minus the recording's `startedAt` and the pauses before it, clamped to the recording. A stroke written during a pause is at the place of the pause. A stroke up to 0.2 s outside a recording still belongs to it (pinned to the start or end). When two recordings overlap, a stroke belongs to the later-started one. `strokes` is derived from the strokes' `startedAt`, for readers' convenience. Margin's importer reads only `asset`, `startedAt`, `duration`, `title` and `pauses` (and gives the recording a new id); stroke times come from each stroke's own `startedAt`. So a hand-written bundle may leave `strokes` empty. A recording whose audio file isn't included is dropped on import.
 
 ### `cards.json` (optional)
 
@@ -395,7 +397,7 @@ Everything else (coordinates, units, the width model, paper and PDF drawing) is 
 
 Both are `{"format": 1, "items": [...]}` with sorted keys and items sorted by id. A missing file means no items. Refuse a higher `format`; Margin never overwrites such a file. Each item carries `stamps` (hybrid-clock sync stamps, one per field) and an optional `deletedAt` tombstone: **skip items with `deletedAt`** to see what the user sees. Details: `study-ai.md`, ADR-013.
 
-- `audio.json` items: `recording` `{id, assetID, startedAt, duration}` (`startedAt` a date, `duration` seconds), `deletedAt`, `stamps` (`created`, `deleted`).
+- `audio.json` items: `recording` `{id, assetID, startedAt, duration, pauses}` (`startedAt` a date, `duration` seconds, `pauses` optional: `[{at, length}]` in seconds), `title` (optional), `deletedAt`, `stamps` (`created`, `title`, `deleted`).
 - `study.json` items: `card` `{id, front, back, source?, createdAt}` (`source` = `{pageID, rect?}`), `review` `{due, interval, ease, repetitions, lapses, lastReviewedAt?}` (SM-2; `interval` in days), `deletedAt`, `stamps` (`front`, `back`, `source`, `review`, `deleted`).
 
 ### `settings.json` (library root)

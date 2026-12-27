@@ -65,7 +65,7 @@ struct SettingsSheet: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("settingsSheet")
         .frame(minWidth: 600, idealWidth: large ? 980 : 820, maxWidth: large ? 980 : 820,
-               minHeight: 480, idealHeight: large ? 1200 : 640, maxHeight: large ? .infinity : 640)
+               minHeight: 480, idealHeight: large ? 1200 : 560, maxHeight: large ? .infinity : 560)
         .presentationSizing(.fitted)
         // Behind the whole sheet, which iPadOS makes a little taller than its content: the sidebar reaches both edges.
         .presentationBackground {
@@ -117,7 +117,6 @@ struct SettingsPage: View {
     @State private var storageUsed: String?
     @AppStorage(Prefs.theme) private var theme
     @AppStorage(Prefs.pageDirection) private var pageDirection
-    @AppStorage(Prefs.quickNewNotebook) private var quickNewNotebook
     #if os(iOS)
     @State private var drawWithFinger = EditorState.storedDrawWithFinger
     @AppStorage(Prefs.startScreen) private var startScreen
@@ -157,9 +156,8 @@ struct SettingsPage: View {
 
     @ViewBuilder private var general: some View {
         #if os(iOS)
-        MSettingsGroup(title: "New notebooks", footer: "New Notebook then opens a page straight away, with your last settings. Touch and hold it for every option.") {
+        MSettingsGroup(title: "New notebooks", footer: "New Notebook opens a page straight away on this paper. New Notebook with Options… asks first.") {
             defaultPaper
-            switchRow("Skip the options", "quickNewNotebookSwitch", $quickNewNotebook)
         }
         MSettingsGroup(title: "Library") {
             MMenu {
@@ -174,10 +172,6 @@ struct SettingsPage: View {
             switchRow("Show item counts in sidebar", "settingsItemCounts", $showItemCounts)
             switchRow("Open documents in a new tab", "settingsNewTab", $opensInNewTab)
         }
-        #else
-        MSettingsGroup(title: "New notebooks", footer: "New Notebook then opens a page straight away, with your last settings. Hold the button for every option.") {
-            switchRow("Skip the options", "quickNewNotebookSwitch", $quickNewNotebook)
-        }
         #endif
     }
 
@@ -191,6 +185,15 @@ struct SettingsPage: View {
                     MMenuChoice(title: NewDocumentOptions.name(of: pattern), chosen: pattern == options.paper.pattern) {
                         var next = options
                         next.select(pattern)
+                        memory.save(next)
+                    }
+                }
+            }
+            MSubmenu("Color") {
+                ForEach(PaperColour.allCases, id: \.self) { colour in
+                    MMenuChoice(title: colour.title, chosen: colour == options.paper.colour) {
+                        var next = options
+                        next.paper.select(colour)
                         memory.save(next)
                     }
                 }
@@ -218,11 +221,13 @@ struct SettingsPage: View {
 
     @ViewBuilder private var writing: some View {
         #if os(iOS)
-        MSettingsGroup(title: "Apple Pencil", footer: "With only the Pencil drawing, your finger scrolls and zooms the page. Scribble to erase: scribble quickly over ink with the pen or pencil to delete it.") {
+        MSettingsGroup(title: "Apple Pencil", footer: "With only the Pencil drawing, your finger scrolls and zooms the page.") {
             switchRow("Only draw with Apple Pencil", "drawWithFingerToggle", Binding(get: { !drawWithFinger }, set: {
                 drawWithFinger = !$0
                 shared.setDrawWithFinger(drawWithFinger)
             }))
+        }
+        MSettingsGroup(title: "Erasing", footer: "Scribble quickly over ink with the pen or pencil tool to delete it.") {
             switchRow("Scribble to erase", "scribbleErasesToggle", Binding(get: { shared.toolOptions.options[EditorTool.pen.rawValue]?.scribbleErases ?? false },
                                                                          set: { shared.toolOptions.options[EditorTool.pen.rawValue]?.scribbleErases = $0 }))
         }
@@ -232,8 +237,8 @@ struct SettingsPage: View {
         }
         MSettingsGroup(title: "Your dictionary") {
             if settings.userDictionary.isEmpty {
-                MSettingsRow(title: "Words you add from a spelling suggestion show up here.")
-                    .accessibilityElement(children: .combine)
+                Text("Words you add from a spelling suggestion show up here.").mText(.callout).foregroundStyle(DS.token.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 14)
             }
             ForEach(settings.userDictionary.sorted(), id: \.self) { word in
                 // One VoiceOver element: the word, with "Remove word" as its action (the trash button).
@@ -265,7 +270,7 @@ struct SettingsPage: View {
                     .accessibilityIdentifier("themePicker")
             }
         }
-        MSettingsGroup(title: "Pages", footer: "The way pages go on, in every document. You can also change it in a document's … menu.") {
+        MSettingsGroup(title: "Pages", footer: "Scroll down to the next page, or swipe sideways to it. This applies to every document.") {
             MSettingsRow(title: "Page direction") {
                 MSegmented(items: PageDirection.allCases.map { .init(id: $0, title: $0.title, identifier: "pageDirection_\($0.rawValue)") }, selection: $pageDirection)
                     .accessibilityElement(children: .contain)
@@ -316,7 +321,7 @@ struct SettingsPage: View {
     // MARK: AI, About
 
     @ViewBuilder private var ai: some View {
-        MSettingsGroup(footer: "Ask questions about your notes and get summaries and outlines, with links back to the page. It runs on this device, so your notes stay here.") {
+        MSettingsGroup(title: "On this device", footer: "Ask questions about your notes and get summaries and outlines, with links back to the page. Your notes stay here.") {
             switchRow("Use AI features", "aiToggle", Binding(get: { settings.ai.aiEnabled }, set: { on in
                 let saved = update {
                     $0.ai.aiEnabled = on

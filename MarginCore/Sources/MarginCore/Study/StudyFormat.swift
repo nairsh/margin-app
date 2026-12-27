@@ -25,6 +25,12 @@ public enum StudyFormat {
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
     }
 
+    /// Where a recording was written: "Page 3", "Pages 1–4". Nil without a page.
+    public static func pages(_ numbers: [Int]) -> String? {
+        guard let first = numbers.min(), let last = numbers.max() else { return nil }
+        return first == last ? "Page \(first)" : "Pages \(first)–\(last)"
+    }
+
     /// How long until a card is due, for the grade buttons: "now", "10 min", "1 day", "6 days", "2 mo", "1 yr".
     public static func interval(from now: Date, to due: Date) -> String {
         let seconds = due.timeIntervalSince(now)

@@ -786,9 +786,14 @@ public final class LibraryStore {
     /// Thumbnail-only read: never opens a document, updates recency, or writes a cache.
     /// Call from a worker. Open editors should render their in-memory content instead.
     nonisolated public static func firstPageSnapshot(rootURL: URL, notebookID: UUID) throws -> (page: PageInfo, content: PageContent)? {
+        try pageSnapshot(nil, rootURL: rootURL, notebookID: notebookID)
+    }
+
+    /// The same for any page, as it was last saved; nil when the page is gone. No `pageID`: the first page.
+    nonisolated public static func pageSnapshot(_ pageID: UUID?, rootURL: URL, notebookID: UUID) throws -> (page: PageInfo, content: PageContent)? {
         let package = Layout.package(rootURL, notebookID)
         let notebook = try Layout.readNotebook(package)
-        guard let page = notebook.pages.first else { return nil }
+        guard let page = pageID == nil ? notebook.pages.first : notebook.pages.first(where: { $0.id == pageID }) else { return nil }
         return (page, try NotebookDocument.readContent(at: Layout.pageFile(package, page.id), pageID: page.id))
     }
 
@@ -938,7 +943,7 @@ public final class LibraryStore {
             doc.trimCache(keeping: [])
             // Live recordings and cards come along with new ids. Strokes keep `startedAt`, so replay still lines up.
             let recordings = RecordingState.live(audio).map { r in
-                RecordingState(recording: AudioRecording(assetID: r.assetID, startedAt: r.startedAt, duration: r.duration))
+                RecordingState(recording: AudioRecording(assetID: r.assetID, startedAt: r.startedAt, duration: r.duration, pauses: r.pauses ?? [], title: r.title))
             }
             for r in recordings where copiedAssets.insert(r.recording.assetID).inserted {
                 try copyAsset(r.recording.assetID)

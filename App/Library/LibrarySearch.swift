@@ -14,6 +14,11 @@ import SwiftUI
     private(set) var startFolder: UUID?
     private(set) var startNotebook: UUID?
 
+    /// The document a result opened. Home from there comes back to the results.
+    var openedNotebook: UUID?
+    /// The documents that show all their matches.
+    var expanded: Set<UUID> = []
+
     private(set) var hits: [SearchHit] = []
     private var pages = SearchHitPages()
     private(set) var failed = false
@@ -38,9 +43,12 @@ import SwiftUI
         active = false
         query = ""
         source = nil
+        openedNotebook = nil
+        expanded = []
     }
 
-    func pageNumber(of hit: SearchHit) -> Int? { hit.pageID.flatMap { pages.numbers[$0] } }
+    func pageNumber(of hit: SearchHit) -> Int? { hit.pageID.flatMap(pageNumber(ofPage:)) }
+    func pageNumber(ofPage id: UUID) -> Int? { pages.numbers[id] }
 
     /// The bookmark was just removed: the index catches up after its usual delay, the row goes now.
     func dropBookmarkHit(notebookID: UUID, pageID: UUID) {
@@ -73,6 +81,7 @@ import SwiftUI
     }
 
     private func finish(_ query: String, _ notebookID: UUID?, failed: Bool) {
+        if answeredQuery != query { expanded = [] }
         answeredQuery = query
         answeredScope = notebookID
         self.failed = failed

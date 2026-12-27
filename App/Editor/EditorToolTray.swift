@@ -370,7 +370,7 @@ struct ColourPanel: View {
     }
 
     private var history: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.fixed(DS.metric.presetCell), spacing: DS.metric.presetGap), count: 8), alignment: .leading, spacing: DS.metric.presetGap) {
+        EvenGrid(columns: 8, cell: DS.metric.presetCell, spacing: DS.metric.presetGap) {
             ForEach(editor.favorites, id: \.self) { color in
                 DSPresetSwatch(color: color.swiftUIColor, label: "\(color.name) ink", selected: editor.color == color) {
                     if editing { editor.removeFavorite(color) }

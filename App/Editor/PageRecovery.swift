@@ -49,11 +49,13 @@ struct ReadOnlyPage: View {
     var version: PageVersion? = nil
     /// What VoiceOver calls this preview; callers add the version time or deleted date.
     var label = "Read-only page preview"
+    /// Drawn earlier (`draw`): shown until this view has its own.
+    var ready: CGImage?
     @State private var image: CGImage?
     @State private var message: String?
     var body: some View {
         ZStack {
-            if let image {
+            if let image = image ?? (message == nil ? ready : nil) {
                 Image(decorative: image, scale: 1).resizable().scaledToFit().shadow(color: .black.opacity(0.15), radius: 5, y: 2)
                     .overlay(Rectangle().strokeBorder(.separator, lineWidth: 0.5))   // the page edge in dark mode
             }
@@ -73,18 +75,24 @@ struct ReadOnlyPage: View {
             image = nil; message = nil
             do {
                 var info = page
-                let content: PageContent
+                let drawn: CGImage?
                 if let version {
                     let snapshot = try await document.content(of: version)
                     info.paper = snapshot.paper
-                    content = PageContent(pageID: page.id, elements: snapshot.elements)
-                } else { content = try await document.loadContent(for: page.id, includingTrashed: true) }
-                let result = await RecoveryRenderer.shared.render(page: info, content: content, assets: document.assetURL(""))
+                    drawn = await Self.draw(info, PageContent(pageID: page.id, elements: snapshot.elements), of: document)
+                } else { drawn = try await Self.draw(page, of: document) }
                 try Task.checkCancellation()
-                image = result.image
+                image = drawn
                 if image == nil { message = "This page can't be shown." }
             } catch is CancellationError {} catch { message = error.localizedDescription }
         }
+    }
+
+    static func draw(_ page: PageInfo, of document: NotebookDocument) async throws -> CGImage? {
+        await draw(page, try await document.loadContent(for: page.id, includingTrashed: true), of: document)
+    }
+    private static func draw(_ page: PageInfo, _ content: PageContent, of document: NotebookDocument) async -> CGImage? {
+        await RecoveryRenderer.shared.render(page: page, content: content, assets: document.assetURL("")).image
     }
 }
 
@@ -126,8 +134,7 @@ struct PageHistoryView: View {
                     Text("You can undo a restore.").mText(.caption).foregroundStyle(DS.token.textSecondary)
                 }.padding(16).frame(maxWidth: .infinity).background(.bar)
             }
-            .mSheetPage().navigationTitle("Version History")
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).disabled(restoring) } }
+            .mSheetPage("Version History", confirmDisabled: restoring, confirm: { dismiss() })
             .task {
                 guard editor.commitText() else { error = editor.errorMessage; editor.errorMessage = nil; loading = false; return }   // said here, not in an alert too
                 editor.document.checkpoint()
@@ -229,8 +236,7 @@ struct DeletedPagesView: View {
                         }
                     }
                 }.padding(compact ? 16 : 24)
-            }.mSheetPage().navigationTitle("Deleted Pages")
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.keyboardShortcut(.cancelAction) } }
+            }.mSheetPage("Deleted Pages", confirm: { dismiss() })
         }.macSheetFrame(minWidth: 300, idealWidth: 760, minHeight: 480, idealHeight: 680)
     }
 }

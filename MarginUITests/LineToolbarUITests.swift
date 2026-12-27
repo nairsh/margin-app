@@ -5,7 +5,7 @@ import XCTest
 final class LineToolbarUITests: XCTestCase {
     private func drawLine(_ app: XCUIApplication, from start: (CGFloat, CGFloat) = (0.2, 0.62), to end: (CGFloat, CGFloat) = (0.7, 0.62)) {
         let canvas = app.pageCanvas
-        if !app.buttons["shapeToolButton"].isHittable { moreTools(app) }
+        moreTools(app, for: "shapeToolButton")
         app.buttons["shapeToolButton"].tap()
         canvas.drag(from: start, to: end)
         XCTAssertTrue(waitCount(5, canvas))
@@ -28,7 +28,7 @@ final class LineToolbarUITests: XCTestCase {
         tapMenuItem("Dashed", app)
         XCTAssertTrue(wait("value CONTAINS 'line=dashed'", canvas))
         app.buttons["lineToolbar_thickness"].tap()
-        tapMenuItem("6 pt", app)
+        tapMenuItem("2.1 mm", app)   // 6 pt
         XCTAssertTrue(wait("value CONTAINS 'width=6.0'", canvas))
         XCTAssertTrue(style.exists, "the pill stays open between changes")
         shot("line dashed and thick", app)
@@ -134,7 +134,7 @@ final class LineToolbarUITests: XCTestCase {
     }
 
     private func tapMoreSwitch(_ id: String, _ app: XCUIApplication) {
-        app.buttons["editorMoreButton"].firstMatch.tap()
+        openMoreMenu(at: id, app)
         let toggle = app.switches[id].firstMatch
         revealDocumentItem(toggle, app)
         flip(toggle)

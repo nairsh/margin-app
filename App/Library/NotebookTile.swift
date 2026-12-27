@@ -3,7 +3,11 @@ import MarginCore
 import SwiftUI
 
 // CGImage is immutable. Only the background renderer creates it; the UI reads it.
-struct RenderedThumbnail: @unchecked Sendable { let image: CGImage? }
+struct RenderedThumbnail: @unchecked Sendable {
+    let image: CGImage?
+    /// The page's own size, to place marks on its picture.
+    var pageSize = CGSize.zero
+}
 
 actor ThumbnailCache {
     static let shared = ThumbnailCache()
@@ -55,11 +59,12 @@ actor ThumbnailCache {
         }
     }
 
-    func image(rootURL: URL, notebook: NotebookSummary, pixels: Int = smallPixels) async throws -> RenderedThumbnail {
+    /// A page as it was last saved; the first one without a `pageID`.
+    func image(rootURL: URL, notebook: NotebookSummary, pageID: UUID? = nil, pixels: Int = smallPixels) async throws -> RenderedThumbnail {
         let notebookID = notebook.id
         let pdf = self.pdf
-        return try await image(key: "\(notebookID)-\(notebook.modifiedAt.timeIntervalSinceReferenceDate)-\(pixels)") {
-            guard let (page, content) = try LibraryStore.firstPageSnapshot(rootURL: rootURL, notebookID: notebookID) else {
+        return try await image(key: "\(notebookID)-\(pageID?.uuidString ?? "")-\(notebook.modifiedAt.timeIntervalSinceReferenceDate)-\(pixels)") {
+            guard let (page, content) = try LibraryStore.pageSnapshot(pageID, rootURL: rootURL, notebookID: notebookID) else {
                 return RenderedThumbnail(image: nil)
             }
             let assets = LibraryStore.assetsURL(rootURL: rootURL, notebookID: notebookID)
@@ -106,7 +111,7 @@ actor ThumbnailCache {
                let decoded = ImageImport.decode(data, maxPixels: pixels) { images[image.assetID] = decoded }
         }
         return RenderedThumbnail(image: PageRenderer.thumbnail(page: page, content: content, maxPixelSize: pixels,
-            image: { images[$0] }, pdf: { _ in file }))
+            image: { images[$0] }, pdf: { _ in file }), pageSize: CGSize(width: page.size.width, height: page.size.height))
     }
 }
 

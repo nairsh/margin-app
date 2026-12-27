@@ -1,5 +1,6 @@
 # Ids the UI tests name that are not written out in App/. One per line, `*` = anything, then "# reason".
 lassoAction_*           # built from a prefix variable: MEditMenu(identifierPrefix: "lassoAction")
+homeSection_*           # built from a variable: ToggleListPopover(itemIdentifier: "homeSection")
 sidebarItem_*           # built from a variable: ToggleListPopover(itemIdentifier: "sidebarItem")
 assistantUndo           # the system keyboard's own button
 assistantRedo           # the system keyboard's own button

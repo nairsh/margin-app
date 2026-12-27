@@ -36,6 +36,22 @@ private extension DocumentFind {
         #expect(found.allSatisfy { $0.matchRects.count <= 1 })
     }
 
+    @Test func findOpenedFromAResultStartsOnItsPage() {
+        var find = DocumentFind(query: "old")
+        find.setScope(.handwriting)
+        find.open("cell", startingOn: page2)
+        #expect(find.isOpen && find.query == "cell" && find.scope == .all && find.current == nil)
+        find.update([], pageOrder: pages)   // nothing yet: still that page once the results are in
+        let first = [hit(page1, .typed, [rect(0, 0)]), hit(page2, .typed, [rect(0, 9), rect(0, 90)])]
+        find.update(first, pageOrder: pages)
+        #expect(find.current?.pageID == page2 && find.countText == "2 of 3")
+        // Once only: other results start at the first match again.
+        find.update([hit(page1, .typed, [rect(3, 3)]), hit(page2, .typed, [rect(0, 9)])], pageOrder: pages)
+        #expect(find.current?.pageID == page1)
+        find.open("cell", startingOn: page3)
+        #expect(find.takeStartPage() == page3 && find.takeStartPage() == nil)
+    }
+
     @Test func titleHitsAndPagesOutsideTheNotebookAreDropped() {
         let stranger = UUID()
         let hits = [hit(nil, .title, []), hit(stranger, .typed, [rect(0, 0)]), hit(page1, .typed, [rect(0, 0)])]
@@ -54,6 +70,34 @@ private extension DocumentFind {
         let unchanged = find.update(hits, pageOrder: pages)
         #expect(!unchanged)
         #expect(find.countText == "2 of 3")
+    }
+
+    @Test func waitsForTheAnswerBeforeSayingNoResults() {
+        var find = DocumentFind()
+        #expect(!find.isWaiting)
+        find.query = "zyz"
+        #expect(find.isWaiting)
+        find.update([], pageOrder: pages)
+        #expect(!find.isWaiting && find.countText == "No results")
+        find.query = "zyzz"
+        #expect(find.isWaiting)
+        find.update([], pageOrder: pages)
+        find.close()
+        find.open()
+        #expect(find.isWaiting, "reopening searches again")
+    }
+
+    @Test func pdfScopeIsOfferedOnlyWithAPDF() {
+        #expect(FindScope.offered(hasPDF: false, chosen: .all) == [.all, .handwriting, .typed])
+        #expect(FindScope.offered(hasPDF: true, chosen: .all).last == .pdf)
+        #expect(FindScope.offered(hasPDF: false, chosen: .pdf).contains(.pdf))
+    }
+
+    @Test func manyOtherPagesAreCountedNotListed() {
+        let many = (0..<6).map { _ in UUID() }
+        var find = DocumentFind()
+        find.update(many.map { hit($0, .typed, [rect(0, 0), rect(50, 0)]) }, pageOrder: many)
+        #expect(find.otherPagesHint(pageOrder: many) == "10 more matches on 5 other pages")
     }
 
     @Test func nextAndPreviousWrapAround() {
@@ -81,7 +125,7 @@ private extension DocumentFind {
         #expect(find.otherPagesHint(pageOrder: pages) == nil)
     }
 
-    @Test func handwritingScopeHidesTypedMatchesAndTypedCoversPDFText() {
+    @Test func eachScopeShowsItsOwnKind() {
         var find = DocumentFind()
         find.update([hit(page1, .handwriting, [rect(0, 0)]), hit(page2, .typed, [rect(0, 0)]), hit(page3, .pdf, [rect(0, 0)])], pageOrder: pages)
         #expect(find.countText == "1 of 3")
@@ -89,8 +133,11 @@ private extension DocumentFind {
         #expect(find.countText == "1 of 1")
         #expect(find.current?.source == .handwriting)
         find.setScope(.typed)
-        #expect(find.countText == "1 of 2")
-        #expect(find.matches.map(\.source) == [.typed, .pdf])
+        #expect(find.countText == "1 of 1")
+        #expect(find.matches.map(\.source) == [.typed])
+        find.setScope(.pdf)
+        #expect(find.matches.map(\.source) == [.pdf])
+        find.setScope(.typed)
         // The current match (page 2, typed) stays current when the scope widens again.
         find.setScope(.all)
         #expect(find.countText == "2 of 3")

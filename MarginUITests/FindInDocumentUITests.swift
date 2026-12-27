@@ -10,7 +10,10 @@ final class FindInDocumentUITests: XCTestCase {
         useLandscape()
         let app = launchApp(Seed.ai())
 
-        openFind(app, typing: "the")
+        let top = app.pageCanvas.frame.minY
+        openFind(app, typing: "zyzzyva")
+        XCTAssertEqual(app.pageCanvas.frame.minY, top, accuracy: 2, "the page stays where it was")
+        app.textFields["findField"].enter("the", clearing: 7)
         let bar = app.otherElements["findBar"]
         XCTAssertTrue(bar.exists, "find bar")
 
@@ -34,6 +37,8 @@ final class FindInDocumentUITests: XCTestCase {
         // Scope chips: Handwriting keeps only page 1, Typed only page 2.
         app.buttons["findScope_handwriting"].tap()
         XCTAssertTrue(wait("label == '1 of 1'", app.staticTexts["findCount"]), "handwriting scope")
+        XCTAssertFalse(app.buttons["findNext"].isEnabled, "nowhere to go with one match")
+        XCTAssertFalse(app.buttons["findScope_pdf"].exists, "no PDF in this notebook")
         app.buttons["findScope_typed"].tap()
         XCTAssertTrue(wait("label == '1 of 1'", app.staticTexts["findCount"]), "typed scope")
         XCTAssertTrue(wait("label == 'Page 2 of 3'", app.staticTexts["currentPageLabel"]), "typed match is on page 2")
@@ -69,6 +74,17 @@ final class FindInDocumentUITests: XCTestCase {
         app.typeKey("f", modifierFlags: .command)
         XCTAssertTrue(wait("hasKeyboardFocus == true", field), "⌘F focuses the field")
         XCTAssertTrue(app.otherElements["findBar"].exists)
+
+        // The old word is selected: typing replaces it. The × empties the field.
+        app.buttons["findDone"].tap()
+        XCTAssertTrue(wait("exists == false", app.otherElements["findBar"]))
+        tapTitleMenuItem("notebookSearchButton", app)
+        XCTAssertTrue(wait("hasKeyboardFocus == true", field), "opening focuses the field")
+        _ = waitFor(timeout: 1) { false }   // the selection follows the focus
+        field.typeText("leaf")
+        XCTAssertTrue(wait("value == 'leaf'", field), "\(field.value ?? "")")
+        app.buttons["Clear search"].tap()
+        XCTAssertTrue(wait("value == 'Find in document'", field), "\(field.value ?? "")")
     }
 
     func testNoMatchesReadsNoResults() {

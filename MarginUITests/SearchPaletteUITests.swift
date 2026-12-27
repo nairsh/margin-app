@@ -22,10 +22,22 @@ final class SearchPaletteUITests: XCTestCase {
         result.tap()
         XCTAssertTrue(wait("label CONTAINS 'Page 3 of'", app.staticTexts["currentPageLabel"]))
 
-        // The query is remembered as a recent search.
+        // Find is open on the same word, and Done takes the marks away.
+        XCTAssertTrue(wait("label CONTAINS ' of '", app.staticTexts["findCount"]))
+        XCTAssertTrue(app.otherElements["searchHighlight"].firstMatch.appears(timeout: 8))
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "the page is to be read")
+        shot("result opened with find", app)
+        app.buttons["findDone"].tap()
+        XCTAssertTrue(app.otherElements["searchHighlight"].firstMatch.waitForNonExistence(timeout: 5))
+
+        // Home comes back to the results, as they were.
         tapHome(app)
-        let again = librarySearchField(app)
-        XCTAssertTrue(again.exists)
+        XCTAssertTrue(result.appears(timeout: 10))
+        XCTAssertEqual(app.textFields["librarySearchField"].value as? String, "walls")
+        shot("back at the results", app)
+
+        // The query is remembered as a recent search.
+        app.textFields["librarySearchField"].enter("", clearing: 5)
         XCTAssertTrue(app.buttons["recentSearch"].firstMatch.appears(timeout: 5))
         shot("R4 recent searches", app)
     }

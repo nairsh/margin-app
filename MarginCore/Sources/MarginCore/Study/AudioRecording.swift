@@ -3,36 +3,82 @@ import CryptoKit
 import Foundation
 
 /// One audio recording made in a notebook (M7, docs/study-ai.md). The audio file is an asset (`assets/<sha256>`);
-/// this is its metadata, kept in the package's `audio.json`. A recording never changes after it is saved; it can
-/// only be deleted.
+/// this is its metadata, kept in the package's `audio.json`. The audio never changes after it is saved; a recording can
+/// be renamed and deleted.
 public struct AudioRecording: Identifiable, Codable, Hashable, Sendable {
     public let id: UUID
     public var assetID: AssetRef.ID
     /// When the first audio sample was captured, on the same clock as `Stroke.startedAt`.
     public var startedAt: Date
-    /// Seconds.
+    /// Seconds of audio, without the pauses.
     public var duration: TimeInterval
+    /// Where recording was paused, in order; nil when it never was.
+    public var pauses: [RecordingPause]?
+    /// The person's own name for it. Saved beside it (`RecordingState.title`), so that a new name merges by itself.
+    public var title: String?
 
-    public init(id: UUID = UUID(), assetID: AssetRef.ID, startedAt: Date, duration: TimeInterval) {
+    private enum CodingKeys: String, CodingKey { case id, assetID, startedAt, duration, pauses }
+
+    public init(id: UUID = UUID(), assetID: AssetRef.ID, startedAt: Date, duration: TimeInterval, pauses: [RecordingPause] = [], title: String? = nil) {
         self.id = id
         self.assetID = assetID
         self.startedAt = startedAt
         self.duration = duration
+        self.pauses = pauses.isEmpty ? nil : pauses
+        self.title = title
     }
 
-    var endedAt: Date { startedAt.addingTimeInterval(duration) }
+    private var validPauses: [RecordingPause] {
+        (pauses ?? []).filter { $0.at.isFinite && $0.length.isFinite && $0.at >= 0 && $0.length > 0 }.sorted { $0.at < $1.at }
+    }
+    var endedAt: Date { startedAt.addingTimeInterval(duration + validPauses.reduce(0) { $0 + $1.length }) }
+
+    /// Seconds into the audio at `date`. The clock on the wall runs on during a pause and the audio doesn't: every moment of
+    /// a pause is the place where it was paused. Negative before the start.
+    func time(at date: Date) -> TimeInterval {
+        let elapsed = date.timeIntervalSince(startedAt)
+        var paused: TimeInterval = 0
+        for pause in validPauses {
+            guard elapsed - paused > pause.at else { break }
+            if elapsed - paused < pause.at + pause.length { return pause.at }
+            paused += pause.length
+        }
+        return elapsed - paused
+    }
 }
 
-/// Sync state of one recording. Stamps: "created" (the fixed value), "deleted".
+/// Recording stood still for `length` seconds, `at` seconds into the audio.
+public struct RecordingPause: Codable, Hashable, Sendable {
+    public var at: TimeInterval
+    public var length: TimeInterval
+
+    public init(at: TimeInterval, length: TimeInterval) {
+        self.at = at
+        self.length = length
+    }
+}
+
+/// Sync state of one recording. Stamps: "created" (the fixed value), "title", "deleted".
 public struct RecordingState: Hashable, Sendable, Codable, SidecarItem {
     public var recording: AudioRecording
+    /// The person's name for it; nil shows its date.
+    public var title: String?
     public var deletedAt: Date?
-    var stamps = ["created": Stamp.zero]
+    var stamps = ["created": Stamp.zero, "title": Stamp.zero]
+
+    /// `recording.title` becomes the title.
+    init(recording: AudioRecording, deletedAt: Date? = nil, stamps: [String: Stamp] = ["created": .zero, "title": .zero]) {
+        self.recording = recording
+        self.deletedAt = deletedAt
+        self.stamps = stamps
+        title = recording.title
+        self.recording.title = nil
+    }
 
     static let fileName = "audio.json"
     static let recordKind = RecordKey.Kind.recording
     /// A recording is never edited; it is a field only so corrupt input still converges.
-    static let fields: [StampedField<RecordingState>] = [StampedField("created", \.recording), StampedField("deleted", \.deletedAt)]
+    static let fields: [StampedField<RecordingState>] = [StampedField("created", \.recording), StampedField("title", \.title), StampedField("deleted", \.deletedAt)]
     var itemID: UUID { recording.id }
     /// A deleted recording no longer needs its audio (`sweepRecordingAudio` removes it).
     var assetIDs: [String] { deletedAt == nil ? [recording.assetID] : [] }
@@ -46,7 +92,8 @@ public struct RecordingState: Hashable, Sendable, Codable, SidecarItem {
 
     /// The recordings not deleted, oldest first.
     static func live(_ items: [RecordingState]) -> [AudioRecording] {
-        items.filter { $0.deletedAt == nil }.map(\.recording)
+        items.filter { $0.deletedAt == nil }
+            .map { item in var recording = item.recording; recording.title = item.title; return recording }
             .sorted { ($0.startedAt, $0.id.uuidString) < ($1.startedAt, $1.id.uuidString) }
     }
 }
@@ -93,7 +140,7 @@ public enum AudioSync {
                 && start >= r.startedAt.addingTimeInterval(-tolerance) && start <= r.endedAt.addingTimeInterval(tolerance)
         }
         guard let r = covering.max(by: { ($0.startedAt, $0.id.uuidString) < ($1.startedAt, $1.id.uuidString) }) else { return nil }
-        return AudioPosition(recordingID: r.id, time: min(max(start.timeIntervalSince(r.startedAt), 0), r.duration))
+        return AudioPosition(recordingID: r.id, time: min(max(r.time(at: start), 0), r.duration))
     }
 
     /// Follow mode: whether the stroke is on the page `time` seconds into `recording`. Ink without a start time,
@@ -101,7 +148,7 @@ public enum AudioSync {
     /// appears when playback reaches it (a stroke in the end tolerance is pinned to the end, like `position(of:in:)`).
     public static func isVisible(_ stroke: Stroke, at time: TimeInterval, in recording: AudioRecording) -> Bool {
         guard let start = stroke.startedAt, start <= recording.endedAt.addingTimeInterval(tolerance) else { return true }
-        return min(start.timeIntervalSince(recording.startedAt), recording.duration) <= time
+        return min(recording.time(at: start), recording.duration) <= time
     }
 
     /// Follow mode for a whole page: the ids of the strokes to draw at `time`.
@@ -225,7 +272,7 @@ extension LibraryStore {
     /// Saving an `id` that is already in the notebook adds nothing and doesn't need the file any more, so a save can
     /// be repeated after a crash; a recording deleted since stays deleted.
     @discardableResult
-    public func addRecording(notebookID: UUID, fileAt url: URL, startedAt: Date, duration: TimeInterval, id: UUID = UUID()) throws -> AudioRecording {
+    public func addRecording(notebookID: UUID, fileAt url: URL, startedAt: Date, duration: TimeInterval, pauses: [RecordingPause] = [], id: UUID = UUID()) throws -> AudioRecording {
         let package = Layout.package(rootURL, notebookID)
         let items: [RecordingState] = try sidecar(notebookID)   // the notebook must exist
         let known = items.first { $0.recording.id == id }
@@ -233,9 +280,15 @@ extension LibraryStore {
         let asset = try Layout.storeAsset(fileAt: url, kind: .audio, in: package)
         if let known, known.recording.assetID == asset.id { return known.recording }   // its audio was missing; now it's back
         let recording = AudioRecording(id: known == nil ? id : UUID(), assetID: asset.id, startedAt: startedAt,
-                                       duration: duration.isFinite ? max(duration, 0) : 0)
+                                       duration: duration.isFinite ? max(duration, 0) : 0, pauses: pauses)
         try updateSidecar(notebookID) { (items: inout [RecordingState]) in items.append(RecordingState(recording: recording)) }
         return recording
+    }
+
+    /// An empty name goes back to the date.
+    public func renameRecording(_ id: UUID, in notebookID: UUID, to title: String) throws {
+        let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        try updateSidecarItem(id, in: notebookID) { (item: inout RecordingState) in item.title = name.isEmpty ? nil : name }
     }
 
     /// Leaves a tombstone and removes the audio if nothing else uses it (`sweepRecordingAudio`).
@@ -248,14 +301,14 @@ extension LibraryStore {
     /// notebook's recovered copy, or else in a new notebook "<title> (Recovered)". `recovered` says which happened.
     @discardableResult
     public func saveRecording(notebookID: UUID, fileAt url: URL, startedAt: Date, duration: TimeInterval,
-                              title: String, id: UUID = UUID()) throws -> (notebookID: UUID, recording: AudioRecording, recovered: Bool) {
+                              pauses: [RecordingPause] = [], title: String, id: UUID = UUID()) throws -> (notebookID: UUID, recording: AudioRecording, recovered: Bool) {
         if summaries[notebookID] != nil {
-            return (notebookID, try addRecording(notebookID: notebookID, fileAt: url, startedAt: startedAt, duration: duration, id: id), false)
+            return (notebookID, try addRecording(notebookID: notebookID, fileAt: url, startedAt: startedAt, duration: duration, pauses: pauses, id: id), false)
         }
         let copy = try recoveredCopies[notebookID].flatMap { summaries[$0] != nil ? $0 : nil }
             ?? createNotebook(title: title + RecoveryNotice.titleSuffix, coverColor: .black).id
         recoveredCopies[notebookID] = copy
-        return (copy, try addRecording(notebookID: copy, fileAt: url, startedAt: startedAt, duration: duration, id: id), true)
+        return (copy, try addRecording(notebookID: copy, fileAt: url, startedAt: startedAt, duration: duration, pauses: pauses, id: id), true)
     }
 
     /// False while a synced recording's audio hasn't arrived yet (its record comes before its asset).

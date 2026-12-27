@@ -14,6 +14,9 @@ final class PresentationState {
         TestHooks.current.laserFade > 0 ? TestHooks.current.laserFade : LaserTrail.defaultFade
     }()
     private var clearTask: Task<Void, Never>?
+    /// The page shown and the ones beside it, drawn ahead.
+    private(set) var ready: [UUID: CGImage] = [:]
+    private var drawing: Set<UUID> = []
     var pages: [PageInfo] { editor?.document.notebook.pages ?? [] }
     var index: Int { pages.firstIndex { $0.id == pageID } ?? 0 }
     var page: PageInfo? { pages.first { $0.id == pageID } ?? pages.first }
@@ -26,7 +29,7 @@ final class PresentationState {
         #endif
     }
     func stop() {
-        clearTask?.cancel(); samples = []; editor = nil; pageID = nil
+        clearTask?.cancel(); samples = []; editor = nil; pageID = nil; ready = [:]; drawing = []
         #if os(iOS)
         ExternalDisplaySceneDelegate.refresh()
         #endif
@@ -35,6 +38,30 @@ final class PresentationState {
         guard !pages.isEmpty else { return }
         pageID = pages[min(max(0, index + delta), pages.count - 1)].id
         samples = []
+        drawAhead()
+    }
+    /// Draws the first page. A page that takes longer than 0.3 s is not waited for.
+    func prepare() async {
+        drawAhead()
+        for _ in 0..<15 {
+            guard let pageID, ready[pageID] == nil else { return }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+    private func drawAhead() {
+        guard let document = editor?.document, !pages.isEmpty else { return }
+        let near = [index, index + 1, index - 1].filter(pages.indices.contains).map { pages[$0] }
+        let ids = Set(near.map(\.id))
+        ready = ready.filter { ids.contains($0.key) }
+        for page in near where ready[page.id] == nil && !drawing.contains(page.id) {
+            drawing.insert(page.id)
+            Task { [weak self] in
+                let image = try? await ReadOnlyPage.draw(page, of: document)
+                guard let self else { return }
+                drawing.remove(page.id)
+                if let image, editor?.document === document { ready[page.id] = image }
+            }
+        }
     }
     /// Normalised page coordinates let the external display use a different resolution.
     func point(_ location: CGPoint, size: CGSize) {
@@ -139,7 +166,7 @@ struct PresentationView: View {
     /// Split out of `body`: one expression was too slow for the type checker.
     private func pageWithLaser(_ page: PageInfo, _ editor: EditorState) -> some View {
         ZStack {
-            ReadOnlyPage(page: page, document: editor.document).id(page.id)
+            ReadOnlyPage(page: page, document: editor.document, ready: state.ready[page.id]).id(page.id)
                 .allowsHitTesting(false)
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: state.samples.isEmpty)) { timeline in
                 Canvas { context, canvasSize in

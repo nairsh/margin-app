@@ -14,24 +14,17 @@ struct FindBar: View {
 
     private var pageOrder: [UUID] { editor.document.notebook.pages.map(\.id) }
 
+    private var hasPDF: Bool { editor.document.notebook.pages.contains { $0.pdfBacking != nil } }
+
     var body: some View {
-        HStack(spacing: 10) {
-            MSearchField(text: $editor.find.query, prompt: "Find in document", identifier: "findField",
-                         autofocus: true, onSubmit: { step(1) },
-                         count: countLabel, countIdentifier: "findCount", focusRequest: editor.findFocusRequest,
-                         inlineFind: true)
-                .frame(maxWidth: .infinity)
-            MToolButton(symbol: "chevron.up", label: "Previous match", shortcut: "⇧⌘G") { step(-1) }
-                .disabled(editor.find.matches.isEmpty).accessibilityIdentifier("findPrevious")
-            MToolButton(symbol: "chevron.down", label: "Next match", shortcut: "⌘G") { step(1) }
-                .disabled(editor.find.matches.isEmpty).accessibilityIdentifier("findNext")
-            MSegmented(items: FindScope.allCases.map {
-                MSegmented<FindScope>.Item(id: $0, title: $0.title, identifier: "findScope_\($0.rawValue)")
-            }, selection: scopeBinding)
-            Button("Done") { dismiss() }
-                .buttonStyle(.mPlain).accessibilityIdentifier("findDone")
+        VStack(alignment: .leading, spacing: 2) {
+            controls
+            // Its line is always there, so the page doesn't move when the hint comes and goes.
+            Text(editor.find.otherPagesHint(pageOrder: pageOrder) ?? " ").mText(.caption).foregroundStyle(DS.token.textSecondary)
+                .lineLimit(1).accessibilityIdentifier("findHint")
+                .accessibilityHidden(editor.find.otherPagesHint(pageOrder: pageOrder) == nil)
         }
-        .padding(.leading, 14).padding(.trailing, 12).padding(.vertical, 8)
+        .padding(.leading, 14).padding(.trailing, 12).padding(.top, 8).padding(.bottom, 4)
         .background(DS.token.surfaceWindow)
         .overlay(alignment: .bottom) { Rectangle().fill(DS.token.borderSeparator).frame(height: 1) }
         .accessibilityElement(children: .contain).accessibilityIdentifier("findBar")
@@ -41,10 +34,31 @@ struct FindBar: View {
         .onDisappear { editor.clearFindMatches() }
     }
 
-    /// "2 of 5" once there is a query; "Search failed" when the search itself failed.
+    private var controls: some View {
+        HStack(spacing: 10) {
+            MSearchField(text: $editor.find.query, prompt: "Find in document", identifier: "findField",
+                         autofocus: editor.findTakesFocus, onSubmit: { step(1) },
+                         count: countLabel, countIdentifier: "findCount", focusRequest: editor.findFocusRequest,
+                         inlineFind: true)
+                .frame(maxWidth: .infinity)
+            MToolButton(symbol: "chevron.up", label: "Previous match", shortcut: "⇧⌘G") { step(-1) }
+                .disabled(editor.find.matches.count <= 1).accessibilityIdentifier("findPrevious")
+            MToolButton(symbol: "chevron.down", label: "Next match", shortcut: "⌘G") { step(1) }
+                .disabled(editor.find.matches.count <= 1).accessibilityIdentifier("findNext")
+            MSegmented(items: FindScope.offered(hasPDF: hasPDF, chosen: editor.find.scope).map {
+                MSegmented<FindScope>.Item(id: $0, title: $0.title, identifier: "findScope_\($0.rawValue)")
+            }, selection: scopeBinding)
+            Button("Done") { dismiss() }
+                .buttonStyle(.mPlain).accessibilityIdentifier("findDone")
+        }
+    }
+
+    /// "2 of 5" once there is a query; "Search failed" when the search itself failed. Nothing while the first answer is
+    /// on its way: "No results" is only for a search that found none.
     private var countLabel: String? {
         if error != nil { return "Search failed" }
-        return editor.find.query.isEmpty ? nil : editor.find.countText
+        if editor.find.query.isEmpty || editor.find.isWaiting && editor.find.matches.isEmpty { return nil }
+        return editor.find.countText
     }
 
     /// ⌘G, ⇧⌘G, ⇧Return and Esc. Zero-size and hidden from VoiceOver: they only carry the keys.
@@ -92,17 +106,5 @@ struct FindBar: View {
                 if !query.isEmpty { announce() }
             }
         } catch is CancellationError {} catch { self.error = "Search isn't working right now. Try again." }
-    }
-}
-
-/// "Also on page 3 (3 matches)": floats over the page when the current match's page has no other matches (T4).
-struct FindHint: View {
-    let text: String
-    var body: some View {
-        Text(text).mText(.caption).foregroundStyle(DS.token.textSecondary)
-            .padding(.horizontal, 12).frame(height: 28)
-            .background(DS.token.surfaceRaised, in: RoundedRectangle(cornerRadius: DS.radius.card))
-            .overlay(RoundedRectangle(cornerRadius: DS.radius.card).strokeBorder(DS.token.borderSeparator, lineWidth: 1))
-            .accessibilityIdentifier("findHint")
     }
 }

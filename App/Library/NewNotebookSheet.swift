@@ -27,19 +27,17 @@ struct NewNotebookSheet: View {
                     TemplateGrid(paper: $paper, size: $size).padding(.vertical, 8)
                 }
             }
-            .navigationTitle("New Notebook")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Create") {
-                        session.perform {
-                            let summary = try session.library.createNotebook(title: title.trimmingCharacters(in: .whitespacesAndNewlines), paper: paper, pageSize: size, coverColor: cover, folderID: folderID)
-                            session.createdNotebookID = summary.id
-                            dismiss()
-                        }
-                    }.disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).accessibilityIdentifier("createNotebookButton")
-                }
-            }
+            .mSheetPage("New Notebook", cancel: { dismiss() }, confirmTitle: "Create",
+                        confirmDisabled: title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, confirm: create,
+                        confirmIdentifier: "createNotebookButton")
+        }
+    }
+
+    private func create() {
+        session.perform {
+            let summary = try session.library.createNotebook(title: title.trimmingCharacters(in: .whitespacesAndNewlines), paper: paper, pageSize: size, coverColor: cover, folderID: folderID)
+            session.createdNotebookID = summary.id
+            dismiss()
         }
     }
 

@@ -99,18 +99,22 @@ struct V35TabRow: View {
             return true
         }
         .contextMenu {
-            if session.split?.contains(id) != true {
-                Button("Open in Split", systemImage: "rectangle.split.2x1") { session.openInSplit(id) }
-                    .accessibilityIdentifier("openInSplitButton")
-            }
-            Button("Move…", systemImage: "folder") { folderSheet = .move([id]) }
-            Button("Also Show In…", systemImage: "folder.badge.plus") { folderSheet = .alsoShow(id) }
-            Button("Move Tab Left", systemImage: "arrow.left") { session.moveTab(id, to: index - 1) }.disabled(index == 0)
-            Button("Move Tab Right", systemImage: "arrow.right") { session.moveTab(id, to: index + 1) }.disabled(index == session.openTabs.count - 1)
-            Button("Close Tab", systemImage: "xmark") { session.closeTab(id) }
-            Button("Close Other Tabs", systemImage: "xmark.square") {
-                for other in session.openTabs where other != id { session.closeTab(other) }
-            }.disabled(session.openTabs.count < 2)
+            Group {
+                if session.split?.contains(id) != true {
+                    Button("Open in Split", systemImage: "rectangle.split.2x1") { session.openInSplit(id) }
+                        .accessibilityIdentifier("openInSplitButton")
+                }
+                Button("Move…", systemImage: "folder") { folderSheet = .move([id]) }
+                Button("Also Show In…", systemImage: "folder.badge.plus") { folderSheet = .alsoShow(id) }
+                Divider()
+                Button("Move Tab Left", systemImage: "arrow.left") { session.moveTab(id, to: index - 1) }.disabled(index == 0)
+                Button("Move Tab Right", systemImage: "arrow.right") { session.moveTab(id, to: index + 1) }.disabled(index == session.openTabs.count - 1)
+                Divider()
+                Button("Close Tab", systemImage: "xmark") { session.closeTab(id) }
+                Button("Close Other Tabs", systemImage: "xmark.square") {
+                    for other in session.openTabs where other != id { session.closeTab(other) }
+                }.disabled(session.openTabs.count < 2)
+            }.contextMenuIcon()
         }
     }
 }

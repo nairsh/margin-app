@@ -106,6 +106,13 @@ public enum Scheduler {
         return n
     }
 
+    /// All live cards, the ones that went worst first: practice before an exam, when nothing has to be due.
+    public static func practice(_ cards: [CardState]) -> [CardState] {
+        cards.filter { $0.deletedAt == nil }.sorted {
+            ($0.review.ease, $0.review.interval, $0.card.id.uuidString) < ($1.review.ease, $1.review.interval, $1.card.id.uuidString)
+        }
+    }
+
     static func isDue(_ card: CardState, now: Date) -> Bool { card.deletedAt == nil && card.review.due <= now }
 
     /// Live cards due at `now`, most overdue first.
@@ -200,6 +207,35 @@ public enum HighlightCards {
             let rect = picked.reduce(CGRect.null) { $0.union($1.rect) }
             return CardCandidate(text: picked.map(\.text).joined(separator: " "), source: CardSource(pageID: pageID, rect: rect))
         }
+    }
+}
+
+/// Text to choose cards from on a page without highlights.
+public enum PageTextCards {
+    /// One candidate per line: the lines of the text boxes, then the lines of handwriting and PDF text (`words`, in the
+    /// search index's order, a line at a time).
+    public static func candidates(pageID: UUID, elements: [CanvasElement], words: [IndexedWord]) -> [CardCandidate] {
+        var out: [CardCandidate] = []
+        for case .text(let box) in elements {
+            for line in box.text.split(whereSeparator: \.isNewline) {
+                let text = line.trimmingCharacters(in: .whitespaces)
+                if !text.isEmpty { out.append(CardCandidate(text: text, source: CardSource(pageID: pageID, rect: box.frame))) }
+            }
+        }
+        var line: [String] = [], rect = CGRect.null
+        func finish() {
+            if !line.isEmpty { out.append(CardCandidate(text: line.joined(separator: " "), source: CardSource(pageID: pageID, rect: rect))) }
+            line = []
+            rect = .null
+        }
+        for word in words {
+            // The next word is on the same line when its middle is at the height of the one before, and it doesn't go back.
+            if let last = line.isEmpty ? nil : rect, !(word.rect.midY > last.minY && word.rect.midY < last.maxY && word.rect.minX >= last.maxX - word.rect.width) { finish() }
+            line.append(word.text)
+            rect = rect.union(word.rect)
+        }
+        finish()
+        return out
     }
 }
 

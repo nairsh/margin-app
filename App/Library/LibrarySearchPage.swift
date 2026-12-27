@@ -19,7 +19,17 @@ extension LibraryView {
     /// Opens a hit at its page and remembers the query.
     func openSearchHit(_ hit: SearchHit) {
         updateRecentSearches { $0.record(search.query) }
-        session.openFromLibrary(hit)
+        search.openedNotebook = hit.notebookID
+        let editor = session.openFromLibrary(hit)
+        #if os(iOS)
+        // A title or a bookmark has no words on the page to step through.
+        if hit.source != .title, hit.source != .bookmark { editor?.openFind(search.trimmedQuery, at: hit) }
+        #endif
+    }
+
+    /// Home in a document that a search result opened: back to the results, as they were.
+    func leaveDocument() {
+        if search.active, let id = search.openedNotebook, session.activeID == id, session.split == nil { showLibrary() } else { select(.home) }
     }
 
     /// Sidebar field (R4) or, when the sidebar is away, the same field at the top of the page.
@@ -85,9 +95,9 @@ extension LibraryView {
                 VStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").font(.system(size: 28)).foregroundStyle(DS.token.textTertiary)
                         .accessibilityHidden(true)
-                    Text(search.query.count > 1024 ? "Use a shorter search (up to 1,024 characters)." : "No results for “\(trimmed)”")
+                    Text(noResultsTitle)
                         .mText(.headlineSmall).foregroundStyle(DS.token.textPrimary).accessibilityAddTraits(.isHeader)
-                    Text(search.scope == .everywhere && search.source == nil ? "Check the spelling, or try another word." : "Try another word, or search Everywhere with All.").mText(.footnote).foregroundStyle(DS.token.textSecondary)
+                    Text(noResultsAdvice).mText(.footnote).foregroundStyle(DS.token.textSecondary)
                 }
                 .frame(maxWidth: .infinity).padding(.top, 48)
                 .accessibilityElement(children: .combine)
@@ -99,10 +109,42 @@ extension LibraryView {
             }
             if !found.matches.isEmpty {
                 MSectionTitle(title: "Inside documents")
-                searchCard(found.matches) { searchMatchRow($0) }
+                let documents = SearchGrouping.byDocument(found.matches, page: search.pageNumber(ofPage:))
+                ForEach(documents.exact, id: \.notebookID) { documentMatches($0, similar: false) }
+                if !documents.similar.isEmpty {
+                    MSectionTitle(title: "Similar words")
+                    ForEach(documents.similar, id: \.notebookID) { documentMatches($0, similar: true) }
+                }
             }
         }
     }
+
+    /// One document's matches: its name and how many, the first ones, and a button for the rest.
+    private func documentMatches(_ document: SearchGrouping.DocumentMatches, similar: Bool) -> some View {
+        let count = document.hits.count, limit = 3
+        let all = count <= limit + 1 || search.expanded.contains(document.notebookID)
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("\(session.library.summary(document.notebookID)?.title ?? "Notebook") · \(count == 1 ? "1 match" : "\(count) matches")")
+                .mText(.bodyMedium).foregroundStyle(DS.token.textPrimary).lineLimit(1)
+                .accessibilityAddTraits(.isHeader).accessibilityIdentifier(similar ? "similarDocument" : "searchDocument")
+            searchCard(all ? document.hits : Array(document.hits.prefix(limit))) { searchMatchRow($0) }
+            if !all {
+                Button("Show all \(count)") { search.expanded.insert(document.notebookID) }
+                    .buttonStyle(.mPlain).accessibilityIdentifier("searchShowAll")
+            }
+        }
+    }
+
+    private var noResultsTitle: String {
+        if search.query.count > 1024 { return "Use a shorter search (up to 1,024 characters)." }
+        return readsNotes ? "No results yet for “\(search.trimmedQuery)”" : "No results for “\(search.trimmedQuery)”"
+    }
+    private var noResultsAdvice: String {
+        if readsNotes { return "Margin is still reading your notes. Results show up here as it finds them." }
+        return search.scope == .everywhere && search.source == nil ? "Check the spelling, or try another word." : "Try another word, or search Everywhere with All."
+    }
+    /// Pages are still being read, so the word may be on one of them (`indexingStatus` shows how far it is).
+    private var readsNotes: Bool { (session.shared.search.progress?.total ?? 0) > 0 }
 
     /// R4 filters: scope segments (Everywhere / the folder search started from) and match-type chips.
     @ViewBuilder var searchFilters: some View {
@@ -232,15 +274,10 @@ extension LibraryView {
         let kind = switch hit.source { case .handwriting: "Handwriting"; case .pdf: "PDF text"; default: "Typed" }
         return Button { openSearchHit(hit) } label: {
             HStack(alignment: .center, spacing: 14) {
-                // Figma shows a crop of the page around the match; until page crops exist, the matched text.
-                Text(snippet).mText(.caption).foregroundStyle(DS.token.textSecondary).lineLimit(2)
-                    .padding(8).frame(width: 148, height: 48, alignment: .leading)
-                    .background(DS.token.paperPage, in: RoundedRectangle(cornerRadius: 6))
-                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(DS.token.borderSubtle))
-                    .accessibilityHidden(true)
+                if let summary { SearchPagePicture(hit: hit, notebook: summary, rootURL: session.library.rootURL) }
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
-                        Text("\(title)\(page.map { " · page \($0)" } ?? "")").mText(.bodyMedium).foregroundStyle(DS.token.textPrimary).lineLimit(1)
+                        Text(page.map { "Page \($0)" } ?? title).mText(.bodyMedium).foregroundStyle(DS.token.textPrimary).lineLimit(1)
                         Text(kind).mText(.caption).foregroundStyle(DS.token.textSecondary)
                             .padding(.horizontal, 6).padding(.vertical, 1).background(DS.token.controlActive, in: RoundedRectangle(cornerRadius: 4))
                         if hit.isSimilar { SimilarMatchLabel() }
@@ -257,5 +294,45 @@ extension LibraryView {
         .accessibilityLabel("\(title)\(page.map { ", Page \($0)" } ?? ""), \(kind)\(hit.isSimilar ? ", similar match" : ""): \(String(hit.snippet.characters))")
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("librarySearchResult")
+    }
+}
+
+/// The page a match is on, small, with the match marked. A page icon until it is drawn, or when it can't be.
+private struct SearchPagePicture: View {
+    let hit: SearchHit
+    let notebook: NotebookSummary
+    let rootURL: URL
+    @State private var picture: RenderedThumbnail?
+
+    var body: some View {
+        let box = CGSize(width: 54, height: 70), shape = RoundedRectangle(cornerRadius: DS.radius.row / 2)
+        ZStack {
+            if let picture, let image = picture.image, picture.pageSize.width > 0, picture.pageSize.height > 0 {
+                let scale = min(box.width / picture.pageSize.width, box.height / picture.pageSize.height)
+                Image(decorative: image, scale: 1).resizable()
+                    .frame(width: picture.pageSize.width * scale, height: picture.pageSize.height * scale)
+                    .overlay(alignment: .topLeading) {
+                        if let match = hit.matchRects.first {
+                            // At least big enough to see: a word is a few points wide here.
+                            let width = max(match.width * scale + 4, 12), height = max(match.height * scale + 2, 6)
+                            Rectangle().fill(DS.token.accentBlue.opacity(0.3))
+                                .border(DS.token.accentBlue)
+                                .frame(width: width, height: height)
+                                .offset(x: match.midX * scale - width / 2, y: match.midY * scale - height / 2)
+                        }
+                    }
+                    .clipShape(shape)
+                    .overlay(shape.strokeBorder(DS.token.borderSubtle))
+            } else {
+                Image(systemName: "doc.text").foregroundStyle(DS.token.textTertiary)
+            }
+        }
+        .frame(width: box.width, height: box.height)
+        .accessibilityHidden(true)
+        .task(id: "\(hit.pageID?.uuidString ?? "")-\(notebook.modifiedAt.timeIntervalSinceReferenceDate)") {
+            guard let pageID = hit.pageID else { return }
+            let drawn = try? await ThumbnailCache.shared.image(rootURL: rootURL, notebook: notebook, pageID: pageID)
+            if !Task.isCancelled { picture = drawn }
+        }
     }
 }

@@ -23,6 +23,15 @@ import Testing
         #expect(!String(decoding: data, as: UTF8.self).contains("snapsToText"))
     }
 
+    /// Straight used to be the default and was saved with every other choice, so it says nothing about what someone wants.
+    @Test func highlighterIsFreehandAlsoWithOlderSettings() throws {
+        let options = ToolOptions(color: .highlighterYellow, width: 18)
+        #expect(options.highlighterMode == .freehand)
+        var saved = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(options)) as? [String: Any])
+        saved["highlighterMode"] = "straight"
+        #expect(try JSONDecoder().decode(ToolOptions.self, from: JSONSerialization.data(withJSONObject: saved)) == options)
+    }
+
     @Test func optionsSavedBeforeScribbleToEraseStillLoad() throws {
         let options = ToolOptions(color: .black, width: 2.5)
         let data = try JSONEncoder().encode(options)

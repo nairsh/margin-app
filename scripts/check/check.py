@@ -57,7 +57,7 @@ def check_syntax(root):
         quoted = "\n".join("( swiftc -frontend -parse -swift-version 6 " + " ".join("'" + f.replace("'", "'\\''") + "'" for f in g)
                            + " || touch /tmp/failed ) 2>&1 | cat > /tmp/$BASHPID.log &" for g in groups if g)
         script = quoted + "\nwait; cat /tmp/*.log; [ ! -e /tmp/failed ]"
-        r = subprocess.run(["docker", "run", "--rm", "-i", "--network", "none", "--cpus", "6", "--memory", "4g", "-u", f"{os.getuid()}:{os.getgid()}",
+        r = subprocess.run(["docker", "run", "--rm", "-i", "--network", "none", "--cpus", str(min(6, os.cpu_count() or 6)), "--memory", "4g", "-u", f"{os.getuid()}:{os.getgid()}",
                             "-v", f"{root}:{root}:ro", "-w", root, IMAGE, "bash", "-s"], input=script, capture_output=True, text=True)
         runs = [r]
     else:

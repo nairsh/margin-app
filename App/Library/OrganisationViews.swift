@@ -34,11 +34,7 @@ struct TagPickerView: View {
                 }
                 if let error { Text(error).foregroundStyle(DS.token.accentRed) }
             }
-            .mSheetPage().navigationTitle("Tags")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { if save(selected) { dismiss() } }.accessibilityIdentifier("saveTagsButton") }
-            }
+            .mSheetPage("Tags", cancel: { dismiss() }, confirm: { if save(selected) { dismiss() } }, confirmIdentifier: "saveTagsButton")
         }.macSheetFrame(minWidth: 300, idealWidth: 480, minHeight: 420, idealHeight: 580)
     }
 }
@@ -215,20 +211,22 @@ struct SmartFolderEditor: View {
                     }
                 }
                 if let error { Text(error).foregroundStyle(DS.token.accentRed) }
-            }.mSheetPage().navigationTitle(folder == nil ? "New Smart Folder" : "Edit Smart Folder")
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                    ToolbarItem(placement: .confirmationAction) { Button("Save") {
-                        do {
-                            let query = LibraryQuery(rules: rules.compactMap(\.value))
-                            if let folder { try session.library.updateSmartFolder(folder.id, name: name.trimmingCharacters(in: .whitespacesAndNewlines), query: query) }
-                            else { try session.library.createSmartFolder(name: name.trimmingCharacters(in: .whitespacesAndNewlines), query: query) }
-                            dismiss()
-                        } catch { self.error = error.localizedDescription }
-                    }.disabled(unknown || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || rules.contains { $0.value == nil || (!$0.relative && $0.hasFrom && $0.hasTo && $0.from > $0.to) || $0.text.count > 1024 })
-                        .accessibilityIdentifier("saveSmartFolderButton") }
-                }
+            }.mSheetPage(folder == nil ? "New Smart Folder" : "Edit Smart Folder", cancel: { dismiss() }, confirmTitle: "Save",
+                          confirmDisabled: !canSave, confirm: save, confirmIdentifier: "saveSmartFolderButton")
         }.macSheetFrame(minWidth: 300, idealWidth: 540, minHeight: 480, idealHeight: 720)
+    }
+
+    private var canSave: Bool {
+        !(unknown || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || rules.contains { $0.value == nil || (!$0.relative && $0.hasFrom && $0.hasTo && $0.from > $0.to) || $0.text.count > 1024 })
+    }
+
+    private func save() {
+        do {
+            let query = LibraryQuery(rules: rules.compactMap(\.value))
+            if let folder { try session.library.updateSmartFolder(folder.id, name: name.trimmingCharacters(in: .whitespacesAndNewlines), query: query) }
+            else { try session.library.createSmartFolder(name: name.trimmingCharacters(in: .whitespacesAndNewlines), query: query) }
+            dismiss()
+        } catch { self.error = error.localizedDescription }
     }
 }
 

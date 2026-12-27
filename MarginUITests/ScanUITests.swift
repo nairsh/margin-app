@@ -14,8 +14,7 @@ final class ScanUITests: XCTestCase {
         XCTAssertTrue(wait("label == 'Page 1 of 2'", page))
         shot("Scanned document", app)
 
-        tapMoreItem("insertMenu", app)
-        app.buttons["scanPagesMenuButton"].tap()
+        tapMoreItem("scanPagesMenuButton", app)
         XCTAssertTrue(wait("label == 'Page 2 of 4'", page), "after the page on screen, which then shows the first new one")
         shot("Scanned pages inserted", app)
 

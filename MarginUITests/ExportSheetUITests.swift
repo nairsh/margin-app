@@ -100,7 +100,7 @@ final class ExportSheetUITests: XCTestCase {
     /// copy. Data: `Seed.history`.
     func testExportCancelPDFAndImportBundle() {
         let app = launchApp(Seed.history + ["-MarginTransferTest", "YES"])
-        app.buttons["exportToolbarButton"].tap()   // one tap, as in Goodnotes; compact widths use More → Export…
+        openExportSheet(app)
         app.buttons["exportConfirm"].tap()
         app.buttons["exportCancel"].waitAndTap()
         XCTAssertTrue(wait("label CONTAINS 'canceled'", app.staticTexts["exportMessage"]))
