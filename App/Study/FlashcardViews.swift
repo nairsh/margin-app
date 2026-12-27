@@ -116,9 +116,9 @@ struct StudyDeckView: View {
                                 }.buttonStyle(.plain)
                                     .accessibilityHint("Edit card")
                                     .contextMenu {
-                                        Button("Edit", systemImage: "pencil") { editing = state.card }
-                                        if let source = state.card.source { Button("Show on Page", systemImage: "doc.text.magnifyingglass") { showOnPage(source) } }
-                                        Button("Delete", systemImage: "trash", role: .destructive) { delete(state.card.id) }
+                                        Button("Edit", systemImage: "pencil") { editing = state.card }.contextMenuIcon()
+                                        if let source = state.card.source { Button("Show on Page", systemImage: "doc.text.magnifyingglass") { showOnPage(source) }.contextMenuIcon() }
+                                        Button("Delete", systemImage: "trash", role: .destructive) { delete(state.card.id) }.contextMenuIcon(destructive: true)
                                     }
                                     .swipeActions { Button("Delete", role: .destructive) { delete(state.card.id) } }
                             }

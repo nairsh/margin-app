@@ -23,8 +23,7 @@ final class GlideInkUITests: XCTestCase {
     func testStrokesDrawnWhileFocusModeEnds() throws {
         launch(Seed.tabs + ["-MarginShowPages", "NO"])
         for delay in [0, 0.3] {
-            app.buttons["editorMoreButton"].tap()
-            app.buttons["focusModeButton"].waitAndTap()
+            tapMoreItem("focusModeButton", app)
             let exit = app.buttons["exitFocusModeButton"]
             XCTAssertTrue(exit.appears(timeout: 5)); waitStill(exit, timeout: 30)
             try drawAfterTapping(exit, delay, "focus mode ending, with tabs", down: true)

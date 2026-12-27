@@ -47,7 +47,7 @@ struct iPadEditorTopBar<Share: View, More: View>: View {
             .contextMenu {
                 // N9 entry beside N10's "Customize Toolbar…": right-click / long-press on the tools.
                 Button("Customize Toolbar…", systemImage: "slider.horizontal.3") { customizeToolbar = true }
-                    .accessibilityIdentifier("customizeToolbarMenuItem")
+                    .accessibilityIdentifier("customizeToolbarMenuItem").contextMenuIcon()
             }
             .sheet(isPresented: $customizeToolbar) { CustomizeToolbarSheet(presentingWidth: barWidth).environment(\.toolbarLayout, toolbarLayout).windowSheet() }
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)

@@ -159,11 +159,18 @@ final class AccessibilitySizesUITests: XCTestCase {
         assertInsideWindow(app, app.staticTexts["currentPageLabel"])
         shot("editor large text")
         // Not everyone can pinch: the More menu keeps zoom.
-        tapMoreItem("zoomMenu", app)
-        let zoomIn = app.buttons["Zoom In"].firstMatch
-        XCTAssertTrue(zoomIn.appears(timeout: 5))
-        XCTAssertTrue(app.buttons["Zoom Out"].exists)
+        openMoreMenu(at: "zoomInMenuButton", app)
+        let menu = app.element("documentMoreMenu"), zoomIn = app.buttons["zoomInMenuButton"]
+        revealDocumentItem(zoomIn, app)
+        XCTAssertTrue(app.buttons["zoomOutMenuButton"].exists)
+        // Nothing of a row is cut off at the card's sides.
+        XCTAssertGreaterThanOrEqual(app.buttons["zoomOutMenuButton"].frame.minX, menu.frame.minX)
+        XCTAssertLessThanOrEqual(zoomIn.frame.maxX, menu.frame.maxX)
+        assertInsideWindow(app, menu)
+        shot("more menu large text")
         zoomIn.tap()
+        // At a zoom that fits neither the width nor the page, the control still says what it is.
+        XCTAssertTrue(wait("label == 'Fit'", app.buttons["segmentedMenu"]))
         dismissDocumentMenu(app)
         XCTAssertTrue(app.buttons["libraryHomeButton"].appears(timeout: 5))
         tapHome(app)

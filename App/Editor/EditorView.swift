@@ -530,98 +530,13 @@ struct EditorView: View {
         }
     }
 
-    /// Debug: the benchmark UI test's jump to the last page (the V3.5 popover draws it above its header).
+    /// Debug: the benchmark UI test's jump to the last page (the first row of the "…" menu, so a test never scrolls for it).
     @ViewBuilder var benchmarkItems: some View {
         #if DEBUG
         if TestHooks.current.pdfPages == 500 {
             Button("Benchmark last page") { editor.scrollRequest = document.notebook.pages.last?.id }.accessibilityIdentifier("benchmarkLastPage")
         }
         #endif
-    }
-
-    /// `inPopover`: the V3.5 "…" popover, which shows `benchmarkItems` at its top instead.
-    @ViewBuilder func moreMenuItems(inPopover: Bool = false) -> some View {
-        // First, so a longer menu never pushes it below the screen in the benchmark UI test.
-        if !inPopover { benchmarkItems }
-        if !inWorkspace {
-            Button("Pages", systemImage: "sidebar.left") { showPagesSheet = true }.accessibilityIdentifier("pageSidebarButton")
-            Button("Find in Document", systemImage: "magnifyingglass") { editor.openFind() }
-                .accessibilityIdentifier("notebookSearchButton")
-            Button("Redo", systemImage: "arrow.uturn.forward") { editor.redo() }.disabled(!document.canRedo)
-                .accessibilityIdentifier("redoButton")
-            Button("Rename", systemImage: "pencil") { startRenaming() }
-            // Narrow windows have no tab bar.
-            let others = session.openTabs.compactMap { id in (id == document.notebook.id ? nil : session.library.summary(id)) }
-            if !others.isEmpty {
-                MSubmenu("Switch Document", systemImage: "doc.on.doc") {
-                    ForEach(others) { notebook in Button(notebook.title) { session.open(notebook.id) } }
-                }.accessibilityIdentifier("switchNotebookMenu")
-            }
-            Divider()
-        }
-        if let id = currentPageID {
-            if !inPopover {
-                Button("Share Page as Image", systemImage: "photo") { editor.open(.shareImage(id)) }
-                    .accessibilityIdentifier("sharePageAsImageButton")
-            }
-            Button(currentBookmarked ? "Remove Bookmark" : "Bookmark Page", systemImage: currentBookmarked ? "bookmark.slash" : "bookmark") { toggleBookmark() }
-                .accessibilityIdentifier("bookmarkPageButton")
-            if let ref = editor.page(id)?.pdfBacking {
-                Button("Save Page as Template", systemImage: "doc.badge.gearshape") { saveAsTemplate(ref) }
-                    .accessibilityIdentifier("saveTemplateButton")
-            }
-            Button("Version History", systemImage: "clock.arrow.circlepath") { editor.panel = .history(id) }
-            Button("Page Tags", systemImage: "tag") { editor.panel = .tags(id) }
-            Button("Link to…", systemImage: "link") { editor.panel = .link(id, CGRect(x: 48, y: 48, width: 150, height: 36)) }
-            Button("Backlinks", systemImage: "arrowshape.turn.up.backward") { editor.panel = .backlinks(id) }
-            rotateMenu(id)
-        }
-        if let id = currentPageID {
-            Button("Make Flashcards", systemImage: "rectangle.on.rectangle.angled") { editor.panel = .makeCards(id, nil) }
-                .accessibilityIdentifier("makeFlashcardsButton")
-        }
-    }
-
-    @ViewBuilder var moreNotebookItems: some View {
-        Button("Flashcards", systemImage: "graduationcap") { editor.panel = .flashcards }.accessibilityIdentifier("flashcardsButton")
-        if session.library.showsAI {
-            Button("Ask AI about This Page", systemImage: "sparkles") { askAboutPage() }.accessibilityIdentifier("askAIPageMenuButton")
-            Button("Ask AI about Notebook", systemImage: "sparkles.rectangle.stack") { askAboutNotebook() }
-                .accessibilityIdentifier("askAINotebookButton")
-        }
-        Button("Recordings", systemImage: "waveform") { editor.audio.showList = true }.accessibilityIdentifier("recordingsMenuButton")
-        Button("Deleted Pages", systemImage: "trash") { editor.panel = .deleted }
-            .accessibilityIdentifier("deletedPagesMenuItem")
-        // In the workspace the "…" menu shows Export, Rename and Page Template from the command map instead.
-        if !inWorkspace {
-            Button("Export…", systemImage: "square.and.arrow.up") { editor.open(.export) }.accessibilityIdentifier("exportMenuButton")
-        }
-        Divider()
-        Button("Add Page", systemImage: "doc.badge.plus") { editor.addPage(after: currentPageID, templates: session.shared.templates) }
-            .accessibilityIdentifier("addPageButton")
-        Toggle(isOn: $editor.drawWithFinger) { Label("Draw with Finger", systemImage: "hand.draw") }
-            .accessibilityIdentifier("fingerDrawingButton")
-        Button("New Page from Template…", systemImage: "doc.badge.plus") { editor.open(.newPage(currentPageID)) }.accessibilityIdentifier("newPageTemplateButton")
-        if !inWorkspace {
-            Button("Change Template…", systemImage: "doc.richtext") { if let id = currentPageID { editor.panel = .template([id]) } }.accessibilityIdentifier("changeTemplateButton")
-        }
-        Button("Present", systemImage: "play.rectangle") { present() }.accessibilityIdentifier("presentButton")
-        if inWorkspace && session.split == nil {
-            Button(session.focusMode ? "Exit Focus Mode" : "Enter Focus Mode", systemImage: "arrow.up.left.and.arrow.down.right") {
-                session.setFocusMode(!session.focusMode)
-            }.accessibilityIdentifier("focusModeButton")
-        }
-        zoomMenu
-        Button("Paste", systemImage: "doc.on.clipboard") { if let id = currentPageID { editor.paste(into: id) } }.disabled(editor.clipboard.isEmpty)
-        // Rarer inserts share a submenu: iOS menus stop at the screen height, so a long list hides its last rows.
-        MSubmenu("Insert", systemImage: "plus.square.on.square") {
-            Button("PDF Pages", systemImage: "doc.badge.plus") { insertPDF = true }.accessibilityIdentifier("insertPDFButton")
-            if DocumentScanner.isAvailable {
-                Button("Scan Pages", systemImage: "doc.viewfinder") { scanning = true }.accessibilityIdentifier("scanPagesMenuButton")
-            }
-            Button("Paste Image", systemImage: "photo.on.rectangle") { if let id = currentPageID { editor.pasteImage(on: id, in: session) } }
-        }.accessibilityIdentifier("insertMenu")
-        Button("Delete Page", systemImage: "trash", role: .destructive) { pendingDeletePage = currentPageID }.disabled(document.notebook.pages.count <= 1)
     }
 
     func present() {
@@ -640,23 +555,6 @@ struct EditorView: View {
         ForEach(EditorZoom.presets, id: \.self) { (level: CGFloat) in
             Button(EditorZoom.label(level)) { zoomTo(level) }.accessibilityIdentifier("zoomPreset\(Int(level * 100))")
         }
-    }
-    private var zoomMenu: some View {
-        MSubmenu("Zoom", systemImage: "plus.magnifyingglass") {
-            // Not everyone can pinch: fit and step zoom live here too (⌘0 is the View menu's on Mac).
-            Button("Fit Width", systemImage: "arrow.left.and.right") { commandZoom(1) }.accessibilityIdentifier("fitWidthMenuButton")
-            Button("Zoom In", systemImage: "plus.magnifyingglass") { zoomTo(EditorZoom.zoomIn(zoom)) }.accessibilityIdentifier("zoomInMenuButton")
-            Button("Zoom Out", systemImage: "minus.magnifyingglass") { zoomTo(EditorZoom.zoomOut(zoom)) }.accessibilityIdentifier("zoomOutMenuButton")
-            Divider()
-            zoomPresetItems
-        }.accessibilityIdentifier("zoomMenu")
-    }
-
-    /// "Rotate page" for the current page (the sidebar's Select mode turns several at once). One undo step.
-    private func rotateMenu(_ id: UUID) -> some View {
-        MSubmenu("Rotate Page", systemImage: "rotate.right") {
-            RotatePageItems(editor: editor, pageID: id)
-        }.accessibilityIdentifier("rotatePageMenu")
     }
 
     private func noticeText(_ notice: EditorNotice) -> some View { Text(notice.text).font(.callout).fixedSize(horizontal: false, vertical: true) }
@@ -940,7 +838,7 @@ struct EditorView: View {
                 .overlay(alignment: pageDirection == .vertical ? .bottom : .trailing) { PagePullHint(pull: pull, direction: pageDirection).padding(20) }
                 #endif
                 // "Page deleted" · Undo, floating above the bottom of the canvas.
-                .mToast(inWorkspace ? editor.noticeToast(undo: "noticeUndoButton", "editorNotice") : nil, bottom: 72) { editor.notice = nil }
+                .mToast(inWorkspace ? editor.noticeToast(undo: "noticeUndoButton", "editorNotice") : nil, bottom: noticeBottom) { editor.notice = nil }
                 .onChange(of: zoom) { _, _ in pulseZoomCapsule() }
                 #if os(iOS)
                 .gesture(PagePinch { pinched(spread: $0, at: $1, size: geometry.size) } ended: { endPinch(size: geometry.size) })
@@ -1044,6 +942,10 @@ struct EditorView: View {
         }
     }
 
+    private var stripBottom: CGFloat { MPlatformMetrics.current.isMac ? 52 : 5 }
+    /// Above the page strip while it is open: a notice without Undo stays until it is closed, and lay over the thumbnails.
+    private var noticeBottom: CGFloat { showStrip && !compact ? stripBottom + PageStrip.height + 12 : 72 }
+
     /// N4a: the strip floats above the bottom of the canvas; a tap outside it closes it (like a popover).
     @ViewBuilder private var pageStripLayer: some View {
         if showStrip && !compact {
@@ -1059,7 +961,7 @@ struct EditorView: View {
                               setStrip(false)
                               pendingDeletePage = id
                           }, goToPage: stripJumpAction)
-                    .padding(.bottom, MPlatformMetrics.current.isMac ? 52 : 5)
+                    .padding(.bottom, stripBottom)
                     .transition(DS.motion.slide(.bottom))
             }
             #if os(macOS)
@@ -1156,7 +1058,7 @@ struct EditorView: View {
         editor.commitAndChange { try document.setBookmark(currentBookmarked ? nil : "", forPage: id) }
     }
     /// The page's PDF, without what was written on it, becomes a paper in "My templates".
-    private func saveAsTemplate(_ ref: PDFPageRef) {
+    func saveAsTemplate(_ ref: PDFPageRef) {
         let name = "\(document.notebook.title), page \(currentPageNumber)"
         Task {
             do {

@@ -348,7 +348,7 @@ struct iPadCustomizableTools: View {
                 .contextMenu {
                     Button("Remove from Toolbar", systemImage: "minus.circle", role: .destructive) { editor.removeToolbarPreset(preset) }
                         .disabled(all.count <= 1)
-                        .accessibilityIdentifier("toolbarPresetRemove")
+                        .accessibilityIdentifier("toolbarPresetRemove").contextMenuIcon(destructive: true)
                 }
                 .accessibilityIdentifier("toolbarPenPreset_\(all.firstIndex(of: preset) ?? 0)")
             }

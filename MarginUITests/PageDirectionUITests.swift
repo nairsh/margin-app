@@ -10,7 +10,7 @@ final class PageDirectionUITests: XCTestCase {
         let app = launchApp(Seed.tabs + ["-MarginShowPages", "NO", "-MarginForcePencilOnly", "YES"])
         for _ in 0..<2 { tapMoreItem("addPageButton", app) }
         XCTAssertTrue(wait("label ENDSWITH ' of 5'", label(app)), label(app).label)
-        app.buttons["editorMoreButton"].firstMatch.tap()
+        openMoreMenu(at: "pageDirection_horizontal", app)
         let sideways = app.buttons["pageDirection_horizontal"]
         revealDocumentItem(sideways, app)
         shot("page direction in the menu", app)
@@ -37,7 +37,7 @@ final class PageDirectionUITests: XCTestCase {
 
         relaunch(app)
         XCTAssertTrue(app.pageCanvas.appears(timeout: 15))
-        app.buttons["editorMoreButton"].firstMatch.tap()
+        openMoreMenu(at: "pageDirection_horizontal", app)
         revealDocumentItem(sideways, app)
         XCTAssertTrue(sideways.isSelected, "remembered")
         app.buttons["pageDirection_vertical"].tap()

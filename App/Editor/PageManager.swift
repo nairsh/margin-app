@@ -157,6 +157,8 @@ struct PageStrip: View {
 
     private static let thumb = CGSize(width: 76, height: 95)
     private static let spacing: CGFloat = 12
+    /// At the default text size.
+    static let height: CGFloat = 173
 
     var body: some View {
         let pages = editor.document.notebook.pages
@@ -530,9 +532,9 @@ struct RotatePageItems: View {
     let editor: EditorState
     let pageID: UUID
     var body: some View {
-        Button("Rotate Clockwise", systemImage: "rotate.right") { editor.rotatePages([pageID], clockwise: true) }
+        Button("Rotate Right", systemImage: "rotate.right") { editor.rotatePages([pageID], clockwise: true) }
             .accessibilityIdentifier("rotateClockwiseButton")
-        Button("Rotate Counterclockwise", systemImage: "rotate.left") { editor.rotatePages([pageID], clockwise: false) }
+        Button("Rotate Left", systemImage: "rotate.left") { editor.rotatePages([pageID], clockwise: false) }
             .accessibilityIdentifier("rotateCounterclockwiseButton")
     }
 }

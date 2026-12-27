@@ -344,7 +344,7 @@ struct LibraryView: View {
                     // The index catches up after its usual delay; drop the row now.
                     search.dropBookmarkHit(notebookID: notebookID, pageID: pageID)
                 } catch { session.errorMessage = error.localizedDescription }
-            }
+            }.contextMenuIcon()
         }
     }
 

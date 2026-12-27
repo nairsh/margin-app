@@ -147,6 +147,22 @@ final class DocumentTabsUITests: XCTestCase {
         XCTAssertTrue(waitFor { !inked.exists }, "undo still works")
     }
 
+    /// An action chosen in a group of the "…" menu, two menus deep, must not keep the menu and the notebook behind it.
+    func testAMenuGroupLetsItsNotebookGo() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = launchApp(Seed.tabs + ["-MarginMemoryWarningTest", "YES"])
+        let editors = app.staticTexts["liveEditorCount"]
+        XCTAssertTrue(wait("label == '3 editors'", editors))
+        tapMoreItem("zoomMenu", app)
+        app.buttons["zoomPreset100"].waitAndTap()
+        XCTAssertTrue(app.element("documentMoreMenu").waitForNonExistence(timeout: 5))
+        app.documentTab("Chemistry").tap()
+        XCTAssertTrue(wait("isSelected == true", app.documentTab("Chemistry")))
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName("com.nairsh.margin.test.memoryWarning" as CFString), nil, nil, true)
+        XCTAssertTrue(wait("label == '1 editors'", editors), "only the tab on screen keeps its editor")
+    }
+
     func testDarkEditorTabsAndTemplatePicker() {
         let app = launch(dark: true)
         shot("dark editor tabs", app)
