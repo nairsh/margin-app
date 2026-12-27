@@ -186,8 +186,18 @@ struct EditorView: View {
     }
     #endif
 
+    /// Only the phone layout has a navigation bar. In the workspace the stack's hidden bar came back at times, over the tabs
+    /// and with a second set of buttons; without a stack there is none to come back.
+    private var usesNavigationStack: Bool {
+        #if os(iOS)
+        !inWorkspace
+        #else
+        true
+        #endif
+    }
+
     private var navigation: some View {
-        NavigationStack {
+        PhoneNavigationStack(isOn: usesNavigationStack) {
             editorWithSheets
                 .onAppear { explainFingerOnce() }
             .confirmationDialog("Insert Image", isPresented: $imageMenu, titleVisibility: .visible) { imageSources { $0() } }
@@ -381,8 +391,7 @@ struct EditorView: View {
                 if requested { startRenaming(); editor.renameRequested = false }
             }
             #else
-            .toolbar { editorToolbar }
-            .toolbar(inWorkspace ? .hidden : .automatic, for: .navigationBar)
+            .toolbar { if !inWorkspace { editorToolbar } }
             #endif
             .alert("Rename Notebook", isPresented: $renaming) {
                 TextField("Title", text: $title)
@@ -940,7 +949,7 @@ struct EditorView: View {
                 .overlay(alignment: pageDirection == .vertical ? .bottom : .trailing) { PagePullHint(pull: pull, direction: pageDirection).padding(20) }
                 #endif
                 // "Page deleted" · Undo, floating above the bottom of the canvas.
-                .mToast(inWorkspace ? editor.noticeToast(undo: "noticeUndoButton", "editorNotice") : nil, bottom: 72) { editor.notice = nil }
+                .mToast(inWorkspace ? editor.noticeToast(undo: "noticeUndoButton", "editorNotice") : nil, bottom: noticeBottom) { editor.notice = nil }
                 .onChange(of: zoom) { _, _ in pulseZoomCapsule() }
                 #if os(iOS)
                 .gesture(PagePinch { pinched(spread: $0, at: $1, size: geometry.size) } ended: { endPinch(size: geometry.size) })
@@ -1029,7 +1038,7 @@ struct EditorView: View {
             .accessibilityHidden(showStrip && !compact)
             #endif
         } else {
-            DSPageCapsule(text: "\(currentPageNumber) / \(count)", label: "Page \(currentPageNumber) of \(count)", identifier: "currentPageLabel")
+            DSPageCapsule(text: "\(currentPageNumber) / \(count)", label: "Page \(currentPageNumber) of \(count)", identifier: "currentPageLabel") { showPagesSheet = true }
                 .overlay(alignment: .trailing) {
                     // Stays while zoomed, so "back to fit" is always one tap away.
                     ZoomReader(pinch: pinch, zoom: zoom) { shown in
@@ -1043,6 +1052,10 @@ struct EditorView: View {
                 .padding(.bottom, 14)
         }
     }
+
+    private var stripBottom: CGFloat { MPlatformMetrics.current.isMac ? 52 : 5 }
+    /// Above the page strip while it is open: a notice without Undo stays until it is closed, and lay over the thumbnails.
+    private var noticeBottom: CGFloat { showStrip && !compact ? stripBottom + PageStrip.height + 12 : 72 }
 
     /// N4a: the strip floats above the bottom of the canvas; a tap outside it closes it (like a popover).
     @ViewBuilder private var pageStripLayer: some View {
@@ -1059,7 +1072,7 @@ struct EditorView: View {
                               setStrip(false)
                               pendingDeletePage = id
                           }, goToPage: stripJumpAction)
-                    .padding(.bottom, MPlatformMetrics.current.isMac ? 52 : 5)
+                    .padding(.bottom, stripBottom)
                     .transition(DS.motion.slide(.bottom))
             }
             #if os(macOS)
@@ -1453,5 +1466,13 @@ extension View {
 
     func paneShortcut(_ shortcut: KeyboardShortcut) -> some View {
         modifier(PaneShortcut(shortcut: shortcut))
+    }
+}
+
+private struct PhoneNavigationStack<Content: View>: View {
+    let isOn: Bool
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        if isOn { NavigationStack(root: content) } else { content() }
     }
 }

@@ -450,9 +450,74 @@ struct ToolOptionsPopover: ViewModifier {
         #if os(iOS)
         content.popover(isPresented: Binding(get: { shown == tool }, set: { if !$0 { shown = nil } })) {
             ToolPopover(editor: editor, tool: tool).presentationCompactAdaptation(horizontal: .sheet, vertical: .popover)
+                .background { OptionsTapThrough.InPopover() }
+        }
+        // One tap switches to another tool while options are open. Without this the tap only closed them.
+        .overlay {
+            if let open = shown, open != tool {
+                OptionsTapThrough {
+                    shown = nil
+                    withAnimation(DS.motion.quick) { editor.selectTool(tool) }
+                }
+                .accessibilityHidden(true)   // the button under it is the control
+            }
         }
         #else
         content
         #endif
     }
 }
+
+#if os(iOS)
+/// Lies over a tool button while another tool's options are open. A popover takes every touch outside it, except on the views
+/// it is told to let through; a SwiftUI button has no view of its own to name there, so this one stands in for it.
+private struct OptionsTapThrough: UIViewRepresentable {
+    let action: () -> Void
+    func makeUIView(context: Context) -> Target { Target() }
+    func updateUIView(_ view: Target, context: Context) { view.action = action }
+
+    private static let targets = NSHashTable<Target>.weakObjects()
+    private static let popovers = NSHashTable<UIPopoverPresentationController>.weakObjects()
+    /// The buttons and the popover come on screen in no fixed order.
+    private static func update() {
+        for popover in popovers.allObjects {
+            let window = popover.presentingViewController.view.window
+            popover.passthroughViews = targets.allObjects.filter { $0.window != nil && $0.window === window }
+        }
+    }
+
+    final class Target: UIView {
+        var action: () -> Void = {}
+        init() {
+            super.init(frame: .zero)
+            addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tap)))
+        }
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+        @objc private func tap() { action() }
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil { OptionsTapThrough.targets.add(self) } else { OptionsTapThrough.targets.remove(self) }
+            OptionsTapThrough.update()
+        }
+    }
+
+    /// Behind the popover's content.
+    struct InPopover: UIViewRepresentable {
+        func makeUIView(context: Context) -> UIView { let view = Probe(); view.isUserInteractionEnabled = false; return view }
+        func updateUIView(_ view: UIView, context: Context) {}
+
+        private final class Probe: UIView {
+            override func didMoveToWindow() { super.didMoveToWindow(); find() }
+            override func layoutSubviews() { super.layoutSubviews(); find() }
+            private func find() {
+                guard window != nil else { return }
+                let controller = sequence(first: self as UIResponder, next: \.next).lazy.compactMap { $0 as? UIViewController }.first
+                // A sheet in a narrow window.
+                guard let popover = controller?.activePresentationController as? UIPopoverPresentationController else { return }
+                OptionsTapThrough.popovers.add(popover)
+                OptionsTapThrough.update()
+            }
+        }
+    }
+}
+#endif
