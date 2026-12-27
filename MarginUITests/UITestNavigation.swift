@@ -1,0 +1,153 @@
+import XCTest
+
+// Navigation helpers for the iPad UI tests: library search, Home, the editor's "…" and title menus.
+
+// "New Notebook" creates straight away by default (Figma N6 note, Settings > Skip the options), so tests that name
+// the notebook use the N6 "New document…" sheet, on the iPad and the Mac.
+let newNotebookFormItem = "newDocumentMenuItem"
+let createNotebookFormButton = "newDocumentCreate"
+
+/// The library's search field. Newer iPadOS can collapse a `.searchable` toolbar field into a Search button until it
+/// is tapped, so tap that first when no field shows. Prints the element tree when neither is found, so a CI failure
+/// says what was on screen.
+@MainActor
+func librarySearchField(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+    // The workspace (iPad full width): the sidebar's Search button opens the search page and its field.
+    let workspaceButton = app.buttons["librarySearchButton"]
+    if workspaceButton.appears(timeout: 3) {
+        workspaceButton.tap()
+        let workspaceField = app.textFields["librarySearchField"]
+        if workspaceField.appears(timeout: 5) { return workspaceField }
+    }
+    let field = app.searchFields.firstMatch
+    if field.appears(timeout: 5) { return field }
+    let button = app.button(where: "label ==[c] 'Search' OR identifier ==[c] 'Search'")
+    if button.appears(timeout: 3) {
+        button.tap()
+        if field.appears(timeout: 5) { return field }
+    }
+    print("[ui] no library search field; element tree:\n\(app.debugDescription)")
+    XCTFail("No library search field", file: file, line: line)
+    return field
+}
+
+/// Back to the library home (sidebar row, or the tab row's Library button while the sidebar is tucked away).
+/// Waits, because the sidebar may be switching between the two as a notebook opens.
+@MainActor
+func tapHome(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+    // The workspace's Library button, or the iPhone layout's back button in a narrow window.
+    let home = app.buttons.matching(NSPredicate(format: "identifier IN %@", ["libraryHomeButton", "backToLibraryButton"]))
+    XCTAssertTrue(home.firstMatch.appears(timeout: 15), "no Library button", file: file, line: line)
+    // While the sidebar slides away there are two: its own, leaving, and the editor's. A tap on the leaving one misses.
+    let deadline = Date.now + 5
+    while home.count > 1, Date.now < deadline {}
+    home.firstMatch.tap()
+    // Let the editor leave before the caller taps the library (a tap mid-transition can miss). Not asserted: a
+    // split or a narrow window may keep a page on screen.
+    _ = app.pageCanvas.waitForNonExistence(timeout: 5)
+}
+
+/// Opens the workspace tools row's "More tools" menu; the iPhone layout's toolbar shows those buttons directly.
+@MainActor func moreTools(_ app: XCUIApplication) {
+    let menu = app.buttons["accessoriesMenu"]
+    if menu.exists { menu.tap() }
+}
+
+/// Scrolls the open "…" menu until `item` can be tapped: the workspace's popover, or the iPhone layout's menu.
+@MainActor func revealDocumentItem(_ item: XCUIElement, _ app: XCUIApplication) {
+    func shown() -> Bool { item.exists && item.isHittable }
+    if shown() { return }   // already on screen: skip the menu wait (≥ 1 s each)
+    // The "…" popover, the options of the library's "+", or the plain list of narrow windows.
+    let menu = app.descendants(matching: .any)
+        .matching(NSPredicate(format: "identifier IN %@", ["documentMoreMenu", "newMenu", "menuPanel"])).firstMatch
+    _ = menu.appears(timeout: 2)
+    for _ in 0..<15 where !shown() {
+        if menu.exists {
+            let frame = menu.frame
+            let start = app.point(0, 0).withOffset(CGVector(dx: frame.midX, dy: frame.minY + frame.height * 0.8))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -frame.height * 0.55)),
+                        withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
+    }
+    XCTAssertTrue(item.appears(timeout: 5) && item.isHittable, "Missing menu item \(item)")
+}
+
+@MainActor func retapTool(_ id: String, _ app: XCUIApplication) {
+    let frame = app.buttons[id].frame
+    app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
+}
+
+@MainActor func zoomStep(_ label: String, _ app: XCUIApplication) {
+    tapMoreItem("zoomMenu", app)
+    app.buttons[label].firstMatch.waitAndTap()
+    dismissDocumentMenu(app)
+}
+
+@MainActor func dismissDocumentMenu(_ app: XCUIApplication) {
+    let menu = app.element("documentMoreMenu")
+    if menu.exists {
+        retapTool("toolPen", app)
+        XCTAssertTrue(menu.waitForNonExistence(timeout: 5))
+    }
+}
+
+/// Taps an item of the editor's "…" menu (V3.5: Add Page and Draw with Finger live there on iPad).
+@MainActor func tapMoreItem(_ id: String, _ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+    app.buttons["editorMoreButton"].firstMatch.tap()
+    let item = app.buttons[id]
+    revealDocumentItem(item, app)
+    // SwiftUI exposes the submenu row and its narrower, interactive label separately.
+    let label = item.buttons.firstMatch
+    if label.exists { label.tap() } else { item.tap() }
+}
+
+/// Opens the export sheet from the "…" menu.
+@MainActor func openExportSheet(_ app: XCUIApplication) {
+    tapMoreItem("exportMenuButton", app)
+    XCTAssertTrue(app.element("exportSheet").appears(timeout: 5))
+}
+
+/// Taps an item of the document title menu (V3.5: Find in Document lives there).
+@MainActor func tapTitleMenuItem(_ id: String, _ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+    // With two or more documents open the tabs replace the title; the active tab's chevron opens the same menu.
+    let title = app.buttons["documentTitleMenu"]
+    if title.exists { title.tap() }
+    else { app.button(where: "identifier BEGINSWITH 'documentTab_' AND isSelected == true").tap() }
+    app.buttons[id].waitAndTap("no \(id) in the title menu", file: file, line: line)
+}
+
+/// Opens Find in Document from the title menu and types `text`. Returns the find field.
+@MainActor @discardableResult func openFind(_ app: XCUIApplication, typing text: String) -> XCUIElement {
+    tapTitleMenuItem("notebookSearchButton", app)
+    let field = app.textFields["findField"]
+    field.enter(text)
+    return field
+}
+
+/// Whether Draw with Finger is on, read from the "…" menu's toggle (the menu closes again).
+@MainActor func fingerDrawingIsOn(_ app: XCUIApplication) -> Bool {
+    app.buttons["editorMoreButton"].firstMatch.tap()
+    let toggle = app.switches["fingerDrawingButton"].firstMatch
+    revealDocumentItem(toggle, app)
+    let value = toggle.value as? String
+    XCTAssertTrue(["0", "1"].contains(value ?? ""))
+    dismissDocumentMenu(app)
+    return value == "1"
+}
+
+/// Selects the lasso with its Rectangle shape and closes the pop-up again.
+@MainActor func chooseRectangleLasso(_ app: XCUIApplication) {
+    let lasso = app.buttons["toolLasso"]
+    if !lasso.isSelected { lasso.tap() }
+    lasso.tap()
+    let rectangle = app.buttons["lassoRectangle"]
+    let choice = app.buttons.matching(NSPredicate(format: "identifier IN {'lassoFreehand', 'lassoRectangle'}")).firstMatch
+    XCTAssertTrue(choice.appears(timeout: 5), "lasso options")
+    // At accessibility text sizes a segmented control is a menu that shows only the choice in use (`MSegmented`).
+    if !rectangle.exists { choice.tap() }
+    XCTAssertTrue(rectangle.appears(timeout: 5), "Rectangle in the lasso options")
+    rectangle.tap()
+    retapTool("toolLasso", app)
+    // A drag that starts while the pop-up is still closing only dismisses it.
+    XCTAssertTrue(rectangle.waitForNonExistence(timeout: 5))
+}

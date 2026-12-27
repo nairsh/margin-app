@@ -1,0 +1,352 @@
+import MarginCloud
+import MarginCore
+import SwiftUI
+
+/// The V3.5 sidebar. iPad (Figma R2 `136:19535`, 3.5-3b): sidebar toggle and New, the search field, then Home,
+/// Recents, Favorites, the folder tree, tags, smart folders and Recently Deleted in one scrolling list, and a fixed
+/// footer with Settings (and a sync problem, when there is one). Mac (M1 `140:6399`): the same list at 28 pt on the window's sidebar
+/// material, the toggle at the end of the title-bar row beside the traffic lights, Recently Deleted pinned at the
+/// bottom and Settings in the app menu (⌘,).
+extension LibraryView {
+    private var showsSidebarCounts: Bool {
+        #if os(iOS)
+        showSidebarCounts
+        #else
+        true
+        #endif
+    }
+
+    private var isMac: Bool { MPlatformMetrics.current.isMac }
+
+    var librarySidebarWidth: CGFloat {
+        guard !isMac else { return MPlatformMetrics.current.sidebarWidth }
+        let width = CGFloat(typeMetrics.sidebarWidth)
+        return workspaceSize == .compact ? min(width, 360) : width
+    }
+
+    private var usesAccessibleSidebar: Bool { !isMac && typeMetrics.usesListLayout }
+    private var sidebarGlyphSize: CGFloat {
+        isMac ? 13 : usesAccessibleSidebar ? CGFloat(typeMetrics.sidebarIconSize) - 4 : 15
+    }
+
+    var v35Sidebar: some View {
+        VStack(alignment: .leading, spacing: isMac ? 6 : 2) {
+            HStack(spacing: 0) {
+                #if os(macOS)
+                Color.clear.frame(width: 70, height: 1)   // the traffic lights
+                Spacer(minLength: 0)
+                // Interim: New stays here until the frame M3 library header (phase 4) carries "+ New".
+                customizeSidebarButton
+                v35NewMenu
+                MToolButton(symbol: "sidebar.left", label: "Hide sidebar", action: toggleSidebar)
+                    .accessibilityIdentifier("toggleSidebarButton")
+                #else
+                Color.clear.frame(width: windowButtons, height: 1)
+                MToolButton(symbol: "sidebar.left", label: "Hide sidebar", action: toggleSidebar)
+                    .accessibilityIdentifier("toggleSidebarButton")
+                Spacer(minLength: 0)
+                if usesAccessibleSidebar && !search.active && session.editor == nil {
+                    MToolButton(symbol: "magnifyingglass", label: "Search all notes", action: startSearch)
+                        .accessibilityIdentifier("librarySearchButton")
+                }
+                v35NewMenu
+                #endif
+            }
+            #if os(macOS)
+            .frame(height: 38)
+            .background { Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture()) }
+            #endif
+            if search.active && session.editor == nil {
+                librarySearchField
+            } else if !usesAccessibleSidebar {
+                v35SearchButton
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: usesAccessibleSidebar ? 2 : 0) {
+                    v35Place(.home).accessibilityIdentifier("libraryHomeButton")
+                    let layout = SidebarLayout(sidebarLayout)
+                    ForEach(layout.shown) { item in
+                        if !(isMac && item == .trash) { sidebarItem(item) }   // pinned at the bottom on the Mac
+                    }
+                    if !layout.more.isEmpty {
+                        MSidebarRow(title: "More", expanded: isOpen("more"), trailingChevron: true, action: { isOpen("more").wrappedValue.toggle() }) {
+                            Image(systemName: "ellipsis").font(.system(size: sidebarGlyphSize)).foregroundStyle(DS.token.textPrimary)
+                        }
+                        .accessibilityIdentifier("sidebarMore")
+                        if isOpen("more").wrappedValue { ForEach(layout.more) { sidebarItem($0) } }
+                    }
+                }
+                .padding(.bottom, 12)
+                .animation(DS.motion.quick, value: expandedFolders)
+                .animation(DS.motion.quick, value: sidebarOpen)
+            }
+            .scrollIndicators(isMac ? .never : .automatic)
+            #if os(macOS)
+            if SidebarLayout(sidebarLayout).enabled.contains(.trash) { v35Place(.trash).accessibilityIdentifier("sidebarTrash") }
+            v35SyncRow
+            #else
+            v35Footer
+            #endif
+        }
+        #if os(macOS)
+        .padding(.horizontal, 10).padding(.bottom, 10)
+        .background { DSSidebarBackground().ignoresSafeArea() }
+        .overlay(alignment: .trailing) { DS.token.borderSeparator.frame(width: 1).ignoresSafeArea() }
+        #else
+        .padding(.horizontal, usesAccessibleSidebar ? 10 : 12)
+        .padding(.top, usesAccessibleSidebar ? 12 : 6).padding(.bottom, 4)   // the footer sits on the safe area (THE-142)
+        .background(DS.token.surfaceSidebar.ignoresSafeArea())
+        .overlay(alignment: .trailing) { DS.token.borderSubtle.frame(width: 1).ignoresSafeArea() }
+        #endif
+        .accessibilityElement(children: .contain).accessibilityIdentifier("workspaceSidebar")
+    }
+
+    // MARK: The person's own layout (THE-138)
+
+    /// Whether a row is shown open; remembered.
+    private func isOpen(_ name: String) -> Binding<Bool> {
+        let open = sidebarOpen.split(separator: ",").map(String.init)
+        return Binding(get: { open.contains(name) }, set: { sidebarOpen = ($0 ? open + [name] : open.filter { $0 != name }).joined(separator: ",") })
+    }
+
+    private var customizeSidebarButton: some View {
+        MToolButton(symbol: "slider.horizontal.3", label: "Customize Sidebar") { customizingSidebar = true }
+            .accessibilityIdentifier("customizeSidebarButton")
+            .popover(isPresented: $customizingSidebar) {
+                let layout = SidebarLayout(sidebarLayout)
+                ToggleListPopover(title: "Customize Sidebar", message: "Show, hide and reorder. What you hide moves under More.",
+                                  order: layout.order, enabled: layout.enabled, name: \.title,
+                                  identifier: "customizeSidebarPopover", itemIdentifier: "sidebarItem") { sidebarLayout = ToggleList.encode($0, enabled: $1) }
+            }
+    }
+
+    @ViewBuilder private func sidebarItem(_ item: SidebarItem) -> some View {
+        switch item {
+        case .recents: inlineDocuments(.recents, .recents, name: "recents", identifier: "sidebarRecents")
+        case .favorites: inlineDocuments(.favorites, .favorites, name: "favorites", identifier: "sidebarFavorites")
+        case .folders:
+            let folders = session.library.childFoldersByName(of: nil)
+            folderSectionHeader
+            ForEach(folders) { folder in v35FolderTree(folder, level: 0) }
+            if folders.isEmpty {
+                MSidebarRow(title: "New Folder", action: { newFolderAction(parent: nil) }) {
+                    Image(systemName: "folder.badge.plus").font(.system(size: isMac ? 12 : 14)).foregroundStyle(DS.token.textSecondary)
+                }
+                .accessibilityIdentifier("sidebarNewFolder")
+            }
+        case .tags:
+            if !session.library.tags.isEmpty {
+                tagSectionHeader
+                ForEach(sortedTags) { tag in v35Tag(tag) }
+            }
+        case .smartFolders:
+            if !session.library.smartFolders.isEmpty {
+                MSidebarSection(title: "Smart Folders")
+                ForEach(session.library.smartFolders) { folder in v35Smart(folder) }
+            }
+        case .trash:
+            v35Place(.trash).accessibilityIdentifier("sidebarTrash").padding(.top, isMac ? 0 : 2)
+        }
+    }
+
+    /// Recents or Favorites: the row opens its page, the chevron shows the first documents right here.
+    @ViewBuilder private func inlineDocuments(_ target: LibraryRoute, _ scope: LibraryScope, name: String, identifier: String) -> some View {
+        let documents = lists.notebooks(scope, in: session.library, sort: LibrarySort(stored: sort), newestFirst: newestFirst)
+        let open = isOpen(name)
+        MSidebarRow(title: target.title(in: session.library), selected: isCurrent(target), expanded: documents.isEmpty ? nil : open, trailingChevron: true,
+                    action: { select(target) }) {
+            Image(systemName: target.symbol).font(.system(size: sidebarGlyphSize)).foregroundStyle(DS.token.textPrimary)
+        }
+        .accessibilityIdentifier(identifier)
+        if open.wrappedValue {
+            ForEach(documents.prefix(5)) { document in
+                MSidebarRow(title: document.title, selected: session.editor?.document.notebook.id == document.id, level: 1,
+                            action: { session.openFromLibrary(document.id) }) {
+                    MDocIcon(pdf: document.hasPDF, size: isMac ? 13 : 15).foregroundStyle(DS.token.textSecondary)
+                }
+                .contextMenu { notebookMenu(document) }
+                .accessibilityIdentifier("sidebar_\(name)_\(document.title)")
+            }
+        }
+    }
+
+    /// The + at the top: every way to add something (`CommandMenus.new`).
+    private var v35NewMenu: some View { NewButton(iconOnly: true, press: pressNew).accessibilityIdentifier("newButton") }
+
+    /// Figma SearchField (sidebar): looks like the field and starts library search, which has the real field.
+    private var v35SearchButton: some View {
+        Button(action: startSearch) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").font(.system(size: isMac ? 12 : 15, weight: .medium))
+                    .foregroundStyle(DS.token.textSecondary).frame(width: isMac ? 14 : 18, height: isMac ? 14 : 18)
+                Text("Search").mText(isMac ? .macBody : .callout).foregroundStyle(DS.token.textTertiary)
+                Spacer(minLength: 0)
+                if HardwareKeyboard.shared.attached { Text("⌘K").mText(isMac ? .macCaption : .caption).foregroundStyle(DS.token.textTertiary) }
+            }
+            .padding(.horizontal, isMac ? 8 : 10).frame(height: isMac ? 30 : 38)
+            .background(isMac ? DS.token.controlHover : DS.token.surfaceRaised, in: RoundedRectangle(cornerRadius: isMac ? 8 : 10))
+            .contentShape(RoundedRectangle(cornerRadius: isMac ? 8 : 10))
+        }
+        .buttonStyle(MPressStyle())
+        .accessibilityLabel("Search all notes").accessibilityIdentifier("librarySearchButton")
+    }
+
+    private func isCurrent(_ target: LibraryRoute) -> Bool { location == target && session.editor == nil && !search.active }
+
+    private func v35Place(_ target: LibraryRoute) -> some View {
+        MSidebarRow(title: target.title(in: session.library), selected: isCurrent(target), action: { select(target) }) {
+            Image(systemName: target.symbol).font(.system(size: sidebarGlyphSize)).foregroundStyle(DS.token.textPrimary)
+        }
+    }
+
+    /// A folder row and, when expanded, its subfolders indented 14 pt per level.
+    private func v35FolderTree(_ folder: Folder, level: Int) -> AnyView {
+        let children = session.library.childFoldersByName(of: folder.id)
+        let expanded = Binding(get: { expandedFolders.contains(folder.id) },
+                               set: { if $0 { expandedFolders.insert(folder.id) } else { expandedFolders.remove(folder.id) } })
+        let count = session.library.notebookCount(inFolder: folder.id)
+        return AnyView(VStack(spacing: 0) {
+            MSidebarRow(title: folder.name, count: showsSidebarCounts && count > 0 ? count : nil, selected: isCurrent(.folder(folder.id)), level: level,
+                        expanded: children.isEmpty ? nil : expanded, action: { select(.folder(folder.id)) }) {
+                MFolderGlyph(folder: folder, size: usesAccessibleSidebar ? sidebarGlyphSize : 15)
+            }
+            .folderDrop(folder, session: session)
+            .contextMenu { folderMenu(folder) }
+            .accessibilityIdentifier("sidebarFolder_\(folder.name)")
+            .accessibilityValue(FolderStyle.name(for: folder.symbol ?? ""))
+            if expanded.wrappedValue {
+                ForEach(children) { child in v35FolderTree(child, level: level + 1).transition(DS.motion.fade) }
+            }
+        })
+    }
+
+    /// The Folders heading is always there, with a + that makes a folder at the top level (THE-143).
+    private var folderSectionHeader: some View {
+        MSidebarSection(title: "Folders")
+            .overlay(alignment: .trailing) {
+                Button { newFolderAction(parent: nil) } label: {
+                    Image(systemName: "plus").font(.system(size: isMac ? 11 : 14, weight: .medium)).frame(minWidth: isMac ? 24 : 44, alignment: .trailing)
+                }
+                    .buttonStyle(TallLabelStyle()).foregroundStyle(DS.token.textSecondary)
+                    .padding(.trailing, isMac ? 8 : 10).padding(.top, 8)
+                    .help("New Folder").accessibilityLabel("New Folder").accessibilityIdentifier("sidebarAddFolder")
+            }
+    }
+
+    /// The Tags section header: long-press (or right-click) for "Edit Tags…", the T1 editor opened on the
+    /// library's tags. The command's own button (`editTagsButton`, from the command map) sits at the trailing end.
+    private var tagSectionHeader: some View {
+        MSidebarSection(title: "Tags")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contextMenu {
+                CommandMenuContent(layout: CommandMenus.tagsSection, handlers: commandHandlers)
+            }
+            .overlay(alignment: .trailing) {
+                // On the header's line, ending where the counts below end.
+                CommandButton(id: .editTags, handlers: commandHandlers)
+                    .labelStyle(.titleOnly).buttonStyle(TallLabelStyle())
+                    .mText(isMac ? .macCaption : .footnote).foregroundStyle(DS.token.textSecondary)
+                    .padding(.trailing, isMac ? 8 : 10).padding(.top, 8)   // centred on the header's text: 10 above, 2 below
+            }
+    }
+
+    /// Sidebar tags in the editor's order (by name; `TagEditorLogic.ordered`), so the list does not jump when the
+    /// editor renames one.
+    private var sortedTags: [Tag] { TagEditorLogic.ordered(session.library.tags) }
+
+    private func v35Tag(_ tag: Tag) -> some View {
+        let target = LibraryRoute.tag(tag.id)
+        let count = session.library.notebookCount(withTag: tag.id)
+        return MSidebarRow(title: tag.name, count: showsSidebarCounts && count > 0 ? count : nil, selected: isCurrent(target), action: { select(target) }) {
+            MTagBadge(color: TagPalette.color(for: tag).swiftUIColor, content: .letter(tag.name), size: isMac ? 15 : 18)
+        }
+        .accessibilityIdentifier("sidebarTag_\(tag.name)")
+        .contextMenu {
+            CommandButton(id: .editTags, handlers: commandHandlers)
+            tagMenu(tag)
+        }
+    }
+
+    private func v35Smart(_ folder: SmartFolder) -> some View {
+        let target = LibraryRoute.smart(folder.id)
+        return MSidebarRow(title: folder.name, selected: isCurrent(target), action: { select(target) }) {
+            Image(systemName: "folder.badge.gearshape").font(.system(size: isMac ? 12 : 14)).foregroundStyle(DS.token.textPrimary)
+        }
+        .accessibilityIdentifier("sidebarSmart_\(folder.name)")
+        .contextMenu { smartFolderMenu(folder) }
+    }
+
+    /// A sync problem, offline, or a recovered notebook: one row that opens the sync menu. Nothing otherwise, on both
+    /// platforms (frame M1 has no footer; on iPad the owner removed the always-on status, 23 Dec 2026).
+    @ViewBuilder private var v35SyncRow: some View {
+        let status = session.shared.syncStatus()
+        let recovered = !session.shared.visibleRecoveryNotices.isEmpty
+        if status.needsAttention || recovered {
+            Button { syncMenu = .footer } label: {
+                HStack(spacing: isMac ? 6 : 8) {
+                    Image(systemName: status.needsAttention ? status.footerSymbol : "arrow.uturn.backward.circle")
+                        .font(.system(size: isMac ? 12 : 15)).frame(width: isMac ? 16 : 18, height: isMac ? 16 : 18)
+                    Text(status.needsAttention ? status.footerMessage : "Recovered notebook")
+                        .mText(isMac ? .macBody : .footnote).lineLimit(isMac ? 1 : nil)   // B4b: nothing is cut
+                        .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: !isMac)
+                    if recovered { Circle().fill(DS.token.accentRed).frame(width: 7, height: 7) }
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(status.isError ? DS.token.accentRed : DS.token.textSecondary)
+                .padding(.leading, isMac ? 6 : 8).frame(minHeight: isMac ? 28 : 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(status.needsAttention ? status.message : "Recovered notebook").accessibilityIdentifier("libraryProfileButton")
+        }
+    }
+
+    #if os(iOS)
+    /// Figma V3.5/SidebarFooter `146:166617`, without its always-on sync status: the sync row when it has something to
+    /// say, then Settings, which stays in the same place.
+    private var v35Footer: some View {
+        VStack(spacing: 2) {
+            v35SyncRow
+            MSidebarRow(title: "Settings", selected: sheet?.id == "settings", action: { sheet = .settings }) {
+                Image(systemName: "gearshape").font(.system(size: sidebarGlyphSize)).foregroundStyle(DS.token.textPrimary)
+            }
+            .accessibilityIdentifier("settingsButton")
+            .overlay(alignment: .trailing) { customizeSidebarButton }
+        }
+        .padding(.top, 8)
+        .overlay(alignment: .top) { DS.token.borderSeparator.frame(height: 1) }
+    }
+    #endif
+}
+
+extension SyncStatus {
+    /// Figma SidebarFooter copy: the situation only.
+    var footerMessage: String {
+        switch self {
+        case .synced: SyncCopyTable.synced
+        case .syncing: SyncCopyTable.syncing
+        case .offline: SyncCopyTable.offline
+        case .off: SyncCopyTable.offMessage
+        case .error(.quotaExceeded): SyncCopyTable.iCloudFull
+        case .error: SyncCopyTable.syncProblem
+        }
+    }
+
+    /// cloud-check synced, sync syncing, cloud-off offline, alert error.
+    var footerSymbol: String {
+        switch self {
+        case .synced: "checkmark.icloud"
+        case .syncing: "arrow.triangle.2.circlepath"
+        case .offline, .off: "icloud.slash"
+        case .error: "exclamationmark.triangle"
+        }
+    }
+}
+
+/// A line of text with a full-size tap area; as an overlay it moves nothing.
+private struct TallLabelStyle: ButtonStyle {
+    @Environment(\.mMetrics) private var metrics
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.72 : 1)
+            .frame(minHeight: metrics.hitTarget).contentShape(Rectangle())
+    }
+}

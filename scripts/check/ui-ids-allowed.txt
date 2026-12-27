@@ -1,0 +1,8 @@
+# Ids the UI tests name that are not written out in App/. One per line, `*` = anything, then "# reason".
+lassoAction_*           # built from a prefix variable: MEditMenu(identifierPrefix: "lassoAction")
+sidebarItem_*           # built from a variable: ToggleListPopover(itemIdentifier: "sidebarItem")
+assistantUndo           # the system keyboard's own button
+assistantRedo           # the system keyboard's own button
+deleteNowButton_*       # the test asserts that this control does not exist
+emptyTrashButton        # the test asserts that this control does not exist
+layoutContinuous        # the test asserts that this control does not exist

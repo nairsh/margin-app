@@ -1,0 +1,14 @@
+# Smoke set: the main journeys (first launch, create, draw, pages, search, export, settings, tabs, pen, folders,
+# document menu) in ~5 minutes. scripts/ui-affected.sh --smoke runs it; any change to shared app
+# code (design system, app entry, test helpers) runs it too. One Class/test per line.
+AccessibilitySizesUITests/testLandscapeFirstLaunch
+EditorBasicsUITests/testCreateDrawUndoRedoAndReturnToLibrary
+NewDocumentUITests/testCreateWithTemplateAndSize
+PageNavigatorUITests/testStripAllPagesReorderDuplicateDeleteAndUndo
+SearchPaletteUITests/testLibrarySearchOpensTheMatchingPage
+ExportSheetUITests/testCurrentPagePDFFromTheDocumentMenu
+SettingsEmptyStateUITests/testSettingsSheetChangesThemeAndCloses
+DocumentTabsUITests/testTabsSwitchCloseReorderAndRestoreAcrossLaunch
+ToolPopoverUITests/testPenPopoverColourWidthPresetsAndPressure
+FoldersUITests/testCreateColouredFolderMoveNotebookAndOpenIt
+DocumentMenuUITests/testDocumentMoreMenuHeaderGroupsAndZoomSegment

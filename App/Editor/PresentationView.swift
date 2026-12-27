@@ -1,0 +1,216 @@
+import MarginCore
+import Observation
+import SwiftUI
+
+@MainActor @Observable
+final class PresentationState {
+    var editor: EditorState?
+    var pageID: UUID?
+    var laser = true
+    var samples: [LaserTrail.Sample] = []
+    var externalConnected = false
+    /// UI tests lengthen it (MarginLaserFade) so a screenshot can catch the trail.
+    let fade: TimeInterval = {
+        TestHooks.current.laserFade > 0 ? TestHooks.current.laserFade : LaserTrail.defaultFade
+    }()
+    private var clearTask: Task<Void, Never>?
+    var pages: [PageInfo] { editor?.document.notebook.pages ?? [] }
+    var index: Int { pages.firstIndex { $0.id == pageID } ?? 0 }
+    var page: PageInfo? { pages.first { $0.id == pageID } ?? pages.first }
+    func start(editor: EditorState, pageID: UUID?) {
+        self.editor = editor
+        self.pageID = pageID ?? editor.document.notebook.pages.first?.id
+        samples = []
+        #if os(iOS)
+        ExternalDisplaySceneDelegate.refresh()
+        #endif
+    }
+    func stop() {
+        clearTask?.cancel(); samples = []; editor = nil; pageID = nil
+        #if os(iOS)
+        ExternalDisplaySceneDelegate.refresh()
+        #endif
+    }
+    func move(_ delta: Int) {
+        guard !pages.isEmpty else { return }
+        pageID = pages[min(max(0, index + delta), pages.count - 1)].id
+        samples = []
+    }
+    /// Normalised page coordinates let the external display use a different resolution.
+    func point(_ location: CGPoint, size: CGSize) {
+        guard laser, size.width > 0, size.height > 0 else { return }
+        let now = Date.timeIntervalSinceReferenceDate
+        samples.removeAll { now - $0.time >= fade }
+        samples.append(.init(point: CGPoint(x: location.x / size.width, y: location.y / size.height), time: now))
+        if samples.count > 512 { samples.removeFirst(samples.count - 512) }
+        clearTask?.cancel()
+        clearTask = Task { [weak self] in
+            guard let fade = self?.fade else { return }
+            do { try await Task.sleep(for: .seconds(fade)) } catch { return }
+            self?.samples = []
+        }
+    }
+}
+
+struct PresentationView: View {
+    @Bindable var state: PresentationState
+    let controls: Bool
+    var finish: () -> Void = {}
+    @State private var showControls = true
+    @Environment(\.mPhoneLayout) private var compact
+    @Environment(\.mWindowButtons) private var windowButtons
+    #if os(macOS)
+    @Environment(\.dismissWindow) private var dismissWindow
+    #endif
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            if let page = state.page, let editor = state.editor {
+                GeometryReader { geometry in
+                    let scale = min(geometry.size.width / page.size.width, geometry.size.height / page.size.height)
+                    let size = CGSize(width: page.size.width * scale, height: page.size.height * scale)
+                    pageWithLaser(page, editor)
+                    .frame(width: size.width, height: size.height)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                        if controls { state.point(value.location, size: size) }
+                    })
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityElement()
+                    .accessibilityLabel("Page \(state.index + 1) of \(state.pages.count)")
+                    .accessibilityAction(named: "Next page") { state.move(1) }
+                    .accessibilityAction(named: "Previous page") { state.move(-1) }
+                    .accessibilityIdentifier("presentationPage")
+                    .accessibilityValue(TestHooks.current.debugValues ? (state.samples.isEmpty ? "Laser faded" : "Laser visible") : "")
+                }
+            } else {
+                Text("Choose Present in a notebook to begin.").foregroundStyle(.white)
+            }
+            if controls {
+                VStack {
+                    if showControls {
+                        HStack {
+                            Button { done() } label: { Label("Done", systemImage: "xmark").tapTarget() }.accessibilityIdentifier("endPresentationButton")
+                            Spacer()
+                            if state.externalConnected {
+                                if compact { Image(systemName: "display.2").accessibilityLabel("Presenting on external display") }
+                                else { Label("Presenting on external display", systemImage: "display.2") }
+                            }
+                            Button { state.laser.toggle() } label: { Label("Laser", systemImage: "laser.burst").tapTarget() }
+                                .accessibilityValue(state.laser ? "On" : "Off").accessibilityIdentifier("presentationLaserButton")
+                            Button { showControls = false } label: { Image(systemName: "eye.slash").tapTarget() }.accessibilityLabel("Hide presentation controls")
+                        }.padding(.leading, windowButtons).padding(.horizontal, 14).padding(.vertical, 4).background(Color.black.opacity(0.75))
+                    }
+                    Spacer()
+                    HStack(spacing: 20) {
+                        if showControls {
+                            Button { state.move(-1) } label: { Image(systemName: "chevron.left").tapTarget() }.disabled(state.index == 0).accessibilityLabel("Previous page")
+                            Text("Page \(state.index + 1) of \(state.pages.count)").monospacedDigit().accessibilityIdentifier("presentationPageLabel")
+                            Button { state.move(1) } label: { Image(systemName: "chevron.right").tapTarget() }.disabled(state.index + 1 >= state.pages.count).accessibilityLabel("Next page").accessibilityIdentifier("presentationNextButton")
+                        } else {
+                            // Away from the screen edges, where a tap can reach the system instead.
+                            Button { showControls = true } label: { Image(systemName: "eye").tapTarget() }.accessibilityLabel("Show presentation controls")
+                        }
+                    }.padding(.horizontal, 14).padding(.vertical, 4).background(.black.opacity(showControls ? 0.75 : 0.55), in: Capsule()).padding(16)
+                        .frame(maxWidth: .infinity, alignment: showControls ? .center : .trailing)
+                }.foregroundStyle(.white).buttonStyle(.plain)
+                // Keys (and clickers, which send arrows) keep working with the controls hidden.
+                // Hidden or zero-size buttons lose their shortcuts, so these are 1 pt and nearly transparent.
+                HStack(spacing: 0) {
+                    Button("End presentation") { done() }.keyboardShortcut(.escape, modifiers: [])
+                    Button("Previous page") { state.move(-1) }.keyboardShortcut(.leftArrow, modifiers: [])
+                    Button("Next page") { state.move(1) }.keyboardShortcut(.rightArrow, modifiers: [])
+                }.buttonStyle(.plain).frame(width: 1, height: 1).clipped().opacity(0.01)
+                .allowsHitTesting(false).accessibilityHidden(true)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+        }
+        // Always drawn on black: dark text styles keep "Loading preview…" readable in light mode too.
+        .environment(\.colorScheme, .dark)
+        #if os(iOS)
+        .statusBarHidden().persistentSystemOverlays(.hidden)
+        #endif
+        .onDisappear { if controls { state.stop() } }
+        // Arrow keys, a clicker or the Next button: say which page is showing.
+        .onChange(of: state.pageID) { _, id in
+            if controls, id != nil { AccessibilityNotification.Announcement("Page \(state.index + 1) of \(state.pages.count)").post() }
+        }
+    }
+    /// Split out of `body`: one expression was too slow for the type checker.
+    private func pageWithLaser(_ page: PageInfo, _ editor: EditorState) -> some View {
+        ZStack {
+            ReadOnlyPage(page: page, document: editor.document).id(page.id)
+                .allowsHitTesting(false)
+            TimelineView(.animation(minimumInterval: 1.0 / 30, paused: state.samples.isEmpty)) { timeline in
+                Canvas { context, canvasSize in
+                    let points = LaserTrail.visible(state.samples, at: timeline.date.timeIntervalSinceReferenceDate, fade: state.fade)
+                    for sample in points {
+                        let position = CGPoint(x: sample.point.x * canvasSize.width, y: sample.point.y * canvasSize.height)
+                        context.fill(Path(ellipseIn: CGRect(x: position.x - 5, y: position.y - 5, width: 10, height: 10)), with: .color(.red.opacity(sample.alpha)))
+                        context.fill(Path(ellipseIn: CGRect(x: position.x - 2, y: position.y - 2, width: 4, height: 4)), with: .color(.white.opacity(sample.alpha)))
+                    }
+                }
+            }.allowsHitTesting(false)
+        }
+    }
+    private func done() {
+        finish()
+        #if os(macOS)
+        state.stop(); dismissWindow(id: "presentation")
+        #endif
+    }
+}
+
+#if os(iOS)
+import UIKit
+
+/// UIKit supplies a noninteractive secondary scene when an external screen connects. It gets a window only
+/// while a presentation runs; with no window the system mirrors the device as usual.
+final class ExternalDisplaySceneDelegate: UIResponder, UIWindowSceneDelegate {
+    static weak var presentation: PresentationState?
+    private static weak var connected: ExternalDisplaySceneDelegate?
+    private weak var scene: UIWindowScene?
+    var window: UIWindow?
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        guard let scene = scene as? UIWindowScene else { return }
+        self.scene = scene
+        Self.connected = self
+        update()
+    }
+    func sceneDidDisconnect(_ scene: UIScene) {
+        window = nil; self.scene = nil
+        Self.presentation?.externalConnected = false
+    }
+    /// Presentation start and stop: attach or drop the external window.
+    static func refresh() { connected?.update() }
+    // ponytail: mirroring returning after stop() drops the window is unverified on a real display; check before shipping.
+    private func update() {
+        guard let state = Self.presentation else { return }
+        let presenting = state.editor != nil && scene != nil
+        state.externalConnected = presenting
+        if presenting, window == nil, let scene {
+            let window = UIWindow(windowScene: scene)
+            window.rootViewController = UIHostingController(rootView: PresentationView(state: state, controls: false))
+            window.isHidden = false
+            self.window = window
+        } else if !presenting {
+            window?.isHidden = true
+            window = nil
+        }
+    }
+}
+#else
+import AppKit
+
+struct PresentationFullScreenWindow: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { FullScreenView() }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+    private final class FullScreenView: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window, !window.styleMask.contains(.fullScreen) else { return }
+            Task { @MainActor [weak window] in window?.toggleFullScreen(nil) }
+        }
+    }
+}
+#endif

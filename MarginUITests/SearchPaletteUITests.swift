@@ -1,0 +1,55 @@
+import XCTest
+
+/// R4 library search and the M9 ⌘K Quick Open palette (V3.5 phase 4c).
+@MainActor
+final class SearchPaletteUITests: XCTestCase {
+    private func launch() -> XCUIApplication {
+        // Pages 2 and 3 of the demo notebook get typed text ("Cell walls…" on page 3).
+        let app = launchApp(Seed.demoNoPages + ["-MarginAIFixture", "YES"], canvasTimeout: nil)
+        XCTAssertTrue(app.buttons["libraryHomeButton"].appears(timeout: 10))
+        tapHome(app)
+        return app
+    }
+
+    func testLibrarySearchOpensTheMatchingPage() {
+        let app = launch()
+        let search = librarySearchField(app)
+        search.enter("walls")
+        XCTAssertTrue(app.staticTexts["searchResultsTitle"].appears(timeout: 10))
+        let result = app.button(where: "identifier == 'librarySearchResult' AND label CONTAINS 'Page 3'")
+        XCTAssertTrue(result.appears(timeout: 30), app.debugDescription)
+        shot("R4 search results", app)
+        result.tap()
+        XCTAssertTrue(wait("label CONTAINS 'Page 3 of'", app.staticTexts["currentPageLabel"]))
+
+        // The query is remembered as a recent search.
+        tapHome(app)
+        let again = librarySearchField(app)
+        XCTAssertTrue(again.exists)
+        XCTAssertTrue(app.buttons["recentSearch"].firstMatch.appears(timeout: 5))
+        shot("R4 recent searches", app)
+    }
+
+    func testCommandKOpensPaletteFiltersAndReturnOpens() {
+        let app = launch()
+        app.typeKey("k", modifierFlags: .command)
+        let palette = app.textFields["quickOpenField"]
+        XCTAssertTrue(palette.appears(timeout: 5), "no palette")
+        let row = app.descendants(matching: .any).matching(identifier: "quickOpenDocument").firstMatch
+        XCTAssertTrue(row.appears(timeout: 5), "no recent documents\n\(app.debugDescription)")
+        palette.typeText("Welcome")
+        XCTAssertTrue(wait("label BEGINSWITH 'Welcome to Margin'", row), "not filtered: \(row.label)")
+        shot("M9 palette filtered", app)
+        palette.typeText("\n")
+        XCTAssertTrue(app.staticTexts["currentPageLabel"].appears(timeout: 10), "Return did not open")
+        XCTAssertTrue(wait("exists == false", palette), "palette still open")
+
+        // ⌘K works from the editor too; a tap outside closes it without acting. (Esc is wired up, but the simulator
+        // never delivers it to the focused field, so it is not checked here.)
+        app.typeKey("k", modifierFlags: .command)
+        XCTAssertTrue(palette.appears(timeout: 5), "no palette from the editor")
+        app.point(0.04, 0.5).tap()
+        XCTAssertTrue(wait("exists == false", palette), "a tap outside did not close it")
+        XCTAssertTrue(app.staticTexts["currentPageLabel"].exists)
+    }
+}
