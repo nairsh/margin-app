@@ -76,7 +76,7 @@ final class DocumentMenuUITests: XCTestCase {
         XCTAssertTrue(menu.appears(timeout: 5))
         app.popovers.buttons["Fit width"].firstMatch.tap()
         XCTAssertTrue(wait("exists == false", menu))
-        XCTAssertTrue(waitFor { zoomValue.value as? String == "100%" || !zoomValue.exists }, "fit width returns to 100 %")
+        XCTAssertTrue(waitFor { !zoomValue.exists }, "fit width returns to 100 %")
     }
 
     /// THE-146: the title menu is the app's own menu, as the "…" one: a submenu opens in the same card, and a tap outside

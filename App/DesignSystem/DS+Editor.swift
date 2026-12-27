@@ -95,14 +95,17 @@ struct DSPageCapsule: View {
     let text: String
     let label: String
     let identifier: String
+    /// Shows the pages.
+    let action: () -> Void
     var body: some View {
         // A plain text element for VoiceOver: on macOS a label set by modifier stayed stale after the page changed.
         Text(text).font(DS.workspace.pill).monospacedDigit().foregroundStyle(DS.token.textPrimary)
             .padding(.horizontal, 10).frame(height: 22)
             .background(Capsule().fill(DS.token.surfacePaper))
             .overlay(Capsule().strokeBorder(DS.token.borderSubtle))
-            .allowsHitTesting(false)
-            .accessibilityRepresentation { Text(label).accessibilityIdentifier(identifier) }
+            .accessibilityRepresentation { Text(label).accessibilityIdentifier(identifier).accessibilityAction(named: "Show pages", action) }
+            .mHitOutset()
+            .onTapGesture(perform: action)
     }
 }
 

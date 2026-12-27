@@ -49,7 +49,19 @@ public struct DocumentFind: Equatable, Sendable {
     /// Index into `matches` of the current match; nil when there are none.
     public private(set) var index: Int?
 
+    /// The page the next results start on, when find opens on a match picked elsewhere (the library's search).
+    private var startPage: UUID?
+
     public init(query: String = "") { self.query = query }
+
+    /// Opens find for `query` with the match on `page` as the current one, once the results are in.
+    public mutating func open(_ query: String, startingOn page: UUID?) {
+        clearMatches()
+        self.query = query
+        scope = .all
+        startPage = page
+        isOpen = true
+    }
 
     /// The matches on one page, in reading order.
     public func matches(onPage page: UUID) -> [SearchHit] { matchesByPage[page] ?? [] }
@@ -57,9 +69,16 @@ public struct DocumentFind: Equatable, Sendable {
     /// Opens find. The caller runs the search for `query` again, which restores the highlights.
     public mutating func open() { isOpen = true }
 
+    /// The page to start on, once. For the find UIs that keep their own list of matches.
+    public mutating func takeStartPage() -> UUID? {
+        defer { startPage = nil }
+        return startPage
+    }
+
     /// Closes find: no matches and no highlights remain. The query and scope stay for the next open.
     public mutating func close() {
         isOpen = false
+        startPage = nil
         clearMatches()
     }
 
@@ -92,7 +111,9 @@ public struct DocumentFind: Equatable, Sendable {
         truncated = result.truncated
         guard next != occurrences else { return true }
         occurrences = next
-        setMatches(next.filter { scope.includes($0.source) }, keeping: nil)
+        let shown = next.filter { scope.includes($0.source) }
+        setMatches(shown, keeping: startPage.flatMap { page in shown.first { $0.pageID == page } })
+        if !shown.isEmpty { startPage = nil }
         return true
     }
 

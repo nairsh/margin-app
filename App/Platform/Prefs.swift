@@ -14,7 +14,6 @@ struct Pref<Value: Sendable>: Sendable {
 enum Prefs {
     // Settings
     static let theme = Pref("MarginTheme", AppTheme.system)
-    static let quickNewNotebook = Pref("MarginQuickNewNotebook", true)
     /// Unset = by device (`EditorState.storedDrawWithFinger`).
     static let drawWithFinger = Pref("MarginDrawWithFinger", false)
     #if os(iOS)

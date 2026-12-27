@@ -31,6 +31,15 @@ struct ScribbleEraseTests {
             return (x + rx * cos(angle), y + ry * sin(angle))
         }, seconds: seconds)
     }
+    /// Straight sweeps between two values of one axis (`even` first) while the other moves on by `step`.
+    /// Typed, one step per line: Xcode 26 gives up on type-checking the same as one expression.
+    private func sweeps(_ count: Int, across even: Double, _ odd: Double, from start: Double, step: Double) -> [(Double, Double)] {
+        (0...count).map { (i: Int) -> (Double, Double) in
+            let x: Double = i % 2 == 0 ? even : odd
+            let y: Double = start + step * Double(i)
+            return (x, y)
+        }
+    }
     /// "lot" at x 100...150, 20 pt high.
     private var word: [Stroke] {
         [stroke([(103, 100), (103, 120)]), circle(120, 112, 7, 7), stroke([(140, 102), (140, 120)]), stroke([(134, 108), (147, 108)])]
@@ -43,7 +52,7 @@ struct ScribbleEraseTests {
         let word = word, neighbour = stroke([(180, 100), (180, 120), (195, 120)]), below = stroke([(100, 150), (150, 150)])
         let ids = Set(word.map(\.id))
         #expect(erased(by: zigzag(96, 154, 92, 128, sweeps: 12), word + [neighbour, below]) == ids, "up and down along the word")
-        let sideways = stroke((0...9).map { ($0 % 2 == 0 ? 92 : 158, 97 + 3 * Double($0)) })
+        let sideways = stroke(sweeps(9, across: 92, 158, from: 97, step: 3))
         #expect(erased(by: sideways, word + [neighbour, below]) == ids, "from side to side")
     }
 
@@ -56,8 +65,8 @@ struct ScribbleEraseTests {
     /// Things drawn on a line on purpose.
     @Test func boldLinesWavesAndCircuitsKeepTheirLine() {
         let underline = stroke([(100, 130), (200, 130)]), bar = stroke([(100, 100), (100, 130)])
-        #expect(erased(by: stroke((0...8).map { ($0 % 2 == 0 ? 98 : 202, 129 + 0.3 * Double($0)) }), [underline]).isEmpty, "going over a line again")
-        #expect(erased(by: stroke((0...8).map { (99 + 0.3 * Double($0), $0 % 2 == 0 ? 98 : 132) }), [bar]).isEmpty)
+        #expect(erased(by: stroke(sweeps(8, across: 98, 202, from: 129, step: 0.3)), [underline]).isEmpty, "going over a line again")
+        #expect(erased(by: stroke(sweeps(8, across: 98, 132, from: 99, step: 0.3).map { ($0.1, $0.0) }), [bar]).isEmpty)
         let axis = stroke([(80, 110), (270, 110)])
         let wave = stroke((0...150).map { (i: Int) -> (Double, Double) in (100 + Double(i), 110 + 20 * sin(Double(i) * .pi / 15)) })
         #expect(erased(by: wave, [axis]).isEmpty, "a wave on its axis")
@@ -92,7 +101,7 @@ struct ScribbleEraseTests {
 
     @Test func circlingOrUnderliningAWordKeepsIt() {
         #expect(erased(by: circle(125, 110, 40, 20, turns: 4), word).isEmpty)
-        let underline = stroke((0...8).map { ($0 % 2 == 0 ? 98 : 152, 124 + Double($0) * 0.4) })
+        let underline = stroke(sweeps(8, across: 98, 152, from: 124, step: 0.4))
         #expect(erased(by: underline, word).isEmpty)
     }
 
@@ -103,7 +112,7 @@ struct ScribbleEraseTests {
         let label = stroke([(148, 125), (148, 135)])
         #expect(erased(by: zigzag(102, 198, 102, 158, sweeps: 24, seconds: 1.5), [frame, label]).isEmpty, "a small label in a shaded area")
         let hatching = zigzag(100, 200, 100, 160, sweeps: 24)
-        let across = stroke((0...16).map { ($0 % 2 == 0 ? 98 : 202, 98 + 4 * Double($0)) }, seconds: 1.5)
+        let across = stroke(sweeps(16, across: 98, 202, from: 98, step: 4), seconds: 1.5)
         #expect(erased(by: across, [hatching]).isEmpty, "cross-hatching")
         #expect(erased(by: zigzag(96, 154, 92, 128, sweeps: 12, seconds: 5), word).isEmpty, "careful shading")
         // Hatching in single lines is many strokes of one sweep.

@@ -57,6 +57,8 @@ struct PlatformCanvas {
     let drawWithFinger: Bool
     let activity: (Bool) -> Void
     let fitWidth: () -> Void
+    /// What a highlight with these points becomes on the text of this PDF page; nil when it doesn't follow text.
+    let textHighlight: (([StrokePoint]) -> [Stroke]?)?
     let finish: (FinishedStroke) -> Void
     let tapText: (CGPoint) -> Void
     /// iOS only (Mac clicks reach `finish`): a finger tap (page points) while finger drawing is off, when the canvas
@@ -130,6 +132,8 @@ extension PlatformCanvas: UIViewRepresentable {
     func makeUIView(context: Context) -> TouchCanvas { TouchCanvas() }
     func updateUIView(_ view: TouchCanvas, context: Context) { view.configure(self) }
     static func dismantleUIView(_ view: TouchCanvas, coordinator: ()) { view.releasePDF() }
+    /// Fingers draw when the user chose so, or when the tool places something with a tap.
+    fileprivate var fingersDraw: Bool { drawWithFinger || [.text, .sticky, .laser].contains(input.tool) }
 }
 
 final class TouchCanvas: UIView, UIGestureRecognizerDelegate {
@@ -147,6 +151,8 @@ final class TouchCanvas: UIView, UIGestureRecognizerDelegate {
             if activeTouch != nil { Self.canvasInUse = self; PagePlace.land(in: enclosingScrollView) } else if Self.canvasInUse === self { Self.canvasInUse = nil }
         }
     }
+    /// Two taps fit the page. Off while fingers write: two short strokes in a row are a "t" or an "i", not a double tap.
+    private let fit = UITapGestureRecognizer()
     private let fingerTap = UITapGestureRecognizer()
     /// Moves the tapped line while the Pencil goes on writing: only fingers, and only on the line (THE-150).
     private let fingerDrag = UIPanGestureRecognizer()
@@ -166,7 +172,7 @@ final class TouchCanvas: UIView, UIGestureRecognizerDelegate {
             UIAccessibilityCustomAction(name: "Next page") { [weak self] _ in self?.turn(1) ?? false },
             UIAccessibilityCustomAction(name: "Previous page") { [weak self] _ in self?.turn(-1) ?? false }
         ]
-        let fit = UITapGestureRecognizer(target: self, action: #selector(fitPage))
+        fit.addTarget(self, action: #selector(fitPage))
         fit.numberOfTapsRequired = 2
         fit.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
         fit.delaysTouchesBegan = false
@@ -219,9 +225,10 @@ final class TouchCanvas: UIView, UIGestureRecognizerDelegate {
         let prev = self.config
         self.config = config
         if prev == nil, let opening = config.opening { drawing.endOnFirstTile(opening, pdf: config.page.pdfBacking != nil) }
+        fit.isEnabled = !config.fingersDraw
         // Fingers that draw (or place text) reach `finish` already.
         fingerTap.isEnabled = !config.drawWithFinger && config.input.tool != .text
-        fingerDrag.isEnabled = !config.drawWithFinger && ![.text, .sticky, .laser].contains(config.input.tool)
+        fingerDrag.isEnabled = !config.fingersDraw
         if prev?.pageLabel != config.pageLabel { accessibilityLabel = config.pageLabel }
         let needsVisualUpdate = config.needsRedraw(after: prev)
         // Only the page under the VoiceOver cursor: UIKit hears of its new value. Any other is asked when the cursor gets there.
@@ -330,15 +337,13 @@ final class TouchCanvas: UIView, UIGestureRecognizerDelegate {
     }
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let config else { return }
-        // Fingers draw when the user chose so, or when the tool places something with a tap.
-        let fingersDraw = config.drawWithFinger || [.text, .sticky, .laser].contains(config.input.tool)
         let down = (event?.allTouches ?? touches).filter { $0.phase != .ended && $0.phase != .cancelled }
         let pencil = touches.first { $0.type == .pencil }
         // Two touches are a pinch, or the Pencil and a palm, on this page or two: neither drags the line.
         if down.count > 1 { for case let canvas as TouchCanvas in down.map(\.view) { canvas.cancelFingerDrag() } }
         switch TouchLanding(pencilDrawing: down.subtracting(touches).contains { $0.type == .pencil },
                             pencilLanded: pencil != nil,
-                            fingers: fingersDraw ? down.filter { $0.type != .pencil }.count : 0) {
+                            fingers: config.fingersDraw ? down.filter { $0.type != .pencil }.count : 0) {
         case .ignore: return
         case .cancel: cancelStrokes(of: down); return
         case .draw: cancelStrokes(of: down)

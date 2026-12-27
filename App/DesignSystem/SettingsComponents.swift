@@ -45,17 +45,21 @@ struct MSettingsRow<Accessory: View>: View {
     var value: String? = nil
     var chevron = false
     var subtitle: String? = nil
+    /// The accessory says the title itself (a switch), so VoiceOver skips the drawn one.
+    var accessoryReadsTitle = false
     @ViewBuilder var accessory: () -> Accessory
     @Environment(\.mMetrics) private var metrics
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Group {
-            if let value {
+            if let value, typeSize.isAccessibilitySize {
+                row { under(value) }   // B4: always, so rows under one another look the same
+            } else if let value {
                 // Beside the title when both fit whole, else under it: never cut (narrow windows, large text).
                 ViewThatFits(in: .horizontal) {
                     row { titles; Spacer(minLength: 8); valueText(value) }
-                    row { VStack(alignment: .leading, spacing: 2) { titles; valueText(value) }; Spacer(minLength: 0) }
+                    row { under(value) }
                 }
             } else if typeSize.isAccessibilitySize {
                 // B4: the control goes under the title. No ViewThatFits here: it would make a text field twice.
@@ -68,8 +72,9 @@ struct MSettingsRow<Accessory: View>: View {
         .padding(.vertical, metrics.isMac ? 4 : 6)
         .frame(minHeight: metrics.isMac ? 32 : 48)
         .contentShape(Rectangle())
-        // Static rows are combined by their callers ("Folders, 3 folders"). A row with a control keeps the title
-        // and the control as separate elements: hiding the title dropped the control's hit points on iPad.
+        // Static rows are combined by their callers ("Folders, 3 folders"). A row with a control keeps the title and the
+        // control as separate elements. A switch may hide the title (`accessoryReadsTitle`) if it has `mHitOutset()`:
+        // without that, hiding the title dropped the control's hit points on iPad.
     }
 
     private func row(@ViewBuilder _ text: () -> some View) -> some View {
@@ -87,11 +92,17 @@ struct MSettingsRow<Accessory: View>: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title).mText(metrics.isMac ? .body : .callout).foregroundStyle(DS.token.textPrimary)
                 .fixedSize(horizontal: false, vertical: true)
+                .accessibilityHidden(accessoryReadsTitle)
             if let subtitle {
                 Text(subtitle).mText(.caption).foregroundStyle(DS.token.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    @ViewBuilder private func under(_ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) { titles; valueText(value) }
+        Spacer(minLength: 0)
     }
 
     private func valueText(_ value: String) -> some View {
@@ -115,6 +126,7 @@ struct MSwitchRow: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .toggleStyle(.marginSwitch)
+        .mHitOutset()   // the switch is 28 pt high
         .accessibilityIdentifier(identifier)
         .padding(.horizontal, metrics.isMac ? 12 : 16)
         .padding(.vertical, metrics.isMac ? 4 : 6)

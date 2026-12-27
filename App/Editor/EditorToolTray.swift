@@ -92,7 +92,7 @@ struct EditorToolTray: View {
             }) { DSWidthSample(thickness: CGFloat(index * 2 + 2)) }
             .dsTooltip("\(["Thin", "Medium", "Thick"][index]) width")
             .accessibilityLabel("\(["Thin", "Medium", "Thick"][index]) width")
-            .accessibilityValue("\(String(format: "%.1f", width)) points")
+            .accessibilityValue(inkWidthText(width))
             .accessibilityIdentifier("quickWidth\(index)")
             .chromePopover($popover, .penWidth, enabled: selected) { strokePanel(title: "\(editor.tool.title) Width", width: DS.metric.narrowOptionsPanelWidth) }
         }
@@ -136,7 +136,7 @@ struct EditorToolTray: View {
             }
             .dsTooltip("\(["Small", "Medium", "Large"][index]) eraser")
             .accessibilityLabel("\(["Thin", "Medium", "Thick"][index]) width")
-            .accessibilityValue("\(String(format: "%.1f", width)) points")
+            .accessibilityValue(inkWidthText(width))
             .accessibilityIdentifier("quickWidth\(index)")
         }
     }
@@ -265,7 +265,7 @@ struct EditorToolTray: View {
             DSTrayDivider()
             // One compact thickness cell and one colour well, like the reference (ref 070); both open their panel.
             DSTrayCell(selected: false, action: { popover = .penWidth }) { DSWidthSample(thickness: CGFloat(min(max(editor.width, 1), 6))) }
-                .dsTooltip("Thickness").accessibilityLabel("Thickness").accessibilityValue("\(String(format: "%.1f", editor.width)) points")
+                .dsTooltip("Thickness").accessibilityLabel("Thickness").accessibilityValue(inkWidthText(editor.width))
                 .accessibilityIdentifier("quickWidth1")
                 .chromePopover($popover, .penWidth) { strokePanel(title: "\(editor.tool.title) Width", width: DS.metric.narrowOptionsPanelWidth) }
             DSTraySwatch(color: editor.color.swiftUIColor, label: "\(editor.color.name) ink", selected: false) { popover = .colour }

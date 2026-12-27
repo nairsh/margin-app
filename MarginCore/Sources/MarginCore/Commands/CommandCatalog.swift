@@ -121,8 +121,8 @@ public struct CommandCatalog: Sendable {
         CommandSpec(.newNotebook, "New Notebook", symbol: "book.closed", shortcut: KeyShortcut("n", [.command, .option]),
                     keywords: ["create", "add"], identifier: "newNotebookMenuItem"),
         CommandSpec(.quickNote, "Quick Note", symbol: "square.and.pencil", keywords: ["create", "add", "new", "notebook"]),
-        CommandSpec(.newDocument, "New Document…", symbol: "plus.square.on.square",
-                    keywords: ["create", "add", "notebook", "paper", "template"], identifier: "newDocumentMenuItem"),
+        CommandSpec(.newDocument, "New Notebook with Options…", symbol: "plus.square.on.square",
+                    keywords: ["create", "add", "document", "paper", "template"], identifier: "newDocumentMenuItem"),
         CommandSpec(.newFolder, "New Folder", symbol: "folder.badge.plus", shortcut: KeyShortcut("n", [.command, .shift]),
                     keywords: ["create"], identifier: "newFolderMenuItem"),
         CommandSpec(.newSmartFolder, "New Smart Folder", symbol: "folder.badge.gearshape",
@@ -297,9 +297,9 @@ public enum CommandMenus {
         [.deleteFolder],
     ]
 
-    /// The options of every "+".
+    /// The options of every "+". A quick note is a double-click on the button; New Notebook does the same in one press.
     public static let new: [[CommandID]] = [
-        [.newNotebook, .quickNote, .newDocument, .newFolder, .newSmartFolder],
+        [.newNotebook, .newDocument, .newFolder, .newSmartFolder],
         [.importPDF, .scanDocument, .importMargin],
     ]
 

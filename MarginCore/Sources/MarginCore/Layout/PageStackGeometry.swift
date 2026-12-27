@@ -154,6 +154,30 @@ public struct PageStackGeometry: Sendable, Equatable {
         return offset(page: index, fraction: anchor, at: jumpLocation(anchor))
     }
 
+    /// Where to scroll when the view gets another width (a rotation, a side panel) and the pages are laid out by this
+    /// stack instead of `old`, which showed `offset`: what was at the top of the view stays there, centred as before.
+    /// `spot` is what the person looks at, such as the last writing or a found passage, as a part (0...1) of its page. If
+    /// that was in view and would no longer be, the pages move just far enough to show it.
+    public func offset(from old: PageStackGeometry, scrolledTo offset: CGPoint, keeping spot: (page: Int, part: CGRect)? = nil) -> CGPoint {
+        let middle = old.viewport.width / 2
+        guard old.pageSizes == pageSizes, let grip = old.grip(at: CGPoint(x: offset.x + middle, y: offset.y)) else { return clamped(offset) }
+        // While the space above page 1 shows, that stays.
+        let y = offset.y <= old.topPadding && direction == .vertical ? topPadding - offset.y : grip.point.y - offset.y
+        var next = self.offset(page: grip.page, fraction: grip.fraction, at: CGPoint(x: viewport.width / 2 + grip.point.x - offset.x - middle, y: y))
+        guard let spot, pageSizes.indices.contains(spot.page) else { return next }
+        func edges(_ stack: PageStackGeometry, _ offset: CGPoint) -> (top: CGFloat, bottom: CGFloat) {
+            let top = stack.top(ofPage: spot.page) - offset.y, height = stack.height(ofPage: spot.page)
+            return (top + spot.part.minY * height, top + spot.part.maxY * height)
+        }
+        let before = edges(old, offset), now = edges(self, next)
+        guard before.top >= 0, before.bottom <= old.viewport.height, now.top < 0 || now.bottom > viewport.height else { return next }
+        let margin = min(80, viewport.height / 6)
+        // Its top wins when it is taller than the view.
+        next.y += min(max(0, now.bottom - viewport.height + margin), now.top - margin)
+        if now.top < 0 { next.y = self.offset(page: spot.page, fraction: CGPoint(x: 0, y: spot.part.minY), at: CGPoint(x: 0, y: margin)).y }
+        return clamped(next)
+    }
+
     /// The page at a content point (the last one that starts before it), of those in `built`.
     public func page(at point: CGPoint, among built: (Int) -> Bool = { _ in true }) -> Int? {
         pageSizes.indices.last { index in

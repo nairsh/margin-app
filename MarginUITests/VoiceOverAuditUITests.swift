@@ -20,10 +20,12 @@ final class VoiceOverAuditUITests: XCTestCase {
     private func audit(_ app: XCUIApplication, screen: String, types: XCUIAccessibilityAuditType = [.hitRegion, .elementDetection, .sufficientElementDescription]) {
         var issues = [String]()
         var detected = 0
+        let keyboard = keyboardArea(app)
         let handler: (XCUIAccessibilityAuditIssue) -> Bool = { issue in
             let type = issue.auditType, element = issue.element
             let detail = element.map { "\($0.elementType.rawValue) id=\($0.identifier) label=\($0.label) value=\(String(describing: $0.value)) frame=\($0.frame)" }
             if type == .elementDetection { detected += 1; return true }   // counted, see the note above
+            if let element, self.isEmptySuggestion(element, keyboard) { return true }
             issues.append("[\(screen)] \(type.rawValue): \(detail ?? "no element") | \(issue.compactDescription)")
             return true   // handled: keep going and report all of them
         }
@@ -33,7 +35,19 @@ final class VoiceOverAuditUITests: XCTestCase {
             issues.append("[\(screen)] audit threw: \(error)")
         }
         if detected > 0 { print("[VoiceOverAudit] \(screen): \(detected) element-detection finding(s) (skipped: system/SwiftUI text without a named element)") }
-        XCTAssertTrue(issues.isEmpty, "Accessibility audit on \(screen):\n" + issues.joined(separator: "\n"))
+        XCTAssertTrue(issues.isEmpty, "Accessibility audit on \(screen) (keyboard \(keyboard)):\n" + issues.joined(separator: "\n"))
+    }
+
+    /// The system keyboard with the bar of word suggestions on its top edge.
+    private func keyboardArea(_ app: XCUIApplication) -> CGRect {
+        let keys = app.keyboards.firstMatch
+        guard keys.exists else { return .null }
+        return CGRect(x: keys.frame.minX, y: keys.frame.minY - 60, width: keys.frame.width, height: keys.frame.height + 60)
+    }
+
+    /// The keyboard's three suggestions have no name while they are empty. They are not app UI.
+    private func isEmptySuggestion(_ element: XCUIElement, _ keyboard: CGRect) -> Bool {
+        element.identifier.isEmpty && element.label.isEmpty && !element.frame.isEmpty && keyboard.contains(element.frame)
     }
 
     /// Screens that are part of this package: every control and icon-only button is checked strictly.
@@ -50,11 +64,11 @@ final class VoiceOverAuditUITests: XCTestCase {
         let seen = NSMutableSet()
         var problems = [String]()
         var skipped = [String]()
-        let window = app.windows.firstMatch.frame
+        let window = app.windows.firstMatch.frame, keyboard = keyboardArea(app)
         let types: [(XCUIElement.ElementType, String)] = [(.button, "button"), (.switch, "switch"), (.slider, "slider")]
         for (type, name) in types {
             for element in app.descendants(matching: type).allElementsBoundByIndex {
-                guard element.exists, isHittable(element, in: window) else { continue }
+                guard element.exists, isHittable(element, in: window), !isEmptySuggestion(element, keyboard) else { continue }
                 let id = element.identifier
                 let label = element.label.trimmingCharacters(in: .whitespacesAndNewlines)
                 seen.add("\(type.rawValue) \(id) \(label)")
@@ -130,7 +144,7 @@ final class VoiceOverAuditUITests: XCTestCase {
 
     /// Controls on Home owned by the library package that this audit found under 44 × 44 pt (reported for P7a/P7c).
     /// They are printed on every run; they do not fail this package's test.
-    private let libraryOwnerTickets = ["libraryFilterButton", "customizeHomeButton", "libraryProfileButton"]
+    private let libraryOwnerTickets = ["libraryFilterButton", "libraryProfileButton"]
 
     func testHomeSidebar() {
         let app = launch()
@@ -142,6 +156,13 @@ final class VoiceOverAuditUITests: XCTestCase {
         // Hit regions on Home belong to LibraryView / HomePage (another package): control checks above cover the
         // parts this package owns, and the audit's hit-region check is skipped here so it only flags this package.
         audit(app, screen: "Home and sidebar", types: [.elementDetection, .sufficientElementDescription])
+        for id in ["librarySearchButton", "customizeHomeButton", "sidebarAddFolder"] {
+            XCTAssertGreaterThanOrEqual(app.buttons[id].frame.height + 0.5, 44, id)
+        }
+        let firstFolder = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sidebarFolder_'")).firstMatch
+        if firstFolder.exists {
+            XCTAssertLessThanOrEqual(app.buttons["sidebarAddFolder"].frame.maxY, firstFolder.frame.minY + 0.5, "+ stays off the first folder")
+        }
         // Sidebar rows read their names (not their identifiers).
         XCTAssertEqual(app.buttons["libraryHomeButton"].label, "Home")
         for folder in app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'sidebarFolder_'")).allElementsBoundByIndex {

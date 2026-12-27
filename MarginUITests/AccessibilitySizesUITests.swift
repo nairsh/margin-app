@@ -23,6 +23,24 @@ final class AccessibilitySizesUITests: XCTestCase {
         }
     }
 
+    /// Upright, beside the sidebar, the controls take a second row.
+    func testHomeControlsAtAX5InPortrait() {
+        let app = launchApp(["-MarginScreenshotState", "library-home", "-UIPreferredContentSizeCategoryName", ax5], canvasTimeout: nil)
+        XCTAssertTrue(app.staticTexts["homeTitle"].appears(timeout: 15))
+        for id in ["libraryFilterButton", "selectButton", "sortButton", "customizeHomeButton", "homeNewButton"] {
+            XCTAssertTrue(app.buttons[id].appears(timeout: 5) && app.buttons[id].isHittable, id)
+            inside(app, app.buttons[id])
+        }
+        shot("home-ax5-portrait", app)
+        app.buttons["customizeHomeButton"].tap()
+        XCTAssertTrue(app.switches["homeSection_pinnedFolders"].appears(timeout: 5))
+        shot("home-ax5-portrait-customize", app)
+        app.staticTexts["homeTitle"].point(0.5, 0.5).tap()
+        app.buttons["sortButton"].tap()
+        XCTAssertTrue(app.buttons["Name"].firstMatch.appears(timeout: 5))
+        shot("home-ax5-portrait-sort", app)
+    }
+
     func testHomeReturnsToGridAtLarge() {
         let app = launchHome(size: nil, changesLive: true)
         let button = app.buttons["changeTestTextSize"]
@@ -122,6 +140,8 @@ final class AccessibilitySizesUITests: XCTestCase {
         for _ in 0..<5 where !ai.isHittable { general.swipeUp() }
         XCTAssertTrue(ai.isHittable, "AI is reachable by scrolling the section list")
         shot("Settings at AX5", app)
+        // The page starts beside the column of names, not under it (THE-159).
+        XCTAssertLessThan(app.buttons["settingsSection_appearance"].frame.maxX, app.staticTexts["settingsPageTitle"].frame.minX)
         ai.tap()
         XCTAssertTrue(ai.isSelected)
     }
@@ -222,6 +242,10 @@ final class AccessibilitySizesUITests: XCTestCase {
             inside(app, element)
         }
         if accessible {
+            for id in ["selectButton", "sortButton", "customizeHomeButton", "homeNewButton"] {
+                XCTAssertTrue(app.buttons[id].isHittable, "\(id) has a button of its own at \(name)")
+                inside(app, app.buttons[id])
+            }
             XCTAssertEqual(notebook.frame.height, expectedType == "accessibility5" ? 119 : 105, accuracy: 12)
         } else {
             XCTAssertGreaterThan(notebook.frame.height, notebook.frame.width * 1.4, "a card is an upright page")

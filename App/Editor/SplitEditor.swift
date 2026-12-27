@@ -168,7 +168,7 @@ struct MSplitTab: View {
                     } label: {
                         Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
                             .foregroundStyle(DS.token.textSecondary)
-                            .frame(width: 28, height: 32).contentShape(Rectangle())
+                            .frame(width: 28, height: 32).mHitOutset()
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Split menu")
@@ -179,7 +179,7 @@ struct MSplitTab: View {
                 Image(systemName: "xmark").font(.system(size: mac ? 9 : 11, weight: .semibold))
                     .foregroundStyle(DS.token.textSecondary)
                     .frame(width: mac ? 20 : 32, height: mac ? 20 : 32)
-                    .contentShape(Rectangle())
+                    .mHitOutset()
             }
             .buttonStyle(MPressStyle())
             .accessibilityLabel("Close split tab")

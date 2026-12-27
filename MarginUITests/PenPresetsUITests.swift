@@ -23,14 +23,14 @@ final class PenPresetsUITests: XCTestCase {
         // The previous class may have just widened the window again; a tap while the bar still moves misses.
         waitStill(blue)
         tapQuick("toolbarPenPreset_1", app)
-        XCTAssertEqual(app.buttons["toolPen"].value as? String, "Blue, 1.5 points")
+        XCTAssertEqual(app.buttons["toolPen"].value as? String, "Blue, 0.5 mm")
         canvas.drag(from: (0.2, 0.45), to: (0.6, 0.5))
         XCTAssertTrue(wait("value CONTAINS 'colour=47,111,235' AND value CONTAINS 'width=1.5' AND value BEGINSWITH '5 elements'", canvas))
         // Settings stay per tool: the highlighter shows and sets its own presets (T2b), and the pen keeps its preset.
         app.buttons["toolHighlighter"].tap()
         XCTAssertTrue(wait("label BEGINSWITH 'Green highlighter'", blue), blue.label)
         tapQuick("toolbarPenPreset_1", app)
-        XCTAssertEqual(app.buttons["toolHighlighter"].value as? String, "Green, 18.0 points")
+        XCTAssertEqual(app.buttons["toolHighlighter"].value as? String, "Green, 6.4 mm")
         shot("Highlighter presets", app)
         blue.press(forDuration: 1)
         let remove = app.buttons["toolbarPresetRemove"]
@@ -39,7 +39,7 @@ final class PenPresetsUITests: XCTestCase {
         remove.tap()
         XCTAssertTrue(wait("label BEGINSWITH 'Pink highlighter'", blue), "the green one is gone: \(blue.label)")
         app.buttons["toolPen"].tap()
-        XCTAssertEqual(app.buttons["toolPen"].value as? String, "Blue, 1.5 points")
+        XCTAssertEqual(app.buttons["toolPen"].value as? String, "Blue, 0.5 mm")
         shot("Inline widths and favourite colours", app)
     }
 

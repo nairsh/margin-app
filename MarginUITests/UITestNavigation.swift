@@ -2,8 +2,8 @@ import XCTest
 
 // Navigation helpers for the iPad UI tests: library search, Home, the editor's "…" and title menus.
 
-// "New Notebook" creates straight away by default (Figma N6 note, Settings > Skip the options), so tests that name
-// the notebook use the N6 "New document…" sheet, on the iPad and the Mac.
+// "New Notebook" creates straight away (Figma N6 note), so tests that name
+// the notebook use the N6 sheet, "New Notebook with Options…", on the iPad and the Mac.
 let newNotebookFormItem = "newDocumentMenuItem"
 let createNotebookFormButton = "newDocumentCreate"
 

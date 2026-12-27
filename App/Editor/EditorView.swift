@@ -186,8 +186,18 @@ struct EditorView: View {
     }
     #endif
 
+    /// Only the phone layout has a navigation bar. In the workspace the stack's hidden bar came back at times, over the tabs
+    /// and with a second set of buttons; without a stack there is none to come back.
+    private var usesNavigationStack: Bool {
+        #if os(iOS)
+        !inWorkspace
+        #else
+        true
+        #endif
+    }
+
     private var navigation: some View {
-        NavigationStack {
+        PhoneNavigationStack(isOn: usesNavigationStack) {
             editorWithSheets
                 .onAppear { explainFingerOnce() }
             .confirmationDialog("Insert Image", isPresented: $imageMenu, titleVisibility: .visible) { imageSources { $0() } }
@@ -231,7 +241,10 @@ struct EditorView: View {
                 editor.reconcilePages()
                 if !pages.contains(where: { $0 == currentPageID }) { currentPageID = pages.first }
             }
-            .onChange(of: showPages) { _, value in Prefs.showPages.save(value) }
+            .onChange(of: showPages) { _, value in if sidebarFits { Prefs.showPages.save(value) } }
+            // A split pane that lost its page sidebar to a rotation doesn't open it again by itself, beside another active pane.
+            .onChange(of: sidebarFits) { _, fits in if !fits, session.split != nil { showsPages = false } }
+            .onChange(of: showAllPages) { _, shown in if !shown { editor.undoKeepsPlace = false } }
             .onChange(of: session.focusMode) { _, on in
                 if on { editor.endFind(); showStrip = false }
             }
@@ -381,8 +394,7 @@ struct EditorView: View {
                 if requested { startRenaming(); editor.renameRequested = false }
             }
             #else
-            .toolbar { editorToolbar }
-            .toolbar(inWorkspace ? .hidden : .automatic, for: .navigationBar)
+            .toolbar { if !inWorkspace { editorToolbar } }
             #endif
             .alert("Rename Notebook", isPresented: $renaming) {
                 TextField("Title", text: $title)
@@ -744,22 +756,77 @@ struct EditorView: View {
     }
     private struct PagePlaces: Equatable { let ids: [UUID]; let stack: PageStackGeometry }
     /// Pages were added, deleted, turned or moved (here, by an undo or by another device), or the view changed size.
-    private func pagesMoved(from old: PagePlaces, to new: PagePlaces) {
-        if pinch.engaged { showPinch(size: new.stack.viewport); return }
-        var offset = pinch.scrolled
+    private func pagesMoved(from old: PagePlaces, to new: PagePlaces, size: CGSize) {
+        if old.stack.viewport.width != new.stack.viewport.width { viewResized(from: old, size: size); return }
+        if pinch.engaged { showPinch(size: size); return }
+        var offset = pinch.landing ?? pinch.scrolled
+        let changed = old.ids != new.ids || old.stack.pageSizes != new.stack.pageSizes
+        // A jump to a page that is gone (Undo took it away) goes nowhere.
+        let jumping = [editor.scrollRequest, pendingJump?.pageID].contains { id in id.map { new.ids.contains($0) } ?? false }
+        guard changed, !jumping, old.stack.pageWidth == new.stack.pageWidth, new.stack.direction == old.stack.direction else {
+            buildPages(at: pinch.scrolled, in: new.stack)
+            return
+        }
+        cancelJumpCheck()
         // The page being read stays where it is on screen when pages above it change.
-        if old.ids != new.ids || old.stack.pageSizes != new.stack.pageSizes, old.stack.pageWidth == new.stack.pageWidth,
-           editor.scrollRequest == nil, !jumpPending, let id = currentPageID,
-           let before = old.ids.firstIndex(of: id), let after = new.ids.firstIndex(of: id) {
+        if let id = currentPageID, let before = old.ids.firstIndex(of: id), let after = new.ids.firstIndex(of: id) {
             let to = new.stack.origin(ofPage: after), from = old.stack.origin(ofPage: before)
-            if new.stack.direction == old.stack.direction, hypot(to.x - from.x, to.y - from.y) > 0.5 {
+            if hypot(to.x - from.x, to.y - from.y) > 0.5 {
                 offset = new.stack.clamped(CGPoint(x: offset.x + to.x - from.x, y: offset.y + to.y - from.y))
                 buildPages(at: offset, in: new.stack, landing: true)
                 scrollPosition.scrollTo(point: scrollPoint(offset))
                 return
             }
         }
-        buildPages(at: offset, in: new.stack)
+        // The last page went while it was on screen: the pages before it come back into view, instead of the empty space it left.
+        let end = new.stack.clamped(offset)
+        if offset.x - end.x > 0.5 || offset.y - end.y > 0.5 {
+            buildPages(at: end, in: new.stack, landing: true)
+            withAnimation(DS.motion.panel) { scrollPosition.scrollTo(point: scrollPoint(end)) }
+            return
+        }
+        buildPages(at: pinch.scrolled, in: new.stack)
+    }
+    /// The iPad turned, the window changed, or the page sidebar or Ask AI opened or closed: the same place stays in view.
+    /// Worked out from the exact layouts and not from the pages' frames, which can be a step behind while a panel slides.
+    private func viewResized(from old: PagePlaces, size: CGSize) {
+        // What was held belongs to the old size.
+        dropPinch()
+        let stack = pageStack(size, zoom: zoom), offset = pinch.landing ?? pinch.scrolled
+        if let jump = pendingJump, editor.page(jump.pageID) != nil {
+            scrollToPage(jump.pageID, anchor: UnitPoint(x: jump.anchor.x, y: jump.anchor.y), size: size)
+            return
+        }
+        guard editor.scrollRequest == nil, old.ids == document.notebook.pages.map(\.id) else { buildPages(at: offset, in: stack); return }
+        // Left to right a page fills the view, so another width moves them all: the one being read stays.
+        if stack.direction == .horizontal, stack.pageWidth + 2 * stack.padding <= stack.viewport.width + 0.5 {
+            // From the old layout: `currentPageID` may already follow the new one, where the old offset lies on another page.
+            let middle = CGPoint(x: offset.x + old.stack.viewport.width / 2, y: offset.y)
+            let read = old.stack.viewport.width > 0 ? old.stack.page(at: middle).map { old.ids[$0] } : nil
+            if let id = read ?? currentPageID { scrollToPage(id, size: size) }
+            return
+        }
+        let target = old.stack.viewport.width > 0
+            ? stack.offset(from: old.stack, scrolledTo: offset, keeping: spotInUse)
+            : stack.clamped(CGPoint(x: (stack.contentSize.width - stack.viewport.width) / 2, y: offset.y))
+        cancelJumpCheck()
+        buildPages(at: target, in: stack, landing: true)
+        // At once, also when the panel is animated: a pen may land meanwhile.
+        withAnimation(nil) { scrollPosition.scrollTo(point: scrollPoint(target)) }
+    }
+    /// What the person looks at, as a part of its page: a found or cited passage, the open text box, or the last thing written.
+    private var spotInUse: (page: Int, part: CGRect)? {
+        func spot(_ id: UUID?, _ rect: CGRect?) -> (page: Int, part: CGRect)? {
+            guard let rect, let index = editor.pageIndex(of: id) else { return nil }
+            let size = document.notebook.pages[index].size
+            let shown = rect.intersection(CGRect(x: 0, y: 0, width: size.width, height: size.height))
+            guard !shown.isNull, size.width > 0, size.height > 0 else { return nil }
+            return (index, CGRect(x: shown.minX / size.width, y: shown.minY / size.height, width: shown.width / size.width, height: shown.height / size.height))
+        }
+        if let found = spot(editor.searchHit?.pageID, editor.searchHit?.matchRects.first) { return found }
+        if let typing = spot(editor.textPageID, editor.textDraft?.frame) { return typing }
+        guard let id = currentPageID, let content = try? document.content(for: id) else { return nil }
+        return spot(id, content.elements.last?.bounds)
     }
     /// `landing`: about to scroll there. Until the scroll view arrives it may still report the old offset, which with the new
     /// page size belongs to other pages; both sets are kept, or the zoomed page would lose its view for a moment.
@@ -803,7 +870,14 @@ struct EditorView: View {
         .scrollTargetBehavior(RestsOnPages(stack: stack))
         // Left to right, also a document of one page gives way: that is how the next one is pulled in.
         .scrollBounceBehavior(row ? .always : .automatic, axes: row ? .horizontal : .vertical)
-        .onChange(of: pageDirection) { if let id = currentPageID { scrollToPage(id, size: geometry.size) } }
+        .onChange(of: pageDirection) {
+            if let id = currentPageID { scrollToPage(id, size: geometry.size) }
+            #if os(iOS)
+            if row, publishesCommands, editor.drawWithFinger, document.notebook.pages.count > 1 {
+                editor.notice = EditorNotice(text: "Swipe with two fingers to turn pages while Draw with Finger is on.")
+            }
+            #endif
+        }
         #if os(iOS)
         .modifier(PinchStopsScrolling(pinch: pinch))
         .onScrollGeometryChange(for: CGPoint.self) { $0.contentOffset } action: { _, offset in
@@ -816,7 +890,7 @@ struct EditorView: View {
             if phase == .interacting { pinch.landing = nil; pull.touched() } else if pull.released(), !pinch.engaged { appendPage() }
         }
         .onChange(of: PagePlaces(ids: document.notebook.pages.map(\.id), stack: stack), initial: true) { old, new in
-            pagesMoved(from: old, to: new)
+            pagesMoved(from: old, to: new, size: geometry.size)
             runScrollRequest(size: geometry.size)
         }
         #endif
@@ -843,7 +917,7 @@ struct EditorView: View {
 
     private func zoomAboutCentre(to value: CGFloat, size: CGSize) {
         let centre = CGPoint(x: viewportWidth(size) / 2, y: size.height / 2)
-        setZoom(value, anchor: anchor(at: centre), size: size)
+        setZoom(value, anchor: anchor(at: centre, size: size), size: size)
     }
 
     /// Menu zoom: about the middle of the page area once it has a size, else plain.
@@ -863,21 +937,11 @@ struct EditorView: View {
 
     private func pagesArea(_ geometry: GeometryProxy) -> some View {
         HStack(spacing: 0) {
-            // As in `workspaceRoot`: the sidebar moves in a stack of its own, the pages take their new place at once.
-            HStack(spacing: 0) {
-                if showsSidebar(geometry.size) {
-                    sidebarColumn.frame(width: sidebarWidth)
-                        .overlay(alignment: .trailing) { DSSeparator(vertical: true) }
-                        .modifier(SlidesIn(width: sidebarWidth, atOnce: pageAreaSize == .zero))
-                }
-            }
-            .frame(maxHeight: .infinity, alignment: .topLeading)
-            .animation(DS.motion.panel, value: showsSidebar(geometry.size))
-            .zIndex(1)   // on its way out it slides over the page, not under it
             pageScroll(geometry)
                 // The sidebar slides; the canvas doesn't re-render at every step of the width change.
                 .transaction(value: showsSidebar(geometry.size)) { $0.animation = nil }
-                // The page size also follows the window height on the Mac (fit to height), so watch both.
+                #if os(macOS)
+                // The page size also follows the window height (fit to height), so watch both. The iPad: `viewResized`.
                 .onChange(of: [viewportWidth(geometry.size), fitWidth(geometry.size)]) { oldValues, newValues in
                     // What was held belongs to the old size.
                     dropPinch()
@@ -895,23 +959,17 @@ struct EditorView: View {
                     // `frames` still holds the old layout here.
                     // The Mac window's height settles over the first frames (the fit size follows it), and the old frames can then
                     // lie outside the new viewport middle; a point off every page isn't a spot to keep.
-                    guard let spot = anchor(at: CGPoint(x: old / 2, y: geometry.size.height / 2)), (0...1).contains(spot.fraction.y) else {
+                    guard let spot = anchor(at: CGPoint(x: old / 2, y: geometry.size.height / 2), size: geometry.size), (0...1).contains(spot.fraction.y) else {
                         // No page frames yet (first layout at launch): centre sideways, keep the vertical spot.
                         // A pending jump to a page (search result) already centres it; don't overwrite it.
                         // The centring offset, as a scroll point (see `scrollPoint`).
                         if !jumpPending, pageDirection == .vertical { scrollPosition.scrollTo(x: scrollPoint(CGPoint(x: max(0, (fitWidth(geometry.size) * zoom + 48 - new) / 2), y: 0)).x) }
                         return
                     }
-                    #if os(iOS)
-                    // While the space above page 1 shows, that stays: a sidebar opened and closed there left the page scrolled down.
-                    let atTop = pageDirection == .vertical && pinch.scrolled.y <= pagesTop
-                    let a = atTop ? ZoomAnchor(pageID: document.notebook.pages.first?.id ?? spot.pageID, fraction: CGPoint(x: spot.fraction.x, y: 0), location: CGPoint(x: spot.location.x, y: pagesTop - pinch.scrolled.y)) : spot
-                    #else
-                    let a = spot
-                    #endif
                     // At once, also when the sidebar is animated: a pen may land meanwhile.
-                    withAnimation(nil) { setZoom(zoom, anchor: ZoomAnchor(pageID: a.pageID, fraction: a.fraction, location: CGPoint(x: new / 2, y: a.location.y)), size: geometry.size) }
+                    withAnimation(nil) { setZoom(zoom, anchor: ZoomAnchor(pageID: spot.pageID, fraction: spot.fraction, location: CGPoint(x: new / 2, y: spot.location.y)), size: geometry.size) }
                 }
+                #endif
                 .onPreferenceChange(PageFrames.self) { values in
                     frames = values
                     let viewport = CGRect(x: 0, y: 0, width: viewportWidth(geometry.size), height: geometry.size.height)
@@ -940,7 +998,7 @@ struct EditorView: View {
                 .overlay(alignment: pageDirection == .vertical ? .bottom : .trailing) { PagePullHint(pull: pull, direction: pageDirection).padding(20) }
                 #endif
                 // "Page deleted" · Undo, floating above the bottom of the canvas.
-                .mToast(inWorkspace ? editor.noticeToast(undo: "noticeUndoButton", "editorNotice") : nil, bottom: 72) { editor.notice = nil }
+                .mToast(inWorkspace ? editor.noticeToast(undo: "noticeUndoButton", "editorNotice") : nil, bottom: noticeBottom) { editor.notice = nil }
                 .onChange(of: zoom) { _, _ in pulseZoomCapsule() }
                 #if os(iOS)
                 .gesture(PagePinch { pinched(spread: $0, at: $1, size: geometry.size) } ended: { endPinch(size: geometry.size) })
@@ -948,11 +1006,29 @@ struct EditorView: View {
                 .simultaneousGesture(MagnifyGesture().onChanged { value in
                     if pinchStart == nil {
                         pinchStart = zoom
-                        pinchAnchor = anchor(at: CGPoint(x: value.startAnchor.x * viewportWidth(geometry.size), y: value.startAnchor.y * geometry.size.height))
+                        pinchAnchor = anchor(at: CGPoint(x: value.startAnchor.x * viewportWidth(geometry.size), y: value.startAnchor.y * geometry.size.height), size: geometry.size)
                     }
                     setZoom((pinchStart ?? 1) * value.magnification, anchor: pinchAnchor, size: geometry.size)
                 }.onEnded { _ in pinchStart = nil; pinchAnchor = nil })
                 #endif
+            Color.clear.frame(width: geometry.size.width - viewportWidth(geometry.size))   // the page sidebar
+        }
+        // On the right, under its button; the library's sidebar is on the left. As in `workspaceRoot` it moves in a stack of its
+        // own, and the pages take their new place at once: on its way out it slides over them.
+        .overlay(alignment: .topTrailing) {
+            // As wide without the sidebar: in a stack that shrinks to nothing it would leave from the wrong place.
+            HStack(spacing: 0) {
+                if showsSidebar(geometry.size) {
+                    sidebarColumn.frame(width: sidebarWidth)
+                        .overlay(alignment: .leading) { DSSeparator(vertical: true) }
+                        .modifier(SlidesIn(width: sidebarWidth, atOnce: pageAreaSize == .zero))
+                }
+            }
+            .frame(width: sidebarWidth, alignment: .topLeading)
+            .frame(maxHeight: .infinity, alignment: .top)
+            // Not over what is beside the pages (Ask AI, the other split pane). Higher than the stack, for backgrounds under the bars.
+            .clipShape(Rectangle().scale(x: 1, y: 3))
+            .animation(DS.motion.panel, value: showsSidebar(geometry.size))
         }
         #if os(iOS)
         .background { GlidesPages(state: [showsSidebar(geometry.size)]) }
@@ -993,7 +1069,7 @@ struct EditorView: View {
                           if pdfNavigation { openGoToPage(); return }
                           #endif
                           togglePageStrip()
-                      }) {
+                      }, turn: pageDirection == .horizontal ? { showPage(at: currentPageNumber - 1 + $0) } : nil) {
                 #if os(iOS)
                 if canGoToPage {
                     if pdfNavigation {
@@ -1029,7 +1105,12 @@ struct EditorView: View {
             .accessibilityHidden(showStrip && !compact)
             #endif
         } else {
-            DSPageCapsule(text: "\(currentPageNumber) / \(count)", label: "Page \(currentPageNumber) of \(count)", identifier: "currentPageLabel")
+            let sideways = pageDirection == .horizontal
+            HStack(spacing: 0) {
+                if sideways { PageTurnButton(delta: -1, enabled: currentPageNumber > 1) { showPage(at: currentPageNumber - 2) } }
+                DSPageCapsule(text: "\(currentPageNumber) / \(count)", label: "Page \(currentPageNumber) of \(count)", identifier: "currentPageLabel") { showPagesSheet = true }
+                if sideways { PageTurnButton(delta: 1, enabled: currentPageNumber < count) { showPage(at: currentPageNumber) } }
+            }
                 .overlay(alignment: .trailing) {
                     // Stays while zoomed, so "back to fit" is always one tap away.
                     ZoomReader(pinch: pinch, zoom: zoom) { shown in
@@ -1043,6 +1124,18 @@ struct EditorView: View {
                 .padding(.bottom, 14)
         }
     }
+
+    private func showPage(at index: Int) {
+        let pages = document.notebook.pages
+        guard pages.indices.contains(index) else { return }
+        // Set now: a quick second tap starts here, before the scroll reports the new page.
+        currentPageID = pages[index].id
+        scrollToPage(pages[index].id, size: pageAreaSize, animation: DS.motion.panel)
+    }
+
+    private var stripBottom: CGFloat { MPlatformMetrics.current.isMac ? 52 : 5 }
+    /// Above the page strip while it is open: a notice without Undo stays until it is closed, and lay over the thumbnails.
+    private var noticeBottom: CGFloat { showStrip && !compact ? stripBottom + PageStrip.height + 12 : 72 }
 
     /// N4a: the strip floats above the bottom of the canvas; a tap outside it closes it (like a popover).
     @ViewBuilder private var pageStripLayer: some View {
@@ -1059,7 +1152,7 @@ struct EditorView: View {
                               setStrip(false)
                               pendingDeletePage = id
                           }, goToPage: stripJumpAction)
-                    .padding(.bottom, MPlatformMetrics.current.isMac ? 52 : 5)
+                    .padding(.bottom, stripBottom)
                     .transition(DS.motion.slide(.bottom))
             }
             #if os(macOS)
@@ -1101,6 +1194,7 @@ struct EditorView: View {
     private func openAllPages() {
         guard editor.commitText() else { return }
         showStrip = false
+        editor.undoKeepsPlace = true
         showAllPages = true
     }
 
@@ -1175,9 +1269,17 @@ struct EditorView: View {
         title = document.notebook.title
         renaming = true
     }
-    private func anchor(at point: CGPoint) -> ZoomAnchor? {
+    private func anchor(at point: CGPoint, size: CGSize) -> ZoomAnchor? {
+        #if os(iOS)
+        // From the layout, not the frames: at a second quick press those can still be the ones from before the first.
+        let offset = pinch.landing ?? pinch.scrolled
+        guard let grip = pageStack(size, zoom: zoom).grip(at: CGPoint(x: point.x + offset.x, y: point.y + offset.y)) else { return nil }
+        return ZoomAnchor(pageID: document.notebook.pages[grip.page].id, fraction: grip.fraction,
+                          location: CGPoint(x: grip.point.x - offset.x, y: grip.point.y - offset.y))
+        #else
         guard let id = frames.first(where: { $0.value.contains(point) })?.key ?? currentPageID, let frame = frames[id], frame.width > 0, frame.height > 0 else { return nil }
         return ZoomAnchor(pageID: id, fraction: CGPoint(x: (point.x - frame.minX) / frame.width, y: (point.y - frame.minY) / frame.height), location: point)
+        #endif
     }
     private func setZoom(_ value: CGFloat, anchor: ZoomAnchor?, size: CGSize) {
         pinch.reset()
@@ -1453,5 +1555,13 @@ extension View {
 
     func paneShortcut(_ shortcut: KeyboardShortcut) -> some View {
         modifier(PaneShortcut(shortcut: shortcut))
+    }
+}
+
+private struct PhoneNavigationStack<Content: View>: View {
+    let isOn: Bool
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        if isOn { NavigationStack(root: content) } else { content() }
     }
 }

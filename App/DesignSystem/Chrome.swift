@@ -66,6 +66,7 @@ struct DocumentTitleMenu: View {
             }
         }
         .buttonStyle(MTitleMenuStyle())
+        .accessibilityShowsLargeContentViewer { Text(title) }   // the bar's text stops growing at XXXL
         .accessibilityLabel("\(title), document menu")
         .accessibilityIdentifier("documentTitleMenu")
     }
@@ -225,11 +226,14 @@ private struct MSidebarRowStyle: ButtonStyle {
 /// The sidebar's section heading ("Folders", "Tags"): V3.5 iPad/Section, `text/secondary`, 10 pt above.
 struct MSidebarSection: View {
     let title: String
+    /// The heading has a button at its end: on iPad it is 44 pt high, so the button doesn't reach over the first row.
+    var hasButton = false
     @Environment(\.mMetrics) private var metrics
     var body: some View {
+        let tall = hasButton && !metrics.isMac
         Text(title).mText(metrics.isMac ? .macSection : .section).foregroundStyle(DS.token.textSecondary)
-            .padding(.leading, metrics.isMac ? 6 : 8).padding(.top, 10).padding(.bottom, 2)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, metrics.isMac ? 6 : 8).padding(.top, tall ? 0 : 10).padding(.bottom, tall ? 0 : 2)
+            .frame(maxWidth: .infinity, minHeight: tall ? metrics.hitTarget : nil, alignment: .leading)
             .accessibilityAddTraits(.isHeader)
     }
 }
@@ -352,7 +356,7 @@ struct MTab<MenuContent: View>: View {
         }
         .padding(.leading, mac ? 8 : 10)
         .frame(maxHeight: .infinity)
-        .contentShape(Rectangle())
+        .mHitOutset()   // 36 pt tab
     }
 }
 
@@ -386,27 +390,38 @@ struct MPagePill<Menu: View>: View {
     let showsZoom: Bool
     let fit: () -> Void
     let showPages: () -> Void
+    /// Left to right: turns the page by -1 or 1. nil hides the arrows.
+    var turn: ((Int) -> Void)? = nil
     @ViewBuilder let menu: () -> Menu
 
     var body: some View {
         HStack(spacing: 0) {
+            if let turn { PageTurnButton(delta: -1, enabled: page > 1) { turn(-1) }.padding(.leading, -10).padding(.trailing, 2) }
             Text("\(page) / \(count)").mText(.caption).monospacedDigit().foregroundStyle(DS.token.textPrimary)
                 // A plain text element with the old status strip's identifier (UI tests and VoiceOver read it).
                 .accessibilityRepresentation { Text("Page \(page) of \(count)").accessibilityIdentifier("currentPageLabel") }
-            Button(action: fit) {
-                Text("· \(zoomLabel)").mText(.caption).monospacedDigit()
-                    .foregroundStyle(showsZoom ? DS.token.textSecondary : .clear)
-                    .fixedSize().padding(.leading, 6)
-                    .mHitOutset()   // 30 pt pill text: 44 pt hit region on iPad
+            // Only there while it shows: an invisible button would lie over the page number (VoiceOver, Voice Control).
+            if showsZoom {
+                Button(action: fit) {
+                    Text("· \(zoomLabel)").mText(.caption).monospacedDigit()
+                        .foregroundStyle(DS.token.textSecondary)
+                        .fixedSize().padding(.leading, 6)
+                        .mHitOutset()   // 30 pt pill text: 44 pt hit region on iPad
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Fit page").accessibilityValue(zoomLabel).accessibilityIdentifier("fitWidthButton")
+                .zIndex(1)   // over the chevron's larger hit region
+                .transition(DS.motion.fade)
+            }
+            // The pill's button for VoiceOver and Voice Control; a tap anywhere else on the pill does the same.
+            Button(action: showPages) {
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).frame(width: 12, height: 12)
+                    .foregroundStyle(DS.token.textSecondary).padding(.leading, 6)
+                    .mHitOutset()
             }
             .buttonStyle(.plain)
-            .frame(width: showsZoom ? nil : 0, alignment: .leading).clipped()
-            .allowsHitTesting(showsZoom)
-            .accessibilityHidden(!showsZoom)
-            .accessibilityLabel("Fit page").accessibilityValue(zoomLabel).accessibilityIdentifier("fitWidthButton")
-            Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).frame(width: 12, height: 12)
-                .foregroundStyle(DS.token.textSecondary).accessibilityHidden(true).padding(.leading, 6)
-                .mHitOutset().onTapGesture(perform: showPages)   // a 44 pt button so VoiceOver can open the strip
+            .accessibilityLabel("Show pages").accessibilityIdentifier("pagePillButton")
+            if let turn { PageTurnButton(delta: 1, enabled: page < count) { turn(1) }.padding(.leading, 2).padding(.trailing, -8) }
         }
         .mTypeRole(.toolbar)
         .padding(.leading, 12).padding(.trailing, 10).frame(height: 30)
@@ -415,10 +430,26 @@ struct MPagePill<Menu: View>: View {
         .onTapGesture(perform: showPages)
         .contextMenu { menu() }
         .accessibilityElement(children: .contain)
-        // VoiceOver gets a button for the pill itself: tapping it opens the page strip (the "n / m" text stays a
-        // text element for tests; the zoom button is a real button only while it shows).
-        .accessibilityAction(named: "Show pages", showPages)
+        .accessibilityShowsLargeContentViewer { Text("Page \(page) of \(count)") }
         .animation(DS.motion.quick, value: showsZoom)
+    }
+}
+
+/// The arrows beside the page number while pages go from left to right: they show which way the pages go, and turn them
+/// also when a finger draws.
+struct PageTurnButton: View {
+    let delta: Int
+    let enabled: Bool
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: delta < 0 ? "chevron.left" : "chevron.right").mText(.calloutMedium)
+                .foregroundStyle(DS.token.textPrimary).opacity(enabled ? 1 : 0.35)
+                .frame(width: 36, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).disabled(!enabled)
+        .accessibilityLabel(delta < 0 ? "Previous page" : "Next page")
+        .accessibilityIdentifier(delta < 0 ? "previousPageButton" : "nextPageButton")
     }
 }
 

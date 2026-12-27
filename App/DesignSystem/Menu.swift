@@ -275,11 +275,14 @@ private struct MMenuRowLook: ButtonStyle {
 private struct MMenuLabelStyle: LabelStyle {
     let destructive: Bool
     let mac: Bool
+    @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
     func makeBody(configuration: Configuration) -> some View {
+        // The icon grows with the title, up to twice its size: the title needs the width more.
+        let scale = mac ? 1 : min(max(textScale, 1), 2)
         HStack(spacing: mac ? 8 : 12) {
-            configuration.icon.font(.system(size: mac ? 13 : 16))
+            configuration.icon.font(.system(size: mac ? 13 : 16 * scale))
                 .foregroundStyle(destructive ? DS.token.accentRed : DS.token.textSecondary)
-                .frame(width: mac ? 16 : 18, height: mac ? 16 : 18)
+                .frame(width: mac ? 16 : 18 * scale, height: mac ? 16 : 18 * scale)
                 .accessibilityHidden(true)
             configuration.title
         }
@@ -295,6 +298,7 @@ private struct MMenuToggleStyle: ToggleStyle {
                 .mText(mac ? .macBody : .body).foregroundStyle(DS.token.textPrimary)
         }
         .toggleStyle(.marginSwitch)
+        .mHitOutset()   // the switch is 28 pt high
         .padding(.horizontal, mac ? 10 : 14).frame(minHeight: mac ? 28 : 44)
         .modifier(MMenuKeyRow { configuration.isOn.toggle() })
     }

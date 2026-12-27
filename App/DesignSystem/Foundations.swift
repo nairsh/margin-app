@@ -320,6 +320,31 @@ extension View {
     /// the tappable shape grows past the visual edge, centred on it. For controls whose Figma size is under 44 pt
     /// (32 pt pop-up button, 34 pt segment track).
     func mHitOutset() -> some View { modifier(MHitOutsetModifier()) }
+
+    /// With Increase Contrast, an edge around a control that is otherwise only a pale fill (a field, a pop-up button).
+    func mContrastEdge(_ shape: some InsettableShape) -> some View { modifier(MContrastEdgeModifier(shape: shape)) }
+
+    /// With Increase Contrast, a line around a slider's track: the system draws the empty part very pale.
+    func mContrastTrack() -> some View { modifier(MContrastTrackModifier()) }
+}
+
+private struct MContrastEdgeModifier<S: InsettableShape>: ViewModifier {
+    let shape: S
+    @Environment(\.mStroke) private var stroke
+    func body(content: Content) -> some View {
+        content.overlay {
+            if stroke.increasedContrast { shape.strokeBorder(DS.token.borderSubtle, lineWidth: stroke.hairlineWidth).allowsHitTesting(false) }
+        }
+    }
+}
+
+private struct MContrastTrackModifier: ViewModifier {
+    @Environment(\.mStroke) private var stroke
+    func body(content: Content) -> some View {
+        content.background {
+            if stroke.increasedContrast { Capsule().fill(DS.token.borderSubtle).frame(height: 9) }
+        }
+    }
 }
 
 private struct MFocusRingModifier<S: InsettableShape>: ViewModifier {
