@@ -130,16 +130,6 @@ jobs:
             grep -E '^\[sync\]|^\[recall\]|✘|error:|Test run with' "test-stream-$stream.log" | head -200 || true
           done
           exit $status
-      - name: Handwriting recall test
-        # Its own run: 60 pages of Vision at once would slow the timing tests above (OCR cancel).
-        if: needs.settings.outputs.test_filter == ''
-        working-directory: MarginCore
-        env:
-          MARGIN_RECALL: "1"
-        run: |
-          set -o pipefail
-          swift test -j 4 --filter 'handwritingSearchRecall|hersheyFontsParse' 2>&1 | tee test-recall.log
-          grep -E '^\[recall\]' test-recall.log || true
       - name: Search benchmark (10k pages)
         # Query times for typed and handwritten pages with similar-word matching (docs/search.md). Debug build.
         if: needs.settings.outputs.test_filter == ''
@@ -163,6 +153,46 @@ jobs:
             ${{ runner.temp }}/margin-sync-seed-*
             MarginCore/test-stream-*.log
           if-no-files-found: ignore
+
+  ocr:
+    name: Text recognition tests (macOS 26)
+    # Vision's accurate text recognition fails with an empty error on GitHub's macOS 27 machines (Dec 2026), where these
+    # tests skip themselves. It works on macOS 26, so they run there, with Xcode 26.
+    needs: settings
+    if: needs.settings.outputs.run_core == 'true' && needs.settings.outputs.test_filter == ''
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      XCODE_GLOB: /Applications/Xcode_26*.app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - uses: actions/cache@v4
+        with:
+          path: MarginCore/.build
+          key: core-build-${{ env.XCODE_ID }}-${{ hashFiles('MarginCore/Package.swift') }}-${{ github.sha }}
+          restore-keys: core-build-${{ env.XCODE_ID }}-${{ hashFiles('MarginCore/Package.swift') }}-
+      - name: Tests that read text
+        working-directory: MarginCore
+        run: |
+          set -o pipefail
+          tests='cancellingRecognitionThrowsAndWritesNothing|handwrittenStrokesAreFoundWhereTheyWereWritten|pdfTextIsFoundOnceAndOnlyRereadWhenTheBackingChanges'
+          tests+='|convertsGardenPartyToTextAtTheSelectionInTheInkColour|cancelledOCRStopsPromptlyAndNeverWrites'
+          tests+='|recognizedWordBoxesLandWhereTheTextWasDrawn|pageWithMissingPDFAssetIsNotStampedAndIsRetried'
+          # One at a time: some measure how long a cancel takes.
+          swift test -j 4 --no-parallel --filter "$tests" 2>&1 | tee test-ocr.log
+          if grep -q 'Vision text recognition is unavailable here' test-ocr.log; then
+            echo "::error::Text recognition doesn't work on this machine, so these tests checked nothing"; exit 1
+          fi
+      - name: Handwriting recall test
+        # Its own run: 60 pages of Vision at once would slow the timing tests above.
+        working-directory: MarginCore
+        env:
+          MARGIN_RECALL: "1"
+        run: |
+          set -o pipefail
+          swift test -j 4 --filter 'handwritingSearchRecall|hersheyFontsParse' 2>&1 | tee test-recall.log
+          grep -E '^\[recall\]' test-recall.log || true
 
   app:
     name: App builds (iOS Simulator, macOS)
