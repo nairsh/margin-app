@@ -12,9 +12,11 @@ runs:
       run: |
         set -euo pipefail
         ls -d /Applications/Xcode*.app
-        xcode=$(ls -d ${XCODE_GLOB:-/Applications/Xcode_26*.app} 2>/dev/null | grep -viE 'beta|release_candidate|_rc' | sort -V | tail -1 || true)
+        # Follow links first: Xcode_27.3.app can be a link to Xcode_27.3_Release_Candidate.app.
+        xcode=$(for x in ${XCODE_GLOB:-/Applications/Xcode_27*.app}; do [ -d "$x" ] && (cd -P "$x" && pwd); done |
+            grep -viE 'beta|release_candidate|_rc' | sort -uV | tail -1 || true)
         if [ -z "$xcode" ]; then
-          echo "::error::No Xcode matching ${XCODE_GLOB:-/Applications/Xcode_26*.app} on this runner"
+          echo "::error::No Xcode matching ${XCODE_GLOB:-/Applications/Xcode_27*.app} on this runner"
           exit 1
         fi
         echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
