@@ -201,7 +201,7 @@ final class CaptureJourneys: CaptureCase {
         pause(2); step("landscape split")
         mark("rotate back"); XCUIDevice.shared.orientation = .portrait
         pause(2); step("portrait split")
-        tap(app.buttons["closeSplitTabButton"].firstMatch, "close the split"); pause(1); step("split closed")
+        tap(app.buttons["closeSplitTab_right"].firstMatch, "close the right side"); pause(1); step("split closed")
         narrowWindow(app)
         pause(1); step("narrow window")
         tap(app.buttons["backToLibraryButton"], "library in the narrow window"); pause(1); step("narrow library")

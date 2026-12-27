@@ -149,6 +149,11 @@ public enum ExportFileName {
     }
 }
 
+extension PageInfo {
+    /// Lines, dots or a grid show on this page, so an export can leave them out. An imported PDF's pages have none.
+    public var showsPaperTemplate: Bool { paper.pattern != .blank }
+}
+
 extension ExportSource {
     /// The same pages with blank paper: lines, dots and grids are left out, the paper colour stays. PDF
     /// backgrounds, ink, text and images are unchanged ("Include page template" off).

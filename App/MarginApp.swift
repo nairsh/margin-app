@@ -12,6 +12,7 @@ struct MarginApp: App {
         #endif
         #if os(iOS)
         _ = TextFocus.shared   // from the first field on
+        _ = WindowTheme.shared   // before the first window
         MTextStyle.applyToNavigationBars()
         AutomaticBackup.register(shared)
         #endif
@@ -91,6 +92,9 @@ private struct MarginScene: View {
         #endif
         .tint(DS.token.accentBlue)
         .preferredColorScheme(TestHooks.current.colorScheme ?? theme.colorScheme)
+        #if os(iOS)
+        .onChange(of: theme) { WindowTheme.shared.update() }
+        #endif
         #if DEBUG && os(macOS)
         .background(ScreenshotWindow(ready: session.shared.isLoaded && session.errorMessage == nil))
         #endif

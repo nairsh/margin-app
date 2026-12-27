@@ -49,11 +49,15 @@ struct ReadOnlyPage: View {
     var version: PageVersion? = nil
     /// What VoiceOver calls this preview; callers add the version time or deleted date.
     var label = "Read-only page preview"
+    /// Drawn earlier (`draw`): shown until this view has its own.
+    var ready: CGImage?
+    /// The page is drawn, or it is clear that it can't be.
+    var finished: () -> Void = {}
     @State private var image: CGImage?
     @State private var message: String?
     var body: some View {
         ZStack {
-            if let image {
+            if let image = image ?? (message == nil ? ready : nil) {
                 Image(decorative: image, scale: 1).resizable().scaledToFit().shadow(color: .black.opacity(0.15), radius: 5, y: 2)
                     .overlay(Rectangle().strokeBorder(.separator, lineWidth: 0.5))   // the page edge in dark mode
             }
@@ -73,21 +77,30 @@ struct ReadOnlyPage: View {
             image = nil; message = nil
             do {
                 var info = page
-                let content: PageContent
+                let drawn: CGImage?
                 if let version {
                     let snapshot = try await document.content(of: version)
                     info.paper = snapshot.paper
-                    content = PageContent(pageID: page.id, elements: snapshot.elements)
-                } else { content = try await document.loadContent(for: page.id, includingTrashed: true) }
-                let result = await RecoveryRenderer.shared.render(page: info, content: content, assets: document.assetURL(""))
+                    drawn = await Self.draw(info, PageContent(pageID: page.id, elements: snapshot.elements), of: document)
+                } else { drawn = try await Self.draw(page, of: document) }
                 try Task.checkCancellation()
-                image = result.image
+                image = drawn
                 if image == nil { message = "This page can't be shown." }
-            } catch is CancellationError {} catch { message = error.localizedDescription }
+                finished()
+            } catch is CancellationError {} catch { message = error.localizedDescription; finished() }
         }
+    }
+
+    static func draw(_ page: PageInfo, of document: NotebookDocument) async throws -> CGImage? {
+        await draw(page, try await document.loadContent(for: page.id, includingTrashed: true), of: document)
+    }
+    private static func draw(_ page: PageInfo, _ content: PageContent, of document: NotebookDocument) async -> CGImage? {
+        await RecoveryRenderer.shared.render(page: page, content: content, assets: document.assetURL("")).image
     }
 }
 
+/// The versions of one page. Restoring changes that page only, and the sheet says so: people come here worried about
+/// their notes. Restore waits until the version can be seen, and isn't offered for what is on the page already.
 struct PageHistoryView: View {
     let editor: EditorState
     let pageID: UUID
@@ -98,6 +111,18 @@ struct PageHistoryView: View {
     @State private var restoring = false
     @State private var missing = 0
     @State private var error: String?
+    /// The newest version, when the page still looks like it.
+    @State private var current: UUID?
+    /// The chosen version is what the page looks like now.
+    @State private var isOnPage = false
+    /// The versions whose content was read, and whose preview was drawn. Both for the chosen one: it can be restored.
+    @State private var checked: UUID?
+    @State private var previewed: UUID?
+    private struct Check: Equatable { let version: UUID?; let pageChanged: Date? }
+    private var ready: Bool { selected != nil && checked == selected?.id && previewed == selected?.id }
+    private var title: String {
+        editor.page(pageID) == nil ? "Deleted Page History" : "Page \(editor.pageNumber(of: pageID)) History"
+    }
     private var page: PageInfo? { editor.page(pageID) ?? editor.document.trashedPages.first { $0.id == pageID }?.info }
     private var days: [Date] { Array(Set(versions.map { Calendar.current.startOfDay(for: $0.at) })).sorted(by: >) }
 
@@ -123,23 +148,35 @@ struct PageHistoryView: View {
                         HStack { restoreButtons }
                         VStack { restoreButtons }
                     }
-                    Text("You can undo a restore.").mText(.caption).foregroundStyle(DS.token.textSecondary)
+                    Text(isOnPage ? "This is how the page looks now." : "Restoring changes this page only. You can undo it.").mText(.caption).foregroundStyle(DS.token.textSecondary)
                 }.padding(16).frame(maxWidth: .infinity).background(.bar)
             }
-            .mSheetPage().navigationTitle("Version History")
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).disabled(restoring) } }
+            .mSheetPage(title, confirmDisabled: restoring, confirm: { dismiss() })
             .task {
                 guard editor.commitText() else { error = editor.errorMessage; editor.errorMessage = nil; loading = false; return }   // said here, not in an alert too
                 editor.document.checkpoint()
                 versions = await editor.document.versions(of: pageID)
+                if let newest = versions.first, let content = try? await editor.document.content(of: newest),
+                   await editor.document.shows(content, on: pageID) { current = newest.id }
                 selected = versions.first
                 loading = false
             }
-            .task(id: selected?.id) {
-                missing = 0
+            // Again when sync changes the page under the open sheet: "current" and Restore follow it.
+            .task(id: Check(version: selected?.id, pageChanged: page?.modifiedAt)) {
+                missing = 0; isOnPage = false; checked = nil
                 guard let selected else { return }
-                do { let content = try await editor.document.content(of: selected); try Task.checkCancellation(); missing = content.missing }
-                catch is CancellationError {} catch { self.error = error.localizedDescription }
+                do {
+                    let content = try await editor.document.content(of: selected)
+                    let same = await editor.document.shows(content, on: pageID)
+                    try Task.checkCancellation()
+                    missing = content.missing; isOnPage = same; checked = selected.id
+                    if selected.id == versions.first?.id { current = same ? selected.id : nil }
+                    else if let newest = versions.first {
+                        let shown = await editor.document.shows(try await editor.document.content(of: newest), on: pageID)
+                        try Task.checkCancellation()
+                        current = shown ? newest.id : nil
+                    }
+                } catch is CancellationError {} catch { self.error = error.localizedDescription; checked = selected.id }
             }
         }
         #if os(iOS)
@@ -151,20 +188,25 @@ struct PageHistoryView: View {
         #endif
     }
     private var timeList: some View {
-        List {
+        let times = PageVersion.times(versions)
+        return List {
             ForEach(days, id: \.self) { day in
                 Section(day.formatted(date: .abbreviated, time: .omitted)) {
                     ForEach(versions.filter { Calendar.current.isDate($0.at, inSameDayAs: day) }) { version in
                         Button { selected = version; error = nil } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(version.at, style: .time).foregroundStyle(DS.token.textPrimary)
+                                    HStack(spacing: 8) {
+                                        Text(times[version.id] ?? "").foregroundStyle(DS.token.textPrimary)
+                                        if version.id == current { Text("Current").mText(.captionEmphasis).foregroundStyle(DS.token.accentBlue) }
+                                    }
                                     Text([version.elementCount == 1 ? "1 item" : "\(version.elementCount) items", version.reason.note].compactMap(\.self).joined(separator: " · ")).mText(.caption).foregroundStyle(DS.token.textSecondary)
                                 }
                                 Spacer()
                                 if selected == version { Image(systemName: "checkmark.circle.fill").foregroundStyle(DS.token.accentBlue).accessibilityHidden(true) }
                             }.padding(.vertical, 4)
                         }.accessibilityIdentifier("historyVersion").accessibilityAddTraits(selected == version ? .isSelected : [])
+                            .listRowBackground(selected == version ? DS.token.controlSelected : nil)
                     }
                 }
             }
@@ -173,13 +215,14 @@ struct PageHistoryView: View {
     @ViewBuilder private var preview: some View {
         if let page, let selected {
             ReadOnlyPage(page: page, document: editor.document, version: selected,
-                         label: "Preview of the version from \(selected.at.formatted(date: .abbreviated, time: .shortened))").id(selected.id)
+                         label: "Preview of the version from \(selected.at.formatted(date: .abbreviated, time: .shortened))",
+                         finished: { previewed = selected.id }).id(selected.id)
         }
     }
     @ViewBuilder private var restoreButtons: some View {
         Button("Restore") { restore(copy: false) }.buttonStyle(.mPrimary).accessibilityIdentifier("restoreVersionButton")
-            .disabled(selected == nil || restoring || missing > 0)
-        Button("Restore as Copy") { restore(copy: true) }.buttonStyle(.mSecondary).accessibilityIdentifier("restoreVersionCopyButton").disabled(selected == nil || restoring)
+            .disabled(!ready || isOnPage || restoring || missing > 0)
+        Button("Restore as Copy") { restore(copy: true) }.buttonStyle(.mSecondary).accessibilityIdentifier("restoreVersionCopyButton").disabled(!ready || restoring)
     }
     private func restore(copy: Bool) {
         guard let selected, editor.commitText() else { return }
@@ -229,8 +272,7 @@ struct DeletedPagesView: View {
                         }
                     }
                 }.padding(compact ? 16 : 24)
-            }.mSheetPage().navigationTitle("Deleted Pages")
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.keyboardShortcut(.cancelAction) } }
+            }.mSheetPage("Deleted Pages", confirm: { dismiss() })
         }.macSheetFrame(minWidth: 300, idealWidth: 760, minHeight: 480, idealHeight: 680)
     }
 }

@@ -26,7 +26,7 @@ struct V35TabRow: View {
         let mac = metrics.isMac
         let current = session.editor?.document.notebook.id
         // The buttons after the tabs, the row's paddings, and in split view the paired tab.
-        let room = Double(width) - 120 - Double(windowButtons) - (session.split == nil ? 0 : 303)
+        let room = Double(width) - 120 - Double(windowButtons) - (session.split == nil ? 0 : Double(MSplitTab.width(mac: mac)) + 4)
         let layout = TabRowLayout(count: tabs.count, room: room, hasActive: session.split == nil)
         let macWidth: CGFloat = tabs.count > 5 ? 124 : 180
         let overflows = mac ? CGFloat(tabs.count) * (macWidth + 4) + 120 > width : layout.overflows
@@ -99,18 +99,22 @@ struct V35TabRow: View {
             return true
         }
         .contextMenu {
-            if session.split?.contains(id) != true {
-                Button("Open in Split", systemImage: "rectangle.split.2x1") { session.openInSplit(id) }
-                    .accessibilityIdentifier("openInSplitButton")
-            }
-            Button("Move…", systemImage: "folder") { folderSheet = .move([id]) }
-            Button("Also Show In…", systemImage: "folder.badge.plus") { folderSheet = .alsoShow(id) }
-            Button("Move Tab Left", systemImage: "arrow.left") { session.moveTab(id, to: index - 1) }.disabled(index == 0)
-            Button("Move Tab Right", systemImage: "arrow.right") { session.moveTab(id, to: index + 1) }.disabled(index == session.openTabs.count - 1)
-            Button("Close Tab", systemImage: "xmark") { session.closeTab(id) }
-            Button("Close Other Tabs", systemImage: "xmark.square") {
-                for other in session.openTabs where other != id { session.closeTab(other) }
-            }.disabled(session.openTabs.count < 2)
+            Group {
+                if session.split?.contains(id) != true {
+                    Button("Open in Split", systemImage: "rectangle.split.2x1") { session.openInSplit(id) }
+                        .accessibilityIdentifier("openInSplitButton")
+                }
+                Button("Move…", systemImage: "folder") { folderSheet = .move([id]) }
+                Button("Also Show In…", systemImage: "folder.badge.plus") { folderSheet = .alsoShow(id) }
+                Divider()
+                Button("Move Tab Left", systemImage: "arrow.left") { session.moveTab(id, to: index - 1) }.disabled(index == 0)
+                Button("Move Tab Right", systemImage: "arrow.right") { session.moveTab(id, to: index + 1) }.disabled(index == session.openTabs.count - 1)
+                Divider()
+                Button("Close Tab", systemImage: "xmark") { session.closeTab(id) }
+                Button("Close Other Tabs", systemImage: "xmark.square") {
+                    for other in session.openTabs where other != id { session.closeTab(other) }
+                }.disabled(session.openTabs.count < 2)
+            }.contextMenuIcon()
         }
     }
 }

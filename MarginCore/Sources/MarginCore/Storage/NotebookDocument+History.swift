@@ -97,6 +97,16 @@ extension NotebookDocument {
         return try await Task.detached(priority: .userInitiated) { try writer.versionContent(v.pageID, id: v.id, package: package) }.value
     }
 
+    /// Whether the page looks like `content` already, so restoring it would change nothing. False when the page can't be read.
+    public func shows(_ content: VersionContent, on pageID: UUID) async -> Bool {
+        guard content.missing == 0, notebook.pages.contains(where: { $0.id == pageID }),
+              let now = try? await loadContent(for: pageID), let info = notebook.anyPage(pageID) else { return false }
+        // What `restore` would write.
+        let fit = Self.fitted(content.elements, links: content.links, recorded: content.shape, on: info, notebookID: notebook.id)
+        return ElementDiff(from: now.elements, to: fit.elements).isEmpty && info.paper == content.paper
+            && fit.links.map { $0 == info.links } ?? true && fit.shape.map { $0 == PageShape(info) } ?? true
+    }
+
     /// Makes the page look like `v` (as this device knew it), in place, as one undo step. The state it replaces
     /// is kept as a pinned version first. A trashed page comes back in the same step. Concurrent remote ink survives.
     public func restore(_ v: PageVersion) async throws {

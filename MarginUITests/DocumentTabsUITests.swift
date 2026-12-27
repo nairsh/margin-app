@@ -134,9 +134,14 @@ final class DocumentTabsUITests: XCTestCase {
         XCTAssertTrue(inked.appears(timeout: 5))
         app.documentTab("Chemistry").tap()
         XCTAssertTrue(wait("isSelected == true", app.documentTab("Chemistry")))
+        // SwiftUI itself keeps the screen it took away last until the next touch, so go on working first.
+        XCTAssertTrue(empty.appears(timeout: 5))
+        waitStill(empty)
+        empty.drag(from: (0.3, 0.3), to: (0.6, 0.35))
+        XCTAssertTrue(inked.appears(timeout: 5))
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
             CFNotificationName("com.nairsh.margin.test.memoryWarning" as CFString), nil, nil, true)
-        XCTAssertTrue(wait("label == '1 editors'", editors), "only the tab on screen keeps its editor")
+        XCTAssertTrue(wait("label == '1 editors'", editors), "only the tab on screen keeps its editor. Now: \(editors.value ?? "")")
         XCTAssertEqual(tabTitles(app).count, 3)
         app.documentTab("Welcome to Margin").tap()
         XCTAssertTrue(wait("label == 'Page 2 of 3'", page))
@@ -145,6 +150,22 @@ final class DocumentTabsUITests: XCTestCase {
         XCTAssertTrue(waitFor { app.buttons["undoButton"].isEnabled })
         app.buttons["undoButton"].tap()
         XCTAssertTrue(waitFor { !inked.exists }, "undo still works")
+    }
+
+    /// An action chosen in a group of the "…" menu, two menus deep, must not keep the menu and the notebook behind it.
+    func testAMenuGroupLetsItsNotebookGo() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = launchApp(Seed.tabs + ["-MarginMemoryWarningTest", "YES"])
+        let editors = app.staticTexts["liveEditorCount"]
+        XCTAssertTrue(wait("label == '3 editors'", editors))
+        tapMoreItem("zoomMenu", app)
+        app.buttons["zoomPreset100"].waitAndTap()
+        XCTAssertTrue(app.element("documentMoreMenu").waitForNonExistence(timeout: 5))
+        app.documentTab("Chemistry").tap()
+        XCTAssertTrue(wait("isSelected == true", app.documentTab("Chemistry")))
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName("com.nairsh.margin.test.memoryWarning" as CFString), nil, nil, true)
+        XCTAssertTrue(wait("label == '1 editors'", editors), "only the tab on screen keeps its editor")
     }
 
     func testDarkEditorTabsAndTemplatePicker() {

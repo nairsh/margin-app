@@ -131,13 +131,13 @@ struct MFloatingToolbar: View {
         .gesture(dragGesture)
         .contextMenu {
             Button("Dock Left", systemImage: "sidebar.left") { onDock(.leading) }
-                .accessibilityIdentifier("focusDockButton_leading")
+                .accessibilityIdentifier("focusDockButton_leading").contextMenuIcon()
             Button("Dock Right", systemImage: "sidebar.right") { onDock(.trailing) }
-                .accessibilityIdentifier("focusDockButton_trailing")
+                .accessibilityIdentifier("focusDockButton_trailing").contextMenuIcon()
             Button("Dock Top", systemImage: "arrow.up.to.line") { onDock(.horizontal) }
-                .accessibilityIdentifier("focusDockButton_horizontal")
+                .accessibilityIdentifier("focusDockButton_horizontal").contextMenuIcon()
             Button("Minimize", systemImage: "arrow.down.to.line") { onDock(.minimised) }
-                .accessibilityIdentifier("focusDockButton_minimised")
+                .accessibilityIdentifier("focusDockButton_minimised").contextMenuIcon()
         }
         .accessibilityLabel("Drag to dock, or open the dock menu")
         .accessibilityIdentifier("floatingToolbarGrip")

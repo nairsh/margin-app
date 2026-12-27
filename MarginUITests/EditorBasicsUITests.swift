@@ -86,6 +86,77 @@ final class EditorBasicsUITests: XCTestCase {
         XCTAssertTrue(waitCount(6, app.pageCanvas))
     }
 
+    /// Typing low on the page: the pages scroll so the line stays above the keyboard, and the last line is drawn whole.
+    func testTheLineBeingTypedStaysAboveTheKeyboard() {
+        let app = launchApp(Seed.demoNoPages, canvasTimeout: 10)
+        app.buttons["toolText"].tap()
+        app.point(0.3, 0.88).tap()
+        let box = app.textViews["inlineTextEditor"]
+        XCTAssertTrue(box.appears(timeout: 5))
+        box.typeText("First line")
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.appears(timeout: 5), "the on-screen keyboard is part of this test")
+        waitStill(box)
+        shot("Text box above the keyboard", app)
+        XCTAssertLessThan(box.frame.maxY, keyboard.frame.minY, "\(box.frame) under \(keyboard.frame)")
+        for line in 2...8 { box.typeText("\nLine \(line)") }
+        waitStill(box)
+        shot("Eight lines above the keyboard", app)
+        XCTAssertLessThan(box.frame.maxY, keyboard.frame.minY, "\(box.frame) under \(keyboard.frame)")
+        XCTAssertGreaterThan(box.frame.minY, 0)
+        // Closed, the page takes the text; the pages are not left scrolled past their end.
+        app.buttons["finishTextButton"].tap()
+        XCTAssertTrue(waitCount(5, app.pageCanvas))
+        shot("After the keyboard has gone", app)
+    }
+
+    /// A text box taller than the room above the keyboard: selecting leaves the pages where they are, moving the cursor doesn't.
+    func testSelectingInALongTextBoxLeavesThePagesInPlace() {
+        let app = launchApp(Seed.demoNoPages, canvasTimeout: 10)
+        app.buttons["toolText"].tap()
+        app.point(0.3, 0.16).tap()   // the welcome text
+        let box = app.textViews["inlineTextEditor"], keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(box.appears(timeout: 5))
+        box.typeText((1...30).map { "\nLine \($0)" }.joined())
+        XCTAssertTrue(keyboard.appears(timeout: 5), "the on-screen keyboard is part of this test")
+        waitStill(box)
+        let atEnd = box.frame
+        XCTAssertGreaterThan(atEnd.height, keyboard.frame.minY, "taller than the room above the keyboard")
+        app.typeKey(.upArrow, modifierFlags: .command)
+        XCTAssertTrue(waitFor { box.frame.minY > atEnd.minY + 50 }, "the pages follow the cursor to the first line")
+        waitStill(box)
+        let atStart = box.frame
+        XCTAssertGreaterThan(atStart.minY, 0)
+        app.typeKey("a", modifierFlags: .command)
+        XCTAssertFalse(waitFor(timeout: 2) { abs(box.frame.minY - atStart.minY) > 1 }, "\(box.frame), was \(atStart)")
+        shot("All selected in a long text box", app)
+        // It really was selected: typing takes its place.
+        box.typeText("x")
+        XCTAssertEqual(box.value as? String, "x")
+    }
+
+    /// Landscape, both sidebars and the keyboard leave the page a corner: the library's sidebar goes while typing (UX-046).
+    func testTypingInLandscapeMakesRoomForThePage() {
+        useLandscape()
+        let app = launchApp(Seed.demo + ["-MarginShowPages", "YES"], canvasTimeout: 10)
+        let sidebar = app.element("workspaceSidebar")
+        if !sidebar.appears(timeout: 2) { app.buttons["toggleSidebarButton"].firstMatch.tap() }
+        XCTAssertTrue(sidebar.appears(timeout: 5))
+        waitStill(sidebar)
+        app.buttons["toolText"].tap()
+        waitStill(app.pageCanvas)
+        app.pageCanvas.point(0.3, 0.3).tap()
+        let box = app.textViews["inlineTextEditor"]
+        XCTAssertTrue(box.appears(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.appears(timeout: 5), "the on-screen keyboard is part of this test")
+        XCTAssertTrue(sidebar.waitForNonExistence(timeout: 5))
+        waitStill(box)
+        shot("Typing in landscape", app)
+        box.typeText("Still the same text box")
+        app.buttons["finishTextButton"].tap()
+        XCTAssertTrue(sidebar.appears(timeout: 5), "it comes back by itself")
+    }
+
     /// Killed without a warning (a crash, an empty battery), with a text box still open: at most the last seconds are lost.
     func testAKilledAppKeepsInkAndTextStillBeingTyped() {
         let app = launchApp(Seed.demoNoPages, canvasTimeout: 10)

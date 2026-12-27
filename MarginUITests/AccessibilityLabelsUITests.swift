@@ -35,10 +35,8 @@ final class AccessibilityLabelsUITests: XCTestCase {
         let app = launchApp(Seed.demoNoPages + ["-MarginTestPDFPages", "3", "-MarginForcePencilOnly", "YES", "-MarginSpokenValues", "YES"],
                             canvasTimeout: nil)
         importTestPDF(app)
-        app.buttons["importShowInLibrary"].waitAndTap(timeout: 15)
-        app.buttons["notebookTile_Orchard"].waitAndTap(timeout: 15)
         let canvas = app.pageCanvas
-        XCTAssertTrue(canvas.appears(timeout: 10))
+        XCTAssertTrue(canvas.appears(timeout: 20))
         XCTAssertTrue(wait("value BEGINSWITH 'PDF page'", canvas), "canvas value: \(canvas.value ?? "")")
     }
 }

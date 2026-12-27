@@ -8,6 +8,12 @@ import UIKit
 final class TextFocus: NSObject {
     static let shared = TextFocus()
     private(set) var isTyping = false
+    /// Where the keyboard is on the screen, `nil` while it is away or floats: a floating one can be moved off the text.
+    @ObservationIgnored private(set) var keyboard: CGRect? {
+        didSet { if isKeyboardDocked != (keyboard != nil) { isKeyboardDocked = keyboard != nil } }
+    }
+    /// The on-screen keyboard covers the bottom of the screen. Observed, unlike its place, which changes while it moves.
+    private(set) var isKeyboardDocked = false
     @ObservationIgnored private let fields = NSHashTable<UIView>.weakObjects()
 
     private override init() {
@@ -19,6 +25,7 @@ final class TextFocus: NSObject {
         for name in [UITextField.textDidEndEditingNotification, UITextView.textDidEndEditingNotification] {
             center.addObserver(self, selector: #selector(ended), name: name, object: nil)
         }
+        center.addObserver(self, selector: #selector(keyboardMoves), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         // Another window's field keeps its focus, but gets no keys.
         center.addObserver(self, selector: #selector(update), name: UIWindow.didBecomeKeyNotification, object: nil)
     }
@@ -30,6 +37,11 @@ final class TextFocus: NSObject {
     @objc private func ended(_ note: Notification) {
         if let field = note.object as? UIView { fields.remove(field) }
         update()
+    }
+    @objc private func keyboardMoves(_ note: Notification) {
+        guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
+        let screen = (note.object as? UIScreen ?? UIScreen.main).bounds
+        keyboard = frame.height > 0 && frame.minY < screen.maxY && frame.maxY >= screen.maxY - 1 ? frame : nil
     }
     @objc private func update() {
         let typing = fields.allObjects.contains { $0.window?.isKeyWindow == true }

@@ -58,7 +58,55 @@ public struct NotebookRepair: Equatable, Sendable {
     }
 }
 
+/// A notebook that couldn't be read, with what its files still tell about it.
+public struct UnreadableNotebook: Equatable, Identifiable, Sendable {
+    public let id: UUID
+    /// nil when the name is gone too.
+    public let title: String?
+    /// Its last change, or when its file was last written.
+    public let changedAt: Date?
+    /// Damaged: `LibraryStore.repairNotebook`. Not when it can't be read right now, or is from a newer Margin.
+    public let isRepairable: Bool
+
+    /// "“Biology” · Dec 20, 2026", one line each. More than `limit` end in "and 3 more".
+    public static func names(_ notebooks: [UnreadableNotebook], limit: Int = 5) -> [String] {
+        // "and 1 more" would take the line its name can have.
+        let shown = notebooks.count <= limit + 1 ? notebooks[...] : notebooks.prefix(limit)
+        let lines = shown.map { notebook in
+            [notebook.title.map { "“\($0)”" } ?? "A notebook without a name",
+             notebook.changedAt?.formatted(date: .abbreviated, time: .omitted)].compactMap(\.self).joined(separator: " · ")
+        }
+        return lines + (shown.count < notebooks.count ? ["and \(notebooks.count - shown.count) more"] : [])
+    }
+}
+
 extension LibraryStore {
+    /// Part of the library is there but couldn't be read: an empty page must not look like an empty library.
+    public var isPartlyUnreadable: Bool { libraryProblem != nil || !unreadableIDs.isEmpty }
+    /// Changes when a notebook turns out to be damaged or is repaired.
+    public var unreadableIDs: Set<UUID> { damagedNotebookIDs.union(unreadableNotebookIDs) }
+
+    /// Names and dates of the notebooks behind `unreadableNotice`, by name. Reads their files: ask when
+    /// `unreadableIDs` changes, not on every redraw.
+    public func unreadableNotebooks() -> [UnreadableNotebook] {
+        unreadableIDs.map { id in
+            let file = Layout.notebookFile(Layout.package(rootURL, id)), summary = summaries[id]
+            let left = NotebookRebuild.nameAndDate(try? Layout.readIfExists(file))
+            let written = try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date
+            return UnreadableNotebook(id: id, title: left.title ?? summary?.title, changedAt: left.changedAt ?? summary?.modifiedAt ?? written,
+                                      isRepairable: damagedNotebookIDs.contains(id))
+        }
+        // Those without a name last; the id keeps the order the same every time.
+        .sorted { a, b in
+            switch (a.title, b.title) {
+            case let (x?, y?) where x != y: x.localizedStandardCompare(y) == .orderedAscending
+            case (_?, nil): true
+            case (nil, _?): false
+            default: UUID.precedes(a.id, b.id)
+            }
+        }
+    }
+
     /// Rebuilds library.json from what can still be read of it, plus a folder or tag named "Recovered …" for each one a
     /// notebook uses that is gone. Throws, changing nothing, when the file isn't damaged but can't be read.
     @discardableResult
@@ -226,6 +274,12 @@ enum NotebookRebuild {
     static func pageFiles(_ package: URL) -> Set<UUID> {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: Layout.pagesDir(package).path)) ?? []
         return Set(names.filter { $0.hasSuffix(".json") }.compactMap { UUID(uuidString: String($0.dropLast(5))) })
+    }
+
+    /// What a damaged notebook.json still says of its name and last change.
+    static func nameAndDate(_ damaged: Data?) -> (title: String?, changedAt: Date?) {
+        let left = damaged.flatMap(JSONSalvage.readable).flatMap { try? JSONDecoder().decode(Remains.self, from: $0.data) }
+        return (left?.title, left?.modifiedAt)
     }
 
     static func rebuild(_ id: UUID, package: URL, damaged: Data?, summary: NotebookSummary?, addPDFPages: Bool)

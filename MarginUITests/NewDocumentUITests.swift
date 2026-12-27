@@ -15,7 +15,7 @@ final class NewDocumentUITests: XCTestCase {
 
     private func sheet(_ app: XCUIApplication) -> XCUIElement { app.element("newDocumentSheet") }
 
-    /// Home's "+ New", then New Document….
+    /// Home's "+ New", then New Notebook with Options….
     private func openSheet(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
         let new = app.buttons["homeNewButton"]
         XCTAssertTrue(new.appears(timeout: 10), file: file, line: line)
@@ -30,48 +30,37 @@ final class NewDocumentUITests: XCTestCase {
     }
 
     /// THE-152: one press of "+" shows the options and stays open; a press beside them or a late second press closes them
-    /// and makes nothing. Quick Note is also an ordinary row, for people who can't double-click.
+    /// and makes nothing. There are two ways to a notebook: at once, or with options.
     func testPlusShowsTheOptions() {
         let app = launch()
-        let new = app.buttons["homeNewButton"], quickNote = app.buttons["command.app.quickNote"]
+        let new = app.buttons["homeNewButton"], notebook = app.buttons["newNotebookMenuItem"]
         XCTAssertTrue(new.appears(timeout: 10))
         waitStill(new)
         new.tap()
-        XCTAssertTrue(quickNote.appears(timeout: 3))
+        XCTAssertTrue(notebook.appears(timeout: 3))
         for id in ["newNotebookMenuItem", "newDocumentMenuItem", "newFolderMenuItem", "importPDFButton"] {
             XCTAssertTrue(app.buttons[id].isHittable, id)
         }
-        waitStill(quickNote)
+        XCTAssertEqual(app.buttons["newDocumentMenuItem"].label, "New Notebook with Options…")
+        XCTAssertFalse(app.buttons["command.app.quickNote"].exists, "no third way")
+        waitStill(notebook)
         shot("THE-152 options of +", app)
         app.point(0.6, 0.9).tap()
-        XCTAssertTrue(quickNote.waitForNonExistence(timeout: 3), "a press beside the options closes them")
+        XCTAssertTrue(notebook.waitForNonExistence(timeout: 3), "a press beside the options closes them")
 
         let place = app.point(0, 0).withOffset(CGVector(dx: new.frame.midX, dy: new.frame.midY))   // the button is behind the options
         place.tap()
-        XCTAssertTrue(quickNote.appears(timeout: 3))
-        waitStill(quickNote)   // longer than a double-click
+        XCTAssertTrue(notebook.appears(timeout: 3))
+        waitStill(notebook)   // longer than a double-click
         place.tap()
-        XCTAssertTrue(quickNote.waitForNonExistence(timeout: 3), "a late second press closes them")
+        XCTAssertTrue(notebook.waitForNonExistence(timeout: 3), "a late second press closes them")
         XCTAssertFalse(app.pageCanvas.appears(timeout: 1))
         XCTAssertEqual(quickNotes(app).count, 0)
-
-        place.tap()
-        quickNote.waitAndTap()
-        XCTAssertTrue(app.pageCanvas.appears(timeout: 15))
-        tapHome(app)
-        XCTAssertTrue(quickNotes(app).firstMatch.appears(timeout: 8))
-        XCTAssertEqual(quickNotes(app).count, 1)
     }
 
-    /// THE-152: a double-click on any "+" opens one quick note, asks nothing (also with Skip the options off) and leaves
-    /// no menu behind.
+    /// THE-152: a double-click on any "+" opens one quick note, asks nothing and leaves no menu behind.
     func testDoubleTapOnPlusMakesOneQuickNote() {
         let app = launch()
-        openSettings(app, section: "general")
-        let toggle = app.switches["quickNewNotebookSwitch"].firstMatch
-        XCTAssertTrue(toggle.appears(timeout: 5))
-        flip(toggle)
-        closeSettings(app)
         // A third tap must not open the options over the note. XCTest's taps are faster than a person's, so the last
         // time is two taps 0.25 s apart.
         for (index, (id, taps)) in [("homeNewButton", 2), ("newButton", 2), ("homeNewButton", 3), ("homeNewButton", 0)].enumerated() {
@@ -88,10 +77,10 @@ final class NewDocumentUITests: XCTestCase {
             if !opened { shot("THE-152 no note after \(taps) taps on \(id)", app) }
             XCTAssertTrue(opened, "\(id), \(taps) taps: the note opens")
             XCTAssertFalse(sheet(app).exists, "\(id): nothing is asked")
-            XCTAssertFalse(app.buttons["command.app.quickNote"].exists, "\(id): no menu over the note")
+            XCTAssertFalse(app.buttons["newNotebookMenuItem"].exists, "\(id): no menu over the note")
             tapHome(app)
             XCTAssertTrue(quickNotes(app).firstMatch.appears(timeout: 8))
-            XCTAssertFalse(app.buttons["command.app.quickNote"].exists, "\(id): no menu on Home")
+            XCTAssertFalse(app.buttons["newNotebookMenuItem"].exists, "\(id): no menu on Home")
             XCTAssertEqual(quickNotes(app).count, index + 1, "\(id): one note each")
         }
         shot("THE-152 Home with quick notes", app)
@@ -210,19 +199,22 @@ final class NewDocumentUITests: XCTestCase {
         XCTAssertTrue(app.buttons["notebookTile_Untitled Notebook"].appears(timeout: 8))
     }
 
-    /// Settings > General > Skip the options off: New Notebook shows the N6 sheet instead.
-    func testQuickNewNotebookOffAlwaysShowsTheSheet() throws {
+    /// Dark paper: chosen in the sheet, on the new page, and there the next time. Black ink is written so that it can be seen.
+    func testDarkPaperInTheSheet() {
         let app = launch()
-        openSettings(app, section: "general")
-        let toggle = app.switches["quickNewNotebookSwitch"].firstMatch
-        XCTAssertTrue(toggle.appears(timeout: 5))
-        XCTAssertEqual(toggle.value as? String, "1", "on by default")
-        flip(toggle)
-        XCTAssertTrue(wait("value == '0'", toggle))
-        closeSettings(app)
-        app.buttons["homeNewButton"].tap(); app.buttons["newNotebookMenuItem"].waitAndTap()
-        XCTAssertTrue(app.otherElements["newDocumentSheet"].firstMatch.appears(timeout: 8), "the sheet, not a new notebook")
+        openSheet(app)
+        XCTAssertTrue(app.buttons["newDocumentColor_white"].isSelected)
+        app.buttons["newDocumentColor_dark"].tap()
+        XCTAssertTrue(app.buttons["newDocumentColor_dark"].isSelected)
+        shot("New notebook with dark paper", app)
+        app.buttons["newDocumentCreate"].tap()
+        XCTAssertTrue(app.pageCanvas.appears(timeout: 15))
+        app.pageCanvas.drag(from: (0.2, 0.3), to: (0.7, 0.35))
+        XCTAssertTrue(wait("value BEGINSWITH '1 elements'", app.pageCanvas), "\(app.pageCanvas.value ?? "")")
+        shot("Pen on dark paper", app)
+        tapHome(app)
+        openSheet(app)
+        XCTAssertTrue(app.buttons["newDocumentColor_dark"].isSelected, "remembered")
         app.buttons["newDocumentCancel"].tap()
-        XCTAssertFalse(app.buttons["notebookTile_Untitled Notebook"].appears(timeout: 2), "nothing created")
     }
 }

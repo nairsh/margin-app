@@ -15,7 +15,7 @@ private final class TileDrawing: NSObject, CALayerDelegate, Sendable {
         var generation = 0
         var hasPendingHandoffs = false
         var opening: Signposts.Interval?
-        var onDrawn: (@MainActor @Sendable (Int) -> Void)?
+        var onDrawn: (@MainActor @Sendable (Int, CGRect) -> Void)?
     }
     private let state = Mutex(State())
     /// Draws only the highlights of a PDF page (`CanvasLayers.highlights`).
@@ -24,8 +24,8 @@ private final class TileDrawing: NSObject, CALayerDelegate, Sendable {
     /// The number of the content set last.
     var latest: Int { state.withLock { $0.generation } }
 
-    /// Called on the main thread after a tile is drawn, only when handoffs are waiting to retire.
-    func setOnDrawn(_ onDrawn: @escaping @MainActor @Sendable (Int) -> Void) {
+    /// Called on the main thread after a tile is drawn, with its place on the page, only when handoffs are waiting to retire.
+    func setOnDrawn(_ onDrawn: @escaping @MainActor @Sendable (Int, CGRect) -> Void) {
         state.withLock { $0.onDrawn = onDrawn }
     }
     func set(page: PageInfo, content: PageContent, images: [String: RenderedThumbnail], hiddenElementIDs: Set<UUID> = []) {
@@ -45,12 +45,13 @@ private final class TileDrawing: NSObject, CALayerDelegate, Sendable {
         let now = state.withLock { $0 }
         guard let snap = now.snapshot else { return }
         let (page, content, images, hiddenElementIDs) = snap
+        let rect = context.boundingBoxOfClipPath
         PageRenderer.draw(page: page, content: content, in: context,
-            rect: context.boundingBoxOfClipPath, image: { images[$0]?.image },
+            rect: rect, image: { images[$0]?.image },
             drawBackground: page.pdfBacking == nil, part: page.pdfBacking == nil ? .all : highlights ? .highlights : .ink, hiddenElementIDs: hiddenElementIDs)
         now.opening?.end()
         if now.hasPendingHandoffs, let onDrawn = now.onDrawn {
-            DispatchQueue.main.async { MainActor.assumeIsolated { onDrawn(now.generation) } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { onDrawn(now.generation, rect) } }
         }
     }
 }
@@ -113,18 +114,39 @@ final class CanvasLayers {
 
     /// Preview only; the original samples remain available for undo at pen-up.
     func previewShape(as shape: RecognizedShape? = nil) -> RecognizedShape? {
-        guard tool == .pen || tool == .highlighter,
-              let shape = shape ?? ShapeRecognizer.recognize(points) else { return nil }
+        guard tool == .pen || tool == .highlighter, textLines == nil,   // a highlight on a line of text is straight already
+              let shape = shape ?? (tool == .highlighter ? ShapeRecognizer.recognizeHighlight(points) : ShapeRecognizer.recognize(points)) else { return nil }
         let original = Stroke(tool: tool == .pen ? .pen : .highlighter, color: color, width: width, points: points, penStyle: penStyle)
-        let clean = ShapeRecognizer.cleanStroke(original, as: shape)
         CATransaction.begin(); CATransaction.setDisableActions(true)
+        showInstead([ShapeRecognizer.cleanStroke(original, as: shape)])
+        CATransaction.commit()
+        return shape
+    }
+
+    /// Hides the ink as drawn, until the next samples, and shows what it becomes.
+    private func showInstead(_ strokes: [Stroke]) {
         live.sublayers?.forEach { $0.isHidden = true }
-        shapePreview.path = StrokeGeometry.path(for: clean)
+        let path = CGMutablePath()
+        for stroke in strokes { path.addPath(StrokeGeometry.path(for: stroke)) }
+        shapePreview.path = path
         shapePreview.fillColor = ColorRGBA(r: color.r, g: color.g, b: color.b).cgColor
         shapePreview.isHidden = false
         live.addSublayer(shapePreview)
-        CATransaction.commit()
-        return shape
+    }
+
+    /// The highlight shows while it is drawn as it will be saved: along the lines of a PDF's text, or ruler-straight.
+    private func showStraightHighlight() {
+        if let textHighlight, CACurrentMediaTime() >= nextLookup {
+            let start = CACurrentMediaTime()
+            textLines = textHighlight(points)
+            let end = CACurrentMediaTime()
+            nextLookup = end + 3 * (end - start)   // on a page where it is slow, most of the time stays free for the ink
+        }
+        if let textLines {
+            showInstead(textLines)
+        } else if input.options.highlighterMode == .straight, points.count > 1 {
+            showInstead([Stroke(tool: .highlighter, color: color, width: width, points: StrokeGeometry.straightened(points), penStyle: penStyle)])
+        }
     }
 
     /// Detail levels for both tile layers: 2^bias is the most a tile is magnified over the layer's own scale (page
@@ -147,7 +169,7 @@ final class CanvasLayers {
             layer.levelsOfDetail = Self.detailBias + 1
             layer.levelsOfDetailBias = Self.detailBias
             layer.contentsScale = 2
-            drawing.setOnDrawn { [weak self, weak drawing] generation in if let drawing { self?.tilesDrew(drawing, generation) } }
+            drawing.setOnDrawn { [weak self, weak drawing] generation, rect in if let drawing { self?.tilesDrew(drawing, generation, rect) } }
         }
         highlights.isHidden = true
         live.allowsGroupOpacity = true
@@ -159,21 +181,40 @@ final class CanvasLayers {
     }
 
     /// Finished strokes stay on screen until the tiles showing them have drawn, so pen-up never blinks.
-    /// `waiting`: the tile layers that still have to draw it, each with its content that includes the stroke; nil until
-    /// the document update arrives.
-    private var handoffs: [(layer: CALayer, bounds: CGRect, waiting: [(tiles: TileDrawing, generation: Int?)])] = []
+    /// `waiting`: the tile layers that still have to draw it, each with its content that includes the stroke (nil until
+    /// the document update arrives) and how much of the stroke's box its tiles have covered since.
+    private struct Handoff {
+        let layer: CALayer
+        let bounds: CGRect
+        var waiting: [(tiles: TileDrawing, generation: Int?, cover: TileCover)]
+        init(layer: CALayer, bounds: CGRect, waiting: [TileDrawing]) {
+            self.layer = layer; self.bounds = bounds
+            self.waiting = waiting.map { ($0, nil, TileCover(bounds)) }
+        }
+    }
+    private var handoffs: [Handoff] = []
     private var handoffDrop: DispatchWorkItem?
+    private var partDrop: DispatchWorkItem?
 
-    private func tilesDrew(_ drawing: TileDrawing, _ generation: Int) {
-        for i in handoffs.indices { handoffs[i].waiting.removeAll { $0.tiles === drawing && ($0.generation ?? .max) <= generation } }
-        let done = handoffs.filter(\.waiting.isEmpty).map(\.layer)
-        guard !done.isEmpty else { return }
-        // Tiles crossing the stroke land one by one; drop the hold a couple of frames after the last.
+    private func tilesDrew(_ drawing: TileDrawing, _ generation: Int, _ rect: CGRect) {
+        for i in handoffs.indices {
+            for j in handoffs[i].waiting.indices where handoffs[i].waiting[j].tiles === drawing && (handoffs[i].waiting[j].generation ?? .max) <= generation {
+                handoffs[i].waiting[j].cover.add(rect)
+            }
+        }
         // Kept short because translucent ink (pencil, highlighter) shows double while both are up.
-        handoffDrop?.cancel()
-        let drop = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.dropHandoffs(done) } }
-        handoffDrop = drop
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.035, execute: drop)
+        let done = handoffs.filter { $0.waiting.allSatisfy(\.cover.isComplete) }.map(\.layer)
+        if !done.isEmpty { drop(done, after: 0.035, &handoffDrop) }
+        // Zoomed in, a stroke crosses several tiles, and dropped at the first one it would vanish and come back in pieces.
+        // The tiles of a part off the screen are never drawn, so after a pause it goes all the same.
+        let begun = handoffs.filter { $0.waiting.allSatisfy(\.cover.isBegun) }.map(\.layer)
+        if begun.count > done.count { drop(begun, after: 0.2, &partDrop) }
+    }
+    private func drop(_ layers: [CALayer], after seconds: Double, _ item: inout DispatchWorkItem?) {
+        item?.cancel()
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.dropHandoffs(layers) } }
+        item = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
     }
 
     // MARK: A selection being dragged (THE-136)
@@ -189,7 +230,7 @@ final class CanvasLayers {
         guard let lift else {
             guard let old = lifted else { return }
             lifted = nil
-            handoffs.append((old.layer, old.layer.frame.union(old.frame), [(tiles, nil)]))
+            handoffs.append(Handoff(layer: old.layer, bounds: old.layer.frame.union(old.frame), waiting: [tiles]))
             tiles.setHasPendingHandoffs(true)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
                 MainActor.assumeIsolated { self?.dropHandoffs([old.layer]) }
@@ -243,9 +284,24 @@ final class CanvasLayers {
         committed.insertSublayer(hold, below: trace)
         // On a PDF page a highlight can be in both: with the ink where it lies on a photo or sticky note.
         let waiting = tool == .highlighter && shown?.page.pdfBacking != nil ? [tiles, highlightTiles] : [tiles]
-        handoffs.append((hold, bounds, waiting.map { ($0, nil) }))
+        handoffs.append(Handoff(layer: hold, bounds: bounds, waiting: waiting))
         for drawing in waiting { drawing.setHasPendingHandoffs(true) }
         // Safety net when the stroke is dropped and no redraw follows.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            MainActor.assumeIsolated { self?.dropHandoffs([hold]) }
+        }
+    }
+
+    /// The text box that was just closed: its editor is gone at once, the tiles still have to draw it.
+    private func holdText(_ elements: [CanvasElement], page: PageInfo, images: [String: RenderedThumbnail], scale: CGFloat) {
+        let frame = elements.reduce(CGRect.null) { $0.union($1.bounds) }.insetBy(dx: -4, dy: -4)
+        guard let picture = PageRenderer.picture(of: elements, on: page, area: frame, scale: scale, image: { images[$0]?.image }) else { return }
+        let hold = CALayer()
+        hold.frame = frame
+        hold.contents = picture
+        committed.insertSublayer(hold, below: trace)
+        handoffs.append(Handoff(layer: hold, bounds: frame, waiting: [tiles]))
+        tiles.setHasPendingHandoffs(true)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
             MainActor.assumeIsolated { self?.dropHandoffs([hold]) }
         }
@@ -314,6 +370,11 @@ final class CanvasLayers {
         let restarted = session !== eraserSession
         eraserSession = session
         guard let area else { return }
+        // A dragged selection comes back too, but it has its own picture (`setLift`).
+        if let shownAgain = old?.hiddenElementIDs.subtracting(hiddenElementIDs), !shownAgain.isEmpty, !handoffs.contains(where: { $0.waiting.contains { $0.generation == nil } }) {
+            let closed = snapshot.content.elements.filter { if case .text = $0 { shownAgain.contains($0.id) } else { false } }
+            if !closed.isEmpty { holdText(closed, page: page, images: images, scale: displayScale * size.width / max(1, page.size.width)) }
+        }
         var content = snapshot.content
         // Nothing that lands during an eraser drag may bring the ink erased so far back.
         if let eraserSession { content.elements = eraserSession.previewElements() }
@@ -403,6 +464,11 @@ final class CanvasLayers {
         drawTiles(shown, content: content, in: dirty.insetBy(dx: -2, dy: -2))
     }
 
+    /// The strokes a highlight becomes on the lines of the PDF's text; nil when it isn't along text. Only while one is drawn.
+    private var textHighlight: (([StrokePoint]) -> [Stroke]?)?
+    private var textLines: [Stroke]?
+    private var nextLookup: CFTimeInterval = 0
+
     func releasePDF() {
         previewTask?.cancel()
         pictureTask?.cancel(); nextPicture = nil
@@ -410,11 +476,12 @@ final class CanvasLayers {
         pdfDrawing.clear()
     }
 
-    func begin(_ input: StrokeInput) {
+    func begin(_ input: StrokeInput, textHighlight: (([StrokePoint]) -> [Stroke]?)? = nil) {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         cancel()
         self.input = input
+        self.textHighlight = textHighlight
         if tool == .eraser, let elements = shown?.snapshot.content.elements {
             eraserSession = PageEditing.EraserSession(elements: elements, radius: CGFloat(width), pixelEraser: input.options.eraserMode == .partial,
                                                       eraseHighlighterOnly: input.options.eraseHighlighterOnly)
@@ -495,6 +562,7 @@ final class CanvasLayers {
                 merged.fillColor = fill
                 live.insertSublayer(merged, at: 0)
             }
+            if tool == .highlighter { showStraightHighlight() }
         } else if tool == .eraser {
             eraseLive(new)
             // The eraser shows only its footprint (radius = width, as the hit test uses), never a dashed outline.
@@ -543,6 +611,7 @@ final class CanvasLayers {
             drawTiles(shown, content: shown.snapshot.content, in: nil)
         }
         points.removeAll(keepingCapacity: true); ink = LiveInk()
+        textHighlight = nil; textLines = nil; nextLookup = 0
         live.sublayers?.forEach { $0.removeFromSuperlayer() }
         // A shape preview hid them; the next stroke uses them again.
         tip.isHidden = false; merged.isHidden = false

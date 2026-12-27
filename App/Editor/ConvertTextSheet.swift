@@ -24,14 +24,28 @@ struct ConvertTextSheet: View {
         NavigationStack {
             ScrollView {
                 content
-                    .padding(16)
+                    .padding(.horizontal, 24).padding(.vertical, 16)   // in line with the header
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .mSheetPage().navigationTitle("Convert to Text")
+            .mSheetPage("Convert to Text", cancelTitle: closes ? "Close" : "Cancel", cancel: { dismiss() }, confirmTitle: "Convert",
+                        confirmDisabled: text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, confirm: confirmAction,
+                        cancelIdentifier: closes ? "convertCloseButton" : "convertCancelButton", confirmIdentifier: "convertTextButton")
         }
         .presentationDetents([.medium, .large])
         .macSheetFrame(minWidth: 380, idealWidth: 440, minHeight: 280)
         .task { await read() }
+    }
+
+    private var confirmAction: (() -> Void)? {
+        guard case .ready = phase else { return nil }
+        return { convert() }
+    }
+    /// There is nothing to convert.
+    private var closes: Bool {
+        switch phase {
+        case .nothing, .failed: true
+        case .reading, .ready: false
+        }
     }
 
     @ViewBuilder private var content: some View {
@@ -44,23 +58,11 @@ struct ConvertTextSheet: View {
     }
 
     private var reading: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ProgressView("Reading handwriting…").accessibilityIdentifier("convertProgress")
-            HStack {
-                Spacer()
-                cancelButton
-            }
-        }
+        ProgressView("Reading handwriting…").accessibilityIdentifier("convertProgress")
     }
 
     private func message(_ value: String, id: String) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(value).accessibilityIdentifier(id)
-            HStack {
-                Spacer()
-                Button { dismiss() } label: { Text("Close").tapTarget() }.accessibilityIdentifier("convertCloseButton")
-            }
-        }
+        Text(value).accessibilityIdentifier(id)
     }
 
     private var form: some View {
@@ -81,19 +83,7 @@ struct ConvertTextSheet: View {
             .accessibilityIdentifier("convertKeepHandwriting")
             Text(keepHandwriting ? "The text box goes next to your handwriting." : "The text box replaces your handwriting. Undo brings it back.")
                 .mText(.footnote).foregroundStyle(DS.token.textSecondary)
-            HStack {
-                Spacer()
-                cancelButton
-                Button { convert() } label: { Text("Convert").tapTarget() }
-                    .buttonStyle(.mPrimary)
-                    .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .accessibilityIdentifier("convertTextButton")
-            }
         }
-    }
-
-    private var cancelButton: some View {
-        Button { dismiss() } label: { Text("Cancel").tapTarget() }.accessibilityIdentifier("convertCancelButton")
     }
 
     private func read() async {

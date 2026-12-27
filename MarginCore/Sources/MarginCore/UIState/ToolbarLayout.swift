@@ -148,6 +148,15 @@ public struct ToolbarLayout: Equatable, Sendable {
     /// What the toolbar draws, in order: the enabled items.
     public var shown: [ToolbarItem] { order.filter(isEnabled) }
 
+    /// The pens a toolbar with room for `count` shows: the first ones, and the one in use in the last place when it isn't
+    /// among them. None when fewer than two fit: one button with the pen in use says more then.
+    public static func fittingPens<Pen>(_ pens: [Pen], count: Int, isInUse: (Pen) -> Bool) -> [Pen] {
+        guard count >= 2 else { return [] }
+        var fitting = Array(pens.prefix(count))
+        if !fitting.contains(where: isInUse), let used = pens.last(where: isInUse) { fitting[fitting.count - 1] = used }
+        return fitting
+    }
+
     /// VoiceOver "Move Up" / "Move Down" in the N9 sheet: swaps a shown item with its neighbour in the toolbar row.
     @discardableResult
     public mutating func swapInRow(_ item: ToolbarItem, by offset: Int) -> Bool {

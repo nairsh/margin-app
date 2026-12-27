@@ -340,7 +340,7 @@ struct SelectionActionItems: View {
 struct SelectionColourAndResize: View {
     let editor: EditorState
     var body: some View {
-        MSubmenu("Color") { SelectionColourItems(editor: editor) }
+        if editor.selectionTakesColor { MSubmenu("Color") { SelectionColourItems(editor: editor) } }
         MSubmenu("Resize") {
             Button("Smaller (80%)") { editor.resizeSelection(by: 0.8) }
             Button("Larger (125%)") { editor.resizeSelection(by: 1.25) }

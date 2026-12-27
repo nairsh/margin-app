@@ -20,6 +20,9 @@ struct LibraryView: View {
     #endif
     /// iPad: the sidebar shown again over an open notebook in a crowded window (see `sidebarCollapsed`).
     @State var sidebarPinned = false
+    /// iPad: typing on the page hides the sidebar for now, and the person showed it again meanwhile.
+    @State var typingHidesSidebar = false
+    @State var sidebarOverTyping = false
     /// iPad sidebar folder tree: folders shown open.
     @State var expandedFolders: Set<UUID> = []
     /// iPad library: the offline toast (S2a) was closed; it comes back the next time the device goes offline.
@@ -148,7 +151,9 @@ struct LibraryView: View {
                 indexingStatus.padding(.horizontal, 16)
                 if !search.trimmedQuery.isEmpty {
                     LazyVStack(alignment: .leading) {
-                        ForEach(Array(search.hits.enumerated()), id: \.offset) { _, hit in
+                        let documents = SearchGrouping.byDocument(search.hits, page: search.pageNumber(ofPage:))
+                        let hits = (documents.exact + documents.similar).flatMap(\.hits)
+                        ForEach(Array(hits.enumerated()), id: \.offset) { _, hit in
                             Button { session.openFromLibrary(hit) } label: {
                                 SearchResultRow(hit: hit, summary: session.library.summary(hit.notebookID), pageNumber: search.pageNumber(of: hit))
                             }.buttonStyle(.plain).accessibilityIdentifier("librarySearchResult")
@@ -192,7 +197,7 @@ struct LibraryView: View {
                         switch location {
                         case .trash: WSEmpty(symbol: "trash", title: "Nothing deleted", message: "Documents you delete show up here.")
                         case .favorites: WSEmpty(symbol: "star", title: "No favorites yet", message: "Add a document to Favorites from its menu to find it here.")
-                        default: WSEmpty(symbol: "book.closed", title: "Room for your next idea", message: "Create a notebook to start writing.")
+                        default: LibraryEmpty(library: session.library, title: "Room for your next idea", message: "Create a notebook to start writing.")
                         }
                     }
                 }
@@ -210,8 +215,8 @@ struct LibraryView: View {
                 ToolbarItemGroup(placement: .primaryAction) {
                     if session.shared.syncStatus().needsAttention { SyncIndicator(shared: session.shared) }
                     MMenu {
-                        Button("Notebook", systemImage: "book.closed") { sheet = .newNotebook }.accessibilityIdentifier("newNotebookMenuItem")
-                        CommandButton(id: .quickNote, handlers: commandHandlers)
+                        CommandButton(id: .newNotebook, handlers: commandHandlers)
+                        CommandButton(id: .newDocument, handlers: commandHandlers)
                         Button("Folder", systemImage: "folder.badge.plus") { sheet = .newFolder(parent: folderID) }.accessibilityIdentifier("newFolderMenuItem")
                         Button("Import PDF", systemImage: "square.and.arrow.down") { importPDF = true }.accessibilityIdentifier("importPDFButton")
                         CommandButton(id: .scanDocument, handlers: commandHandlers)
@@ -221,8 +226,9 @@ struct LibraryView: View {
                         fixtureImportButtons
                         #endif
                     } label: {
-                        HStack(spacing: 6) { Image(systemName: "plus"); Text("New") }.fontWeight(.semibold).padding(.horizontal, 12).padding(.vertical, 7)
-                            .foregroundStyle(.white).background(.blue, in: RoundedRectangle(cornerRadius: 9))
+                        // The symbol alone: the bar has no room for the word, and cut it off.
+                        Image(systemName: "plus").fontWeight(.semibold).frame(width: 36, height: 32)
+                            .foregroundStyle(DS.token.textOnAccent).background(DS.token.accentFill, in: RoundedRectangle(cornerRadius: 9))
                     }.buttonStyle(.plain).accessibilityLabel("New").accessibilityIdentifier("newButton")
                     // Sort, layout and Settings share one menu so the title keeps its room.
                     MMenu {
@@ -344,7 +350,7 @@ struct LibraryView: View {
                     // The index catches up after its usual delay; drop the row now.
                     search.dropBookmarkHit(notebookID: notebookID, pageID: pageID)
                 } catch { session.errorMessage = error.localizedDescription }
-            }
+            }.contextMenuIcon()
         }
     }
 

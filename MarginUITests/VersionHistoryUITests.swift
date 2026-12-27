@@ -8,7 +8,16 @@ final class VersionHistoryUITests: XCTestCase {
         let app = launchApp(Seed.history + ["-MarginTransferTest", "YES"])
         if !app.buttons["versionHistoryButton"].isHittable { moreTools(app) }
         app.buttons["versionHistoryButton"].tap()
-        app.buttons.matching(identifier: "historyVersion").matching(NSPredicate(format: "label CONTAINS %@", "4 items")).firstMatch.waitAndTap(timeout: 10)
+        let current = app.buttons.matching(identifier: "historyVersion").matching(NSPredicate(format: "label CONTAINS %@", "Current")).firstMatch
+        XCTAssertTrue(current.appears(timeout: 10))
+        XCTAssertTrue(current.isSelected)
+        XCTAssertTrue(app.staticTexts["Page 1 History"].exists, "it says what a restore changes")
+        // Restore as Copy waits for the preview; then only Restore is left out, because the page looks like this already.
+        XCTAssertTrue(wait("enabled == true", app.buttons["restoreVersionCopyButton"], timeout: 10))
+        XCTAssertFalse(app.buttons["restoreVersionButton"].isEnabled)
+        shot("History current version", app)
+        app.buttons.matching(identifier: "historyVersion").matching(NSPredicate(format: "label CONTAINS %@", "4 items")).firstMatch.tap()
+        XCTAssertTrue(wait("enabled == true", app.buttons["restoreVersionButton"], timeout: 10))
         shot("History seven days ago", app)
         app.buttons["restoreVersionButton"].tap()
         let canvas = app.pageCanvas
@@ -40,27 +49,28 @@ final class VersionHistoryUITests: XCTestCase {
     }
 }
 
-/// A narrow iPad window keeps Version History in the toolbar. A separate class keeps its window size out of others;
+/// A narrow iPad window keeps Version History in the More menu; the bar has Undo and Redo. A separate class keeps its window size out of others;
 /// teardown restores it.
 @MainActor
 final class CompactVersionHistoryUITests: XCTestCase {
-    func testNarrowIPadWindowKeepsHistoryThreeTapsAway() {
+    func testNarrowIPadWindowRestoresAVersion() {
         let app = launchApp(Seed.history)
         let window = app.windows.firstMatch
         narrowWindow(app, left: 0.35)
         // The toolbar takes its narrow layout some frames after the window has its new size.
-        XCTAssertTrue(waitFor { app.buttons["versionHistoryButton"].isHittable }, app.buttons["versionHistoryButton"].debugDescription)
+        XCTAssertTrue(waitFor { app.buttons["backToLibraryButton"].isHittable && app.buttons["redoButton"].isHittable }, app.debugDescription)
         XCTAssertTrue(waitFor { app.buttons["editorMoreButton"].isHittable })
         let canvas = app.pageCanvas
-        shot("Compact iPad editor with direct history")
+        shot("Compact iPad editor")
         XCTAssertTrue(waitFor(timeout: 5) {
             abs((canvas.frame.minX - window.frame.minX) - (window.frame.maxX - canvas.frame.maxX)) < 6
         }, "Window \(window.frame), page \(canvas.frame)")
         // The pen button: at this width the toolbar is tight and "Draw with finger" moves to the More menu.
         XCTAssertGreaterThanOrEqual(canvas.frame.minY - app.buttons["toolPen"].frame.maxY, 20)
-        app.buttons["versionHistoryButton"].tap()
+        tapMoreItem("Version History", app)
         app.buttons.matching(identifier: "historyVersion").matching(NSPredicate(format: "label CONTAINS %@", "4 items")).firstMatch.waitAndTap(timeout: 10)
         shot("Compact iPad history preview")
+        XCTAssertTrue(wait("enabled == true", app.buttons["restoreVersionButton"], timeout: 10))
         app.buttons["restoreVersionButton"].tap()
         XCTAssertTrue(wait("value BEGINSWITH '4 elements'", app.pageCanvas))
         app.buttons["undoButton"].tap()

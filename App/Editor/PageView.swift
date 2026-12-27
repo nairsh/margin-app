@@ -56,8 +56,9 @@ struct PageView: View {
                 if let snapshot = shown, active, editor.tilePages.contains(page.id) {
                     PlatformCanvas(page: page, snapshot: snapshot, images: display.images,
                                    pdfURL: page.pdfBacking.map { editor.document.assetURL($0.assetID) }, pdfRenderer: editor.pdfRenderer,
-                                   input: editor.strokeInput, drawWithFinger: editor.drawWithFinger,
+                                   input: editor.strokeInput(on: page), drawWithFinger: editor.drawWithFinger,
                                    activity: { editor.gestureActivity($0) }, fitWidth: fitWidth,
+                                   textHighlight: editor.highlightsText(on: page) ? { editor.textHighlight($0, on: page.id) } : nil,
                                    // The canvas keeps the closures of the touch-down, so these know whether a box was open then.
                                    finish: { [boxWasOpen = editor.textPageID != nil] stroke in
                                        // Closing a sticky note, by its tick or beside it, doesn't start another (THE-116).
@@ -224,7 +225,7 @@ struct PageView: View {
         else {
             let x = min(max(0, point.x), page.size.width - 230)
             let y = min(max(0, point.y), page.size.height - 130)
-            editor.textDraft = TextElement(frame: CGRect(x: x, y: y, width: 230, height: 100), text: "", fontSize: editor.currentOptions.fontSize, color: editor.color)
+            editor.textDraft = TextElement(frame: CGRect(x: x, y: y, width: 230, height: 100), text: "", fontSize: editor.currentOptions.fontSize, color: page.ink(editor.color))
             editor.textOriginal = nil
         }
     }

@@ -148,7 +148,7 @@ struct FolderSheet: View {
             Button { choose(id) } label: {
                 HStack(spacing: 8) {
                     if let folder { MFolderGlyph(folder: folder, size: 15).frame(width: 20) } else {
-                        Image(systemName: "tray.full").font(.system(size: 14)).foregroundStyle(DS.token.textSecondary).frame(width: 20)
+                        Image(systemName: "house").font(.system(size: 14)).foregroundStyle(DS.token.textSecondary).frame(width: 20)
                             .accessibilityHidden(true)
                     }
                     Text(name).mText(chosen ? .bodyMedium : .body).foregroundStyle(DS.token.textPrimary).lineLimit(1)

@@ -194,6 +194,8 @@ struct MSegmented<ID: Hashable>: View {
     /// Equal-width segments across the offered width (sidebars, panels). By default the control hugs its labels.
     var fillsWidth = false
     var compactTrack = false
+    /// What the pop-up at accessibility sizes says while no item is chosen.
+    var noneTitle = ""
     @Environment(\.mMetrics) private var metrics
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -244,7 +246,7 @@ struct MSegmented<ID: Hashable>: View {
         } label: {
             HStack(spacing: 6) {
                 if let symbol = selectedItem?.symbol { Image(systemName: symbol) }
-                Text(selectedItem?.title ?? "").mText(mac ? .macBodyEmphasised : .calloutMedium)
+                Text(selectedItem?.title ?? noneTitle).mText(mac ? .macBodyEmphasised : .calloutMedium)
                     .foregroundStyle(DS.token.textPrimary)
                 Image(systemName: "chevron.down").font(.system(size: mac ? 9 : 10, weight: .semibold))
                     .foregroundStyle(DS.token.textSecondary)
@@ -256,7 +258,7 @@ struct MSegmented<ID: Hashable>: View {
         }
         .buttonStyle(.plain)
         .fixedSize()
-        .accessibilityLabel(selectedItem?.title ?? "")
+        .accessibilityLabel(selectedItem?.title ?? noneTitle)
         .accessibilityIdentifier(selectedItem?.identifier ?? selectedItem?.title ?? "segmentedMenu")
     }
 }
@@ -593,6 +595,8 @@ struct MSheetHeader: View {
     /// Accessibility identifiers for the two buttons (UI tests). Empty = none.
     var cancelIdentifier = ""
     var confirmIdentifier = ""
+    /// Return presses the blue button. Off for a page with fields where Return ends the typing.
+    var confirmOnReturn = true
     @Environment(\.mMetrics) private var metrics
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -611,9 +615,10 @@ struct MSheetHeader: View {
                 }
             } else {
                 HStack(spacing: 8) {
-                    cancelButton.frame(maxWidth: .infinity, alignment: .leading)
+                    // The stacks keep their half when a button is missing, so the title stays in the middle.
+                    HStack(spacing: 0) { cancelButton }.frame(maxWidth: .infinity, alignment: .leading)
                     titleBlock(mac: mac).layoutPriority(1)
-                    confirmButton.frame(maxWidth: .infinity, alignment: .trailing)
+                    HStack(spacing: 0) { confirmButton }.frame(maxWidth: .infinity, alignment: .trailing)
                 }
             }
         }
@@ -629,9 +634,16 @@ struct MSheetHeader: View {
 
     @ViewBuilder private var confirmButton: some View {
         if let confirm {
-            Button(confirmTitle, action: confirm).buttonStyle(.mPrimary)
-                .disabled(confirmDisabled).keyboardShortcut(.defaultAction)
-                .accessibilityIdentifier(confirmIdentifier)
+            if cancel == nil {
+                // Only closes the sheet, so it is plain text: a blue button in the sheet itself stays the only one.
+                Button(confirmTitle, action: confirm).buttonStyle(.mPlain)
+                    .disabled(confirmDisabled).keyboardShortcut(confirmOnReturn ? .defaultAction : .cancelAction)
+                    .accessibilityIdentifier(confirmIdentifier)
+            } else {
+                Button(confirmTitle, action: confirm).buttonStyle(.mPrimary)
+                    .disabled(confirmDisabled).keyboardShortcut(confirmOnReturn ? .defaultAction : nil)
+                    .accessibilityIdentifier(confirmIdentifier)
+            }
         }
     }
 
@@ -663,6 +675,42 @@ struct MSheet<Header: View, Content: View>: View {
             VStack(alignment: .leading, spacing: 12, content: content)
         }
         .padding(.top, 16).padding([.horizontal, .bottom], 24)
+    }
+}
+
+// MARK: - Small grids
+
+/// A few cells in equal columns, `cell` wide or sharing the width. For pop-ups and sheets: `LazyVGrid` takes its cells away
+/// as soon as one starts to close, so it fades out empty.
+struct EvenGrid: Layout {
+    let columns: Int
+    var cell: CGFloat?
+    let spacing: CGFloat
+
+    private func column(_ width: CGFloat?, _ subviews: Subviews) -> CGFloat {
+        if let cell { return cell }
+        if let width, width.isFinite { return max(0, (width - spacing * CGFloat(columns - 1)) / CGFloat(columns)) }
+        return subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+    }
+    private func rowHeights(_ column: CGFloat, _ subviews: Subviews) -> [CGFloat] {
+        stride(from: 0, to: subviews.count, by: columns).map { start in
+            subviews[start..<min(start + columns, subviews.count)].map { $0.sizeThatFits(.init(width: column, height: nil)).height }.max() ?? 0
+        }
+    }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let column = column(proposal.width, subviews), heights = rowHeights(column, subviews)
+        return CGSize(width: column * CGFloat(columns) + spacing * CGFloat(columns - 1), height: heights.reduce(0, +) + spacing * CGFloat(max(0, heights.count - 1)))
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let column = column(bounds.width, subviews), heights = rowHeights(column, subviews)
+        var y = bounds.minY
+        for (row, height) in heights.enumerated() {
+            for index in row * columns..<min((row + 1) * columns, subviews.count) {
+                let x = bounds.minX + CGFloat(index - row * columns) * (column + spacing) + column / 2
+                subviews[index].place(at: CGPoint(x: x, y: y + height / 2), anchor: .center, proposal: .init(width: column, height: height))
+            }
+            y += height + spacing
+        }
     }
 }
 
@@ -764,11 +812,10 @@ private struct ToastPresenter: ViewModifier {
                             .onHover { hovered = $0 }
                             .accessibilityIdentifier(item.identifier)
                             .padding(.bottom, bottom).padding(.horizontal, 24)
-                            .id(item.id)
-                            .transition(DS.motion.slide(.bottom))
+                            .transition(DS.motion.slide(.bottom))   // a new message takes the old one's place: two would lie on each other
                     }
                 }
-                .animation(DS.motion.standard, value: item?.id)
+                .animation(DS.motion.standard, value: item == nil)
             }
             .task(id: Timer(id: item?.id, seconds: seconds)) {
                 guard let seconds else { return }

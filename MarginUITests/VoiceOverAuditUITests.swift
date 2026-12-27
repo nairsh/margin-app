@@ -221,13 +221,14 @@ final class VoiceOverAuditUITests: XCTestCase {
         }
         // The active tool is marked selected.
         XCTAssertTrue(app.buttons["toolPen"].isSelected, "the active tool is not marked selected")
-        // The "…" menu commands read their catalog titles.
+        // The menu commands read their catalog titles.
         app.buttons["editorMoreButton"].tap()
-        XCTAssertTrue(app.buttons["exportMenuButton"].appears(timeout: 5))
-        XCTAssertEqual(app.buttons["exportMenuButton"].label, "Export…")
+        XCTAssertTrue(app.buttons["notebookSearchButton"].appears(timeout: 5))
+        XCTAssertEqual(app.buttons["notebookSearchButton"].label, "Find in Document")
+        XCTAssertEqual(app.buttons["morePageGroup"].label, "This Page")
         // Dismiss the menu from the toolbar's empty trailing edge (never the canvas).
         app.element("editorToolbar").point(0.997, 0.5).tap()
-        XCTAssertTrue(wait("exists == false", app.buttons["exportMenuButton"]))
+        XCTAssertTrue(wait("exists == false", app.buttons["morePageGroup"]))
     }
 
     // MARK: Tool pop-ups (5a)
@@ -307,7 +308,7 @@ final class VoiceOverAuditUITests: XCTestCase {
         XCTAssertEqual(app.buttons["exportFormat_pdf"].value as? String, "Pages as PDF")
         XCTAssertEqual(control(app, "exportIncludeTemplate").label, "Include the paper (lines, dots)")
         XCTAssertEqual(app.buttons["exportRange_custom"].label, "Range")
-        XCTAssertEqual(app.buttons["exportRange_current"].label, "Current")
+        XCTAssertEqual(app.buttons["exportRange_current"].label, "Current (p. 1)")
         XCTAssertEqual(app.buttons["exportRange_all"].label, "All 1")   // the demo notebook has one page
         XCTAssertEqual(app.textFields["exportFileName"].label, "File name")
         // A custom range with an error reads the error as text.
@@ -317,7 +318,7 @@ final class VoiceOverAuditUITests: XCTestCase {
         XCTAssertEqual(range.label, "Page range")
         range.enter("9")
         XCTAssertTrue(app.staticTexts["exportRangeError"].appears(timeout: 5))
-        XCTAssertEqual(app.buttons["exportConfirm"].label, "Export…")
+        XCTAssertEqual(app.buttons["exportConfirm"].label, "Export")
         XCTAssertFalse(app.buttons["exportConfirm"].isEnabled)
         // The result state. The keyboard is up from typing the range: tap its Return-independent edge free way
         // to the sheet, or simply switch the scope (the range field goes away, the keyboard follows).

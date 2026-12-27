@@ -295,9 +295,10 @@ extension LibraryStore {
 }
 
 extension TabsModel {
-    /// The notebooks this window shows: the active document and both split panes. A recording runs for as long as
+    /// The notebooks this window shows: the active document and both split panes, also while Focus Mode shows only one of them. A recording runs for as long as
     /// its notebook is in here (THE-21), however the window is resized, split, swapped or unsplit.
     public func onScreen(active: UUID?) -> Set<UUID> {
-        Set([active, split?.leftID, split?.rightID].compactMap { $0 })
+        let pair = split ?? splitInFocus
+        return Set([active, pair?.leftID, pair?.rightID].compactMap { $0 })
     }
 }

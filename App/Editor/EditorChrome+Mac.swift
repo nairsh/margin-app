@@ -14,7 +14,7 @@ extension EditorView {
                             askAI: { askAboutPage() }, showHistory: { if let id = currentPageID { editor.panel = .history(id) } },
                             commands: commands,
                             add: { popoverButton(.addPage, symbol: "plus.rectangle.portrait", label: "Add page", id: "addPageButton") },
-                            share: { popoverButton(.share, symbol: "square.and.arrow.up", label: "Share or Export", id: "exportToolbarButton") },
+                            share: { popoverButton(.share, symbol: "square.and.arrow.up", label: "Share or Export", id: "exportToolbarButton", commands) },
                             more: { popoverButton(.more, symbol: "ellipsis", label: "More options", id: "editorMoreButton") })
             if let tabRow = chrome?.tabRow { tabRow(commands) }
             statusBanners
@@ -25,23 +25,23 @@ extension EditorView {
     func macToolTray(_ size: CGSize) -> some View {
         EditorToolTray(editor: editor, expanded: trayExpanded)
             .padding(.top, DS.metric.trayTop)
-            .padding(.leading, size.width - viewportWidth(size))
+            .padding(.trailing, size.width - viewportWidth(size))
             .animation(DS.motion.panel, value: showPages)
     }
 
     /// A top-bar button with its popover anchored under it.
-    private func popoverButton(_ kind: EditorPopover, symbol: String, label: String, id: String) -> some View {
+    private func popoverButton(_ kind: EditorPopover, symbol: String, label: String, id: String, _ commands: CommandHandlers = CommandHandlers()) -> some View {
         MToolButton(symbol: symbol, label: label, isActive: popover == kind) { popover = popover == kind ? nil : kind }
             .accessibilityIdentifier(id)
             .popover(isPresented: Binding(get: { popover == kind }, set: { if !$0 && popover == kind { popover = nil } }), arrowEdge: .bottom) {
-                popoverContent(kind)
+                popoverContent(kind, commands)
             }
     }
 
-    @ViewBuilder private func popoverContent(_ kind: EditorPopover) -> some View {
+    @ViewBuilder private func popoverContent(_ kind: EditorPopover, _ commands: CommandHandlers) -> some View {
         switch kind {
         case .addPage: addPagePopover
-        case .share: sharePopover
+        case .share: sharePopover(commands)
         case .more: morePopover
         }
     }
@@ -72,7 +72,7 @@ extension EditorView {
 
     // MARK: Share and export (ref 087)
 
-    private var sharePopover: some View {
+    private func sharePopover(_ commands: CommandHandlers) -> some View {
         PopoverDismissing { run in
             DSPopoverSurface(title: "Share and Export", width: DS.metric.sharePanelWidth) {
                 VStack(alignment: .leading, spacing: DS.space.md) {
@@ -86,6 +86,8 @@ extension EditorView {
                             .accessibilityIdentifier("sharePageAsImageButton")
                         DSActionRow(title: "Export All…", symbol: "square.and.arrow.up", value: "PDF, image, Margin file", height: DS.metric.infoRow) { run { editor.open(.export) } }
                             .accessibilityIdentifier("exportMenuButton")
+                        DSActionRow(title: "Save a Copy…", symbol: "folder.badge.plus", height: DS.metric.infoRow) { run { commands.run(.saveCopy) } }
+                        DSActionRow(title: "Print…", symbol: "printer", height: DS.metric.infoRow) { run { commands.run(.print) } }
                     }
                 }
             }
@@ -124,7 +126,7 @@ extension EditorView {
             DSMenuRow(title: "Rotate Page", symbol: "rotate.right") {
                 RotatePageItems(editor: editor, pageID: page.id)
             }.accessibilityIdentifier("rotatePageMenu")
-            DSActionRow(title: "Change Template", symbol: "paintpalette") { run { editor.open(.template([page.id])) } }
+            DSActionRow(title: "Page Template…", symbol: "squareshape.split.3x3") { run { editor.open(.template([page.id])) } }
                 .accessibilityIdentifier("changeTemplateButton")
             GoToPageRow(pageCount: document.notebook.pages.count) { number in
                 // Looked up when it runs: a page can go (sync, Undo) while the popover closes.

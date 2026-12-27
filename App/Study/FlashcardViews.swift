@@ -12,6 +12,13 @@ struct MakeCardsSheet: View {
     private struct Draft: Identifiable { let id = UUID(); var front: String; var back = ""; var keep = true; let source: CardSource }
     @State private var drafts: [Draft]?
     @State private var error: String?
+    private var keptCount: Int { (drafts ?? []).filter { $0.keep && !$0.front.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count }
+
+    private var confirmTitle: String { keptCount == 0 ? "Add Cards" : keptCount == 1 ? "Add 1 Card" : "Add \(keptCount) Cards" }
+    private var confirmAction: (() -> Void)? {
+        guard let drafts, !drafts.isEmpty else { return nil }
+        return { add() }
+    }
 
     var body: some View {
         NavigationStack {
@@ -32,16 +39,8 @@ struct MakeCardsSheet: View {
                     }
                 } else { ProgressView("Reading highlights…") }
             }
-            .mSheetPage().navigationTitle("Make Flashcards")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    let count = (drafts ?? []).filter { $0.keep && !$0.front.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
-                    if drafts?.isEmpty == false {
-                        Button(count == 0 ? "Add Cards" : count == 1 ? "Add 1 Card" : "Add \(count) Cards") { add() }.disabled(count == 0).accessibilityIdentifier("addCardsButton")
-                    }
-                }
-            }
+            .mSheetPage("Make Flashcards", cancel: { dismiss() },
+                        confirmTitle: confirmTitle, confirmDisabled: keptCount == 0, confirm: confirmAction, confirmIdentifier: "addCardsButton")
             .messageAlert("Cards couldn't be added", message: $error)
         }
         .macSheetFrame(minWidth: 360, minHeight: 360)
@@ -116,9 +115,9 @@ struct StudyDeckView: View {
                                 }.buttonStyle(.plain)
                                     .accessibilityHint("Edit card")
                                     .contextMenu {
-                                        Button("Edit", systemImage: "pencil") { editing = state.card }
-                                        if let source = state.card.source { Button("Show on Page", systemImage: "doc.text.magnifyingglass") { showOnPage(source) } }
-                                        Button("Delete", systemImage: "trash", role: .destructive) { delete(state.card.id) }
+                                        Button("Edit", systemImage: "pencil") { editing = state.card }.contextMenuIcon()
+                                        if let source = state.card.source { Button("Show on Page", systemImage: "doc.text.magnifyingglass") { showOnPage(source) }.contextMenuIcon() }
+                                        Button("Delete", systemImage: "trash", role: .destructive) { delete(state.card.id) }.contextMenuIcon(destructive: true)
                                     }
                                     .swipeActions { Button("Delete", role: .destructive) { delete(state.card.id) } }
                             }
@@ -126,8 +125,7 @@ struct StudyDeckView: View {
                     }
                 }
             }
-            .mSheetPage().navigationTitle("Flashcards")
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("deckDone") } }
+            .mSheetPage("Flashcards", confirm: { dismiss() }, confirmIdentifier: "deckDone")
             .navigationDestination(isPresented: $studying) {
                 ReviewSessionView(session: session, notebookID: notebookID, showOnPage: showOnPage)
             }
@@ -162,13 +160,9 @@ private struct CardEditor: View {
                 Section("Front") { TextField("Front", text: $card.front, axis: .vertical).accessibilityIdentifier("editCardFront") }
                 Section("Back") { TextField("Answer", text: $card.back, axis: .vertical).accessibilityIdentifier("editCardBack") }
             }
-            .mSheetPage().navigationTitle("Edit Card")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { save(card); dismiss() }.disabled(card.front.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
+            .mSheetPage("Edit Card", cancel: { dismiss() }, confirmTitle: "Save",
+                        confirmDisabled: card.front.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                        confirm: { save(card); dismiss() })
         }.macSheetFrame(minWidth: 340, minHeight: 300)
     }
 }
@@ -197,7 +191,7 @@ struct ReviewSessionView: View {
                 } else { summary(total: queue.count) }
             } else { ProgressView() }
         }
-        .mSheetPage().navigationTitle("Study")
+        .mSheetPage("Study", cancelTitle: "Back", cancel: { dismiss() }, cancelIdentifier: "reviewBack")
         .onAppear {
             guard queue == nil else { return }
             do { queue = try session.library.dueCards(in: notebookID) } catch { self.error = error.localizedDescription; queue = [] }

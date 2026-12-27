@@ -368,7 +368,7 @@ public final class LibraryStore {
     /// Packages that couldn't be read (corrupt or from a newer app). Never modified or deleted.
     internal(set) var unreadableNotebookIDs: [UUID] = []
     /// What the library says about them. nil = every notebook could be read.
-    public var unreadableNotice: String? { Self.unreadableNotice(damagedNotebookIDs.union(unreadableNotebookIDs).count) }
+    public var unreadableNotice: String? { Self.unreadableNotice(unreadableIDs.count) }
     nonisolated static func unreadableNotice(_ count: Int) -> String? {
         switch count {
         case 0: nil
@@ -382,6 +382,8 @@ public final class LibraryStore {
     public internal(set) var damagedNotebookIDs: Set<UUID> = []
     /// Why folders and tags can't be shown or changed. nil = library.json was read (or there is none yet).
     public internal(set) var libraryProblem: LibraryProblem?
+    /// `load` listed every notebook and failed only because of `libraryProblem`, which has its own message.
+    public private(set) var stoppedOnlyAtLibraryFile = false
     /// True after `load()` read the index without rebuilding. Exposed for tests and diagnostics.
     private(set) var lastLoadUsedIndex = false
     @ObservationIgnored var libraryLoaded = false
@@ -477,6 +479,7 @@ public final class LibraryStore {
         trashSightings = nil
 
         libraryLoaded = false
+        stoppedOnlyAtLibraryFile = false
         library = LibraryFile()
         libraryProblem = nil
         damagedNotebookIDs = []
@@ -514,7 +517,7 @@ public final class LibraryStore {
         }
         contentVersion &+= 1
         finishInterruptedPurges(packageIDs)
-        if let libraryError { throw libraryError }
+        if let libraryError { stoppedOnlyAtLibraryFile = true; throw libraryError }
     }
 
     var libraryURL: URL { rootURL.appending(path: "library.json") }

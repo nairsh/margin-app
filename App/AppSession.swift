@@ -6,7 +6,9 @@ final class AppSession {
     let shared: SharedLibrary
     var library: LibraryStore { shared.library }
     /// No document open (closed, last tab closed, purged) ends focus mode: the next document opens with its chrome.
-    var editor: EditorState? { didSet { if editor == nil { focusMode = false } else { libraryNotice = nil } } }
+    var editor: EditorState? { didSet {
+        if editor == nil { focusMode = false; tabs.forgetSplitInFocus() } else { libraryNotice = nil }
+    } }
     /// The open document: the one in front, or in the active pane.
     var activeID: UUID? { editor?.document.notebook.id }
     /// A calm message for when no document is open to show it in (`EditorState.notice`).
@@ -40,8 +42,34 @@ final class AppSession {
             Prefs.focusExpandedDock.save(focusToolbarState.expandedDock.rawValue)
         }
     }
-    /// Focus mode is one page at a time: split view has no focus mode (two panes would each float a toolbar).
-    func setFocusMode(_ on: Bool) { focusMode = on && split == nil }
+    /// Focus Mode shows one page, so from split view it shows the active document alone. Leaving it brings the split back.
+    func setFocusMode(_ on: Bool) {
+        guard on != focusMode else { return }
+        if on {
+            if split != nil {
+                keepPages()
+                editor?.endFind()   // the new view doesn't see the change of `focusMode`
+                tabs.putSplitAwayForFocus()
+                // Nothing would show that it plays. A recording goes on, with its bar.
+                if let hidden = inactiveSplitEditor, hidden.audio.recordingSince == nil { hidden.audio.closePlayer() }
+            }
+            focusMode = true
+            return
+        }
+        focusMode = false
+        guard let back = tabs.splitAfterFocus(active: activeID) else { return }
+        perform {
+            let id = back.id(for: back.activeSide.other)
+            keepPages()
+            tabEditors[id] = try editorToShow(id)
+            split = back
+        }
+        if split == nil { tabs.forgetSplitInFocus(); persistTabs() }   // the other document can't be opened any more
+    }
+    /// Before a split comes or goes: that builds the views of the documents on screen again, and a new view starts on page 1.
+    private func keepPages() {
+        for pane in panes where pane.scrollRequest == nil { pane.scrollRequest = pane.currentPageID }
+    }
     /// The library page behind the open notebook (see `LibraryView.location`).
     var location: LibraryRoute? = .home
     private var loaded = false
@@ -59,8 +87,12 @@ final class AppSession {
     }
     func load() {
         guard !loaded else { return }
+        do { try shared.load() } catch {
+            // A damaged or newer library.json has its own message above the library, with Repair. An alert would say it twice.
+            if !library.stoppedOnlyAtLibraryFile { errorMessage = error.localizedDescription }
+            return
+        }
         perform {
-            try shared.load()
             loaded = true
             shared.register(self)
             tabs = TabsModel(restoring: Prefs.openTabs.value, live: Set(library.notebooks.map(\.id)))
@@ -96,9 +128,11 @@ final class AppSession {
         return shown
     }
 
-    func openFromLibrary(_ hit: SearchHit) {
-        guard library.summary(hit.notebookID) != nil else { return }
-        openFromLibrary(hit.notebookID)?.showSearchHit(hit)
+    @discardableResult func openFromLibrary(_ hit: SearchHit) -> EditorState? {
+        guard library.summary(hit.notebookID) != nil else { return nil }
+        let shown = openFromLibrary(hit.notebookID)
+        shown?.showSearchHit(hit)
+        return shown
     }
 
     @discardableResult func open(_ id: UUID) -> EditorState? { open(id, replacing: nil) }
@@ -112,6 +146,8 @@ final class AppSession {
     /// comes forward (THE-20). nil when it couldn't be opened.
     private func open(_ id: UUID, replacing replacement: UUID?) -> EditorState? {
         if let other = shared.window(showing: id, besides: self) {
+            // Its Focus Mode shows the other side of a split: bring this one back into view.
+            if other.activeID != id, other.tabs.splitInFocus?.contains(id) == true { other.setFocusMode(false) }
             if let side = other.split?.side(for: id) { other.activateSplitPane(side) }
             other.window.comeForward { [weak self] in
                 self?.errorMessage = "“\(self?.title(id) ?? "")” is open in another window. Switch to that window, or close it first."
@@ -125,7 +161,9 @@ final class AppSession {
         perform {
             let opening = activeID == id ? nil : Signposts.begin("notebook.open")
             let next = try editorToShow(id)
-            if let current = editor, current !== next, !leave(current) { return }
+            // From one side of a split to the other in Focus Mode, a recording goes on as it does in the split.
+            let staysInWindow = tabs.splitInFocus?.contains(id) == true
+            if let current = editor, current !== next, !leave(current, stopAudio: !staysInWindow) { return }
             if let opening { next.opening = opening }
             editor = next
             tabEditors[id] = next
@@ -168,6 +206,7 @@ final class AppSession {
                                      rightHasPDF: library.summary(right)?.hasPDF == true)
             tabEditors[left] = leftEditor
             tabEditors[right] = rightEditor
+            keepPages()
             editor = layout.activeSide == .left ? leftEditor : rightEditor
             focusMode = false
             tabs.showSplit(layout)
@@ -198,8 +237,13 @@ final class AppSession {
         if let side = split?.side(for: editor.document.notebook.id) { activateSplitPane(side) }
     }
 
-    /// The split pane that isn't active: it still holds edits, so backgrounding saves it too.
-    var inactiveSplitEditor: EditorState? { split.flatMap { splitEditor(for: $0.activeSide.other) } }
+    /// The split pane that isn't active, also while Focus Mode hides it: it still holds edits, so backgrounding saves it
+    /// too, and it can be recording.
+    var inactiveSplitEditor: EditorState? {
+        if let split { return splitEditor(for: split.activeSide.other) }
+        guard let pair = tabs.splitAfterFocus(active: activeID) else { return nil }
+        return tabEditors[pair.id(for: pair.activeSide.other)]
+    }
 
     /// The editor for one split pane (retained by its tab before the split is published).
     func splitEditor(for side: SplitSide) -> EditorState? {
@@ -209,14 +253,16 @@ final class AppSession {
 
     func swapSplitSides() {
         guard split != nil else { return }
+        keepPages()
         split?.swap()
         announceActivePane()
     }
 
     /// Closes one side; the other document stays open full width.
-    func closeSplitSide(_ side: SplitSide) {
+    private func closeSplitSide(_ side: SplitSide) {
         guard split != nil else { return }
         if let closing = splitEditor(for: side), !leave(closing, closing: true) { return }
+        keepPages()
         editor = splitEditor(for: side.other)
         self.split = nil
         persistTabs()
@@ -224,19 +270,8 @@ final class AppSession {
 
     /// Unsplit into two tabs: both documents stay open, the active one stays in front.
     func unsplit() {
+        keepPages()
         split = nil
-        persistTabs()
-    }
-
-    /// Closes the paired tab: both documents' tabs close (the documents stay in the library).
-    func closeSplitPair() {
-        guard split != nil else { return }
-        for side in SplitSide.allCases {
-            if let pane = splitEditor(for: side), !leave(pane, closing: true) { return }
-        }
-        editor = nil
-        for id in tabs.closeSplitPair() { tabEditors[id] = nil }
-        if let first = openTabs.first { openTab(first) }
         persistTabs()
     }
 
@@ -432,6 +467,7 @@ final class AppSession {
             persistTabs()
             return
         }
+        if let hidden = inactiveSplitEditor, hidden.document.notebook.id == id, !leave(hidden, closing: true) { return }
         if activeID == id {
             guard leaveCurrent() else { return }
             let next = tabs.close(id)

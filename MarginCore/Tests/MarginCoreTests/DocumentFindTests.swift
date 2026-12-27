@@ -36,6 +36,22 @@ private extension DocumentFind {
         #expect(found.allSatisfy { $0.matchRects.count <= 1 })
     }
 
+    @Test func findOpenedFromAResultStartsOnItsPage() {
+        var find = DocumentFind(query: "old")
+        find.setScope(.handwriting)
+        find.open("cell", startingOn: page2)
+        #expect(find.isOpen && find.query == "cell" && find.scope == .all && find.current == nil)
+        find.update([], pageOrder: pages)   // nothing yet: still that page once the results are in
+        let first = [hit(page1, .typed, [rect(0, 0)]), hit(page2, .typed, [rect(0, 9), rect(0, 90)])]
+        find.update(first, pageOrder: pages)
+        #expect(find.current?.pageID == page2 && find.countText == "2 of 3")
+        // Once only: other results start at the first match again.
+        find.update([hit(page1, .typed, [rect(3, 3)]), hit(page2, .typed, [rect(0, 9)])], pageOrder: pages)
+        #expect(find.current?.pageID == page1)
+        find.open("cell", startingOn: page3)
+        #expect(find.takeStartPage() == page3 && find.takeStartPage() == nil)
+    }
+
     @Test func titleHitsAndPagesOutsideTheNotebookAreDropped() {
         let stranger = UUID()
         let hits = [hit(nil, .title, []), hit(stranger, .typed, [rect(0, 0)]), hit(page1, .typed, [rect(0, 0)])]
