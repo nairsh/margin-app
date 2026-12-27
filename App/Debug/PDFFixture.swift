@@ -23,10 +23,21 @@ enum PDFFixture {
             let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font]))
             context.textPosition = CGPoint(x: 48, y: 700)
             CTLineDraw(line, context)
+            if !isBenchmark { lecture(context) }
             context.endPDFPage()
         }
         context.closePDF()
         return url
+    }
+
+    /// Two paragraphs and a box, so a recording shows a page that looks like a handout.
+    private static func lecture(_ context: CGContext) {
+        let words = "Plants turn light, water and carbon dioxide into sugar and oxygen. The light reactions take place in the thylakoid membrane and make ATP and NADPH. The Calvin cycle uses both in the stroma to fix carbon. When it is hot and dry, the stomata close, less carbon dioxide gets in and the rate falls. "
+        let font = CTFontCreateWithName("Georgia" as CFString, 13, nil)
+        let text = NSAttributedString(string: words + words + "\n\n" + words + "\n\nQuestion 1. Explain why the rate falls on a hot day.\n\n\n\nQuestion 2. Name the two products of the light reactions.",
+                                      attributes: [NSAttributedString.Key(kCTFontAttributeName as String): font])
+        let setter = CTFramesetterCreateWithAttributedString(text)
+        CTFrameDraw(CTFramesetterCreateFrame(setter, CFRange(), CGPath(rect: CGRect(x: 48, y: 60, width: 516, height: 580), transform: nil), nil), context)
     }
 
     static var memoryMB: Int {

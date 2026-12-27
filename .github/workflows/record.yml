@@ -9,7 +9,12 @@ permissions:
 jobs:
   record:
     runs-on: xcode-27
-    timeout-minutes: 170
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        part: [1, 2]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
@@ -25,11 +30,11 @@ jobs:
           CAPTURE_NO_LOCK: "1"
         run: |
           xcrun simctl list devices available | grep iPad
-          scripts/capture.sh --no-build eval $(grep -v '^#' .github/record.txt)
+          scripts/capture.sh --no-build eval $(sed -n '${{ matrix.part }}p' .github/record.txt)
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: captures
+          name: captures-${{ matrix.part }}
           path: .build/captures
           include-hidden-files: true
           retention-days: 7
