@@ -9,10 +9,30 @@ public enum EraserMode: String, Codable, CaseIterable, Sendable {
     case stroke, partial
 }
 
-/// T2b: a freehand highlighter follows the pen; a straight one draws a ruler-straight line from the
+/// T2b: a freehand highlighter follows the pen, and holding still at the end straightens it; a straight one draws a ruler-straight line from the
 /// first to the last touch point.
 public enum HighlighterMode: String, Codable, CaseIterable, Sendable {
     case freehand, straight
+}
+
+/// What the lasso can pick up; its pop-up turns each on or off.
+public enum LassoKind: String, CaseIterable, Sendable {
+    case handwriting, highlights, text, images
+
+    public init(_ element: CanvasElement) {
+        switch element {
+        case .stroke(let stroke): self = stroke.isHighlighter ? .highlights : .handwriting
+        case .text: self = .text
+        case .image: self = .images
+        }
+    }
+
+    public var title: String { self == .text ? "Text boxes" : rawValue.capitalized }
+
+    /// "handwriting and images", in the pop-up's order.
+    public static func list(_ kinds: Set<LassoKind>) -> String {
+        allCases.filter(kinds.contains).map { $0.title.lowercased() }.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
+    }
 }
 
 /// N2 "Pens in toolbar" (PenPreset `25:3079`): a full pen — type, colour and width — so one tap switches
@@ -53,14 +73,21 @@ public struct ToolOptions: Codable, Equatable, Sendable {
     public var eraseHighlighterOnly: Bool
     public var switchBackToPen: Bool
     // T2b (highlighter only):
-    public var highlighterMode: HighlighterMode
+    public var highlighterMode: HighlighterMode {
+        get { highlightMode ?? .freehand }
+        set { highlightMode = newValue == .freehand ? nil : newValue }
+    }
+    /// nil = freehand. Not the name it was saved under while straight was the default: that value was hardly ever chosen.
+    private var highlightMode: HighlighterMode?
+    /// Text only: how a new box starts to write (font, bold, alignment, …). nil = plain.
+    public var textStyle: TextRun?
     /// Follow the text lines of a PDF. nil (saved before this existed) = on.
     public var snapsToText: Bool?
 
     public init(color: ColorRGBA, width: Float, penStyle: PenStyle = .fountain, fontSize: CGFloat = 17,
                 presets: [PenPreset] = [], pressureSensitive: Bool = true,
                 eraserMode: EraserMode = .stroke, eraseHighlighterOnly: Bool = false,
-                switchBackToPen: Bool = false, highlighterMode: HighlighterMode = .straight) {
+                switchBackToPen: Bool = false, highlighterMode: HighlighterMode = .freehand) {
         self.color = color
         self.width = width
         self.penStyle = penStyle

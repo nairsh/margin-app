@@ -61,12 +61,41 @@ private let d = UUID(uuidString: "00000000-0000-4000-8000-00000000000D")!
     #expect(tabs.tabs == [a, b])
     tabs.open(c)
     tabs.showSplit(SplitLayout(leftID: a, rightID: b))
-    let r5 = tabs.closeSplitPair()
-    #expect(r5 == [a, b])
-    #expect(tabs.tabs == [c])
+    #expect(tabs.tabs == [a, b, c])
+    #expect(tabs.split != nil)
+}
+
+@Test func focusModeGivesTheSplitBackWithTheOpenSideActive() throws {
+    var tabs = TabsModel(tabs: [a, b, c], split: SplitLayout(leftID: a, rightID: b, activeSide: .right, dividerFraction: 0.3))
+    tabs.putSplitAwayForFocus()
     #expect(tabs.split == nil)
-    let r6 = tabs.closeSplitPair()
-    #expect(r6.isEmpty)
+    #expect(tabs.onScreen(active: b) == [a, b], "the hidden side is still this window's: no other window opens it, a recording goes on")
+    tabs.open(a)   // a link to the other side
+    let back = try #require(tabs.splitAfterFocus(active: a))
+    #expect(back.activeSide == .left && back.leftID == a && back.rightID == b)
+    #expect(back.fraction(forTotalWidth: 2000) == 0.3)
+    #expect(tabs.splitAfterFocus(active: nil) == nil)
+    tabs.split = back
+    #expect(tabs.splitInFocus == nil)
+}
+
+@Test func theSplitBehindFocusModeEndsWithEitherDocumentOrAnotherOne() {
+    var focused = TabsModel(tabs: [a, b, c], split: SplitLayout(leftID: a, rightID: b, activeSide: .right))
+    focused.putSplitAwayForFocus()
+
+    var other = focused
+    other.open(c)
+    #expect(other.splitInFocus == nil && other.onScreen(active: c) == [c])
+
+    var closed = focused
+    let next = closed.close(b)
+    #expect(next == a, "the other side takes the window, as in the split")
+    #expect(closed.splitInFocus == nil)
+
+    var trashed = focused
+    #expect(trashed.successor(of: b, live: [a, c], opensNextTab: false) == a)
+    trashed.prune(live: [a, c])
+    #expect(trashed.splitInFocus == nil)
 }
 
 @Test func closingATabHandsOverToTheNextOneOrTheNewLast() {

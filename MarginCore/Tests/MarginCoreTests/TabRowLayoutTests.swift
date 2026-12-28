@@ -2,7 +2,7 @@
 import Testing
 
 @Test func tabsShrinkBeforeTheRowScrolls() {
-    #expect(TabRowLayout(count: 2, room: 1060) == TabRowLayout(count: 5, room: 1060), "200 pt each while they fit")
+    #expect(TabRowLayout(count: 2, room: 1060).active == 280 && TabRowLayout(count: 5, room: 1060).active == 208, "up to 280 pt each while they fit")
     let six = TabRowLayout(count: 5, room: 960)
     #expect(six.active == 188 && six.inactive == 188 && !six.overflows)
     let seven = TabRowLayout(count: 7, room: 1060)

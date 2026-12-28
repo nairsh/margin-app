@@ -10,7 +10,7 @@ public struct TabRowLayout: Equatable, Sendable {
     public init(count: Int, room: Double, hasActive: Bool = true, gap: Double = 4) {
         let free = room - gap * Double(count), share = free / Double(max(1, count))
         if count == 0 || share >= 180 || !hasActive {
-            active = max(132, min(200, share)); inactive = active; overflows = count > 0 && share < 132
+            active = max(132, min(280, share)); inactive = active; overflows = count > 0 && share < 132
         } else {
             let rest = (free - 180) / Double(max(1, count - 1))
             active = 180; inactive = max(132, rest); overflows = rest < 132

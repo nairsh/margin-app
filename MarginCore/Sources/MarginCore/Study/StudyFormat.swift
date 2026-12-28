@@ -25,6 +25,19 @@ public enum StudyFormat {
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%d:%02d", m, s)
     }
 
+    /// Where a recording was written: "Page 3", "Pages 1–4, 9". Nil without a page. Only the first four groups are named.
+    public static func pages(_ numbers: [Int]) -> String? {
+        let sorted = Set(numbers).sorted()
+        guard let first = sorted.first else { return nil }
+        guard sorted.count > 1 else { return "Page \(first)" }
+        var groups: [ClosedRange<Int>] = []
+        for number in sorted {
+            if let last = groups.last, last.upperBound == number - 1 { groups[groups.count - 1] = last.lowerBound...number } else { groups.append(number...number) }
+        }
+        let named = groups.prefix(4).map { $0.count == 1 ? "\($0.lowerBound)" : "\($0.lowerBound)–\($0.upperBound)" }
+        return "Pages " + named.joined(separator: ", ") + (groups.count > 4 ? "…" : "")
+    }
+
     /// How long until a card is due, for the grade buttons: "now", "10 min", "1 day", "6 days", "2 mo", "1 yr".
     public static func interval(from now: Date, to due: Date) -> String {
         let seconds = due.timeIntervalSince(now)

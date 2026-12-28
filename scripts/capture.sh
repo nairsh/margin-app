@@ -11,11 +11,11 @@ set -eu
 usage() { sed -n '2,9p' "$self"; }
 self=$(cd "$(dirname "$0")" && pwd)/capture.sh
 cd "$(git rev-parse --show-toplevel)"
-export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+export DEVELOPER_DIR=${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}
 build=1; [ "${1:-}" = --no-build ] && { build=0; shift; }
 [ $# -ge 2 ] || { usage; exit 2; }
 # One lock for the build and the recording. TMPDIR and .build may move to the SSD in heavy.sh, so nothing comes before it.
-if ! scripts/heavy.sh --held; then
+if [ -z "${CAPTURE_NO_LOCK:-}" ] && ! scripts/heavy.sh --held; then
     [ $build = 1 ] || set -- --no-build "$@"
     exec scripts/heavy.sh "$self" "$@"
 fi
@@ -46,7 +46,7 @@ helper() {
         case $what in
             record)
                 stop   # a test that crashed never asked for it
-                xcrun simctl io "$udid" recordVideo --codec=hevc --force "$out/$arg/video.mp4" 2> "$out/$arg/recorder.log" &
+                xcrun simctl io "$udid" recordVideo --codec=h264 --force "$out/$arg/video.mp4" 2> "$out/$arg/recorder.log" &
                 recorder=$!
                 # The time in the video counts from here. Without the file the test fails: nothing is being recorded.
                 for _ in $(seq 400); do

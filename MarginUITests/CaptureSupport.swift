@@ -41,7 +41,7 @@ class CaptureCase: XCTestCase {
     func host(_ request: String) throws {
         let ask = folder!.deletingLastPathComponent().appending(path: "ask")
         try "\(request)\n".write(to: ask, atomically: true, encoding: .utf8)
-        let end = Date() + 60   // the end of a long video takes a while to write
+        let end = Date() + 180   // the end of a long video takes a while to write
         while FileManager.default.fileExists(atPath: ask.path) {
             guard Date() < end else { throw CocoaError(.fileReadUnknown, userInfo: [NSLocalizedDescriptionKey: "capture.sh didn't answer: \(request)"]) }
             Thread.sleep(forTimeInterval: 0.02)
@@ -90,7 +90,7 @@ enum Fingers {
         return kept
     }
 
-    static func play(_ paths: [Path]) {
+    static func play(_ paths: [Path], paced isPaced: Bool = true) {
         typealias InitTouch = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Unmanaged<AnyObject>
         typealias Move = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Void
         typealias Lift = @convention(c) (AnyObject, Selector, Double) -> Void
@@ -103,8 +103,8 @@ enum Fingers {
         }
         let blank = make("XCSynthesizedEventRecord")
         let (initRecord, recordSelector) = function(blank, "initWithName:interfaceOrientation:", InitRecord.self)
-        let record = initRecord(blank, recordSelector, "fingers", UIInterfaceOrientation.portrait.rawValue).takeUnretainedValue()
-        for path in paths.map(paced) {
+        let record = initRecord(blank, recordSelector, "fingers", (XCUIDevice.shared.orientation == .landscapeLeft ? UIInterfaceOrientation.landscapeRight : .portrait).rawValue).takeUnretainedValue()
+        for path in (isPaced ? paths.map(paced) : paths) {
             guard let first = path.first, let last = path.last else { continue }
             let raw = make("XCPointerEventPath")
             let (initTouch, touchSelector) = function(raw, "initForTouchAtPoint:offset:", InitTouch.self)

@@ -64,6 +64,26 @@ struct HighlighterOrderTests {
         #expect(pixel(drawn, 50, 100) == [255, 255, 255], "and still behind the ink")
     }
 
+    /// The page keeps black ink black and only shows it light on dark paper, so on white paper it is black again.
+    @Test func blackInkCanBeSeenOnEveryPaper() throws {
+        let ink = line(.pen, .black, from: (20, 100), to: (180, 100)), words = CanvasElement.text(TextElement(frame: CGRect(x: 10, y: 20, width: 80, height: 40), text: "MMM", fontSize: 30, color: .black))
+        let note = CanvasElement.text(TextElement(frame: photo.frame, text: "", fillColor: ColorRGBA(r: 255, g: 230, b: 120)))
+        var dark = page
+        dark.paper = .blank
+        dark.paper.select(.dark)
+        func brightest(_ drawn: [UInt8]) -> UInt8 { (20..<60).flatMap { y in (10..<90).map { pixel(drawn, $0, y)[0] } }.max()! }
+        let onDark = try pixels([note, ink, words], page: dark), onWhite = try pixels([note, ink, words])
+        #expect(pixel(onDark, 50, 100)[0] > 230)
+        #expect(brightest(onDark) > 200, "text too")
+        #expect(pixel(onWhite, 50, 100) == [0, 0, 0], "another paper: black again")
+        #expect(pixel(onDark, 130, 100) == [0, 0, 0], "over a sticky note it stays black")
+        #expect(pixel(onDark, 170, 100)[0] > 230, "and is light again beside it")
+        #expect(try pixels([note, ink, words], tile: 50, page: dark) == onDark, "the same in tiles")
+        // The next stroke has its own colour after the clipped one.
+        let blue = line(.pen, .inkBlue, from: (20, 150), to: (90, 150))
+        #expect(try pixel(pixels([note, ink, blue], page: dark), 50, 150) == pixel(pixels([blue]), 50, 150))
+    }
+
     /// On screen a PDF page is three layers: the PDF, the highlights blended with it, the ink. Together they look like the
     /// export, which draws all at once. On light pages and dark ones.
     @Test(arguments: [false, true]) func theLayersOfAPDFPageAddUpToTheExport(dark: Bool) throws {

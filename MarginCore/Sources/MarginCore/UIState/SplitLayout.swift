@@ -71,6 +71,9 @@ public struct SplitLayout: Equatable, Sendable {
         dividerFraction = Self.clampFraction(fraction, totalWidth: totalWidth)
     }
 
+    /// Both sides equally wide.
+    public mutating func divideEvenly() { dividerFraction = Self.defaultDividerFraction }
+
     /// Moves the divider so the left pane ends at `x` points, clamped to the minimum pane widths.
     public mutating func setDivider(x: Double, totalWidth: Double) {
         guard totalWidth > 0 else { return }

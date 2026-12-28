@@ -41,7 +41,7 @@ final class ExportSheetUITests: XCTestCase {
         app.buttons["exportRange_custom"].tap()
         let field = app.textFields["exportRangeField"]
         XCTAssertTrue(field.appears(timeout: 5))
-        // Empty: Export… waits for a range; a page past the end explains itself.
+        // Empty: Export waits for a range; a page past the end explains itself.
         XCTAssertFalse(app.buttons["exportConfirm"].isEnabled)
         field.enter("1-99")
         XCTAssertTrue(app.staticTexts["exportRangeError"].appears(timeout: 5))
@@ -51,6 +51,7 @@ final class ExportSheetUITests: XCTestCase {
         field.typeText(XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue)
         // "1" is left: page 1 only.
         XCTAssertTrue(wait("exists == false", app.staticTexts["exportRangeError"]))
+        XCTAssertEqual(app.staticTexts["exportRangeCount"].label, "1 page selected")
         // One page as an image: a single PNG named after the notebook.
         XCTAssertTrue(wait("value ENDSWITH '.png'", app.textFields["exportFileName"]))
         XCTAssertTrue(app.buttons["exportConfirm"].isEnabled)
@@ -100,7 +101,7 @@ final class ExportSheetUITests: XCTestCase {
     /// copy. Data: `Seed.history`.
     func testExportCancelPDFAndImportBundle() {
         let app = launchApp(Seed.history + ["-MarginTransferTest", "YES"])
-        app.buttons["exportToolbarButton"].tap()   // one tap, as in Goodnotes; compact widths use More → Export…
+        openExportSheet(app)
         app.buttons["exportConfirm"].tap()
         app.buttons["exportCancel"].waitAndTap()
         XCTAssertTrue(wait("label CONTAINS 'canceled'", app.staticTexts["exportMessage"]))

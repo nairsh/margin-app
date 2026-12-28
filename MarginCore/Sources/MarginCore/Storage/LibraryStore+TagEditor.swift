@@ -57,15 +57,4 @@ extension LibraryStore {
     public func setTagColor(_ id: Tag.ID, _ color: ColorRGBA) throws {
         try update(id) { (tag: inout Tag) in tag.color = color }
     }
-
-    /// The editor's save for one document, in one stamped write: puts tags on it, and takes tags off it and its live
-    /// pages. Other tags of the pages stay.
-    public func applyTagEdits(to notebookID: UUID, added: [Tag.ID] = [], removed: [Tag.ID] = []) throws {
-        try requireLibrary()
-        guard summaries[notebookID] != nil else { return }
-        try updateNotebook(notebookID) { n in
-            n.tagIDs = n.tagIDs.union(added).subtracting(removed)
-            for id in removed { n.removeTagFromPages(id) }
-        }
-    }
 }

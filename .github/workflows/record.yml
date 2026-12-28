@@ -1,0 +1,41 @@
+name: Record the app
+
+# Records the classes or tests in .github/record.txt on an iPad simulator (scripts/capture.sh) and uploads the videos.
+on:
+  push:
+    branches: ['ci-run/eval-*']
+permissions:
+  contents: read
+jobs:
+  record:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        part: [1]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          xcodegen: "true"
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild -project Margin.xcodeproj -scheme Margin -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath .build/dd -jobs 4 ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build-for-testing -quiet
+      - name: Record
+        env:
+          CAPTURE_NO_LOCK: "1"
+        run: |
+          xcrun simctl list devices available | grep iPad
+          scripts/capture.sh --no-build eval $(sed -n '${{ matrix.part }}p' .github/record.txt)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: captures-${{ matrix.part }}
+          path: .build/captures
+          include-hidden-files: true
+          retention-days: 7
+          compression-level: 0

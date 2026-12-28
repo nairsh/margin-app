@@ -21,6 +21,8 @@ extension DS.motion {
     static var panel: Animation? { curve(0.3) }
     /// The same for Core Animation (`PageGlide`); nil with Reduce Motion.
     static var panelSeconds: Double? { seconds(0.3) }
+    /// Making room for something that takes its place.
+    private static var brief: Animation? { curve(0.1) }
 
     private static func curve(_ duration: Double) -> Animation? { seconds(duration).map { .smooth(duration: $0) } }
     private static func seconds(_ duration: Double) -> Double? { reduced ? nil : TestHooks.current.slowMotion ? duration * 6 : duration }
@@ -36,10 +38,12 @@ extension DS.motion {
 
     /// In from `edge` and out the same way.
     static func slide(_ edge: Edge) -> AnyTransition { reduced ? fade : .move(edge: edge).combined(with: fade) }
-    /// A bar or sidebar that takes room from the page. Only the bar slides: a page that slid along would bend a stroke that
-    /// starts meanwhile, so it makes room at once, and at most its picture glides (`PageGlide`). Don't put an `.animation`
-    /// around a bar and the page.
-    static func bar(_ edge: Edge) -> AnyTransition { reduced ? fade : slide(edge).animation(DS.motion.panel) }
+    /// A bar at the top that takes room from the page. It fades in its place: sliding up, it would cross the status bar's
+    /// clock. The page makes room at once, because one that slid along would bend a stroke that starts meanwhile, and at
+    /// most its picture glides (`PageGlide`). Don't put an `.animation` around a bar and the page.
+    static var bar: AnyTransition { reduced ? fade : fade.animation(DS.motion.panel) }
+    /// Fades in, and is gone early on the way out: something else takes its place.
+    static var givesWay: AnyTransition { reduced ? fade : .asymmetric(insertion: fade, removal: fade.animation(DS.motion.brief)) }
     /// Grows a little out of the control it belongs to.
     static func pop(_ anchor: UnitPoint = .center) -> AnyTransition {
         reduced ? fade : .scale(scale: 0.96, anchor: anchor).combined(with: fade)
@@ -57,7 +61,7 @@ private struct LetsTouchesThrough: Transition {
     func body(content: Content, phase: TransitionPhase) -> some View { content.allowsHitTesting(phase != .didDisappear) }
 }
 
-/// `DS.motion.slide(.leading)` for the page sidebar. SwiftUI shows it in place at once when its button opens it, whatever
+/// `DS.motion.slide(.trailing)` for the page sidebar. SwiftUI shows it in place at once when its button opens it, whatever
 /// animation the change or the transition has (THE-148), so the way in starts when the view appears.
 struct SlidesIn: ViewModifier {
     let width: CGFloat
@@ -66,8 +70,8 @@ struct SlidesIn: ViewModifier {
     @State private var shown = false
     func body(content: Content) -> some View {
         let inPlace = shown || atOnce
-        content.offset(x: inPlace || DS.motion.panel == nil ? 0 : -width).opacity(inPlace ? 1 : 0)
+        content.offset(x: inPlace || DS.motion.panel == nil ? 0 : width).opacity(inPlace ? 1 : 0)
             .onAppear { withAnimation(DS.motion.panel ?? .easeInOut(duration: 0.15)) { shown = true } }
-            .transition(.asymmetric(insertion: .identity, removal: DS.motion.slide(.leading)))
+            .transition(.asymmetric(insertion: .identity, removal: DS.motion.slide(.trailing)))
     }
 }

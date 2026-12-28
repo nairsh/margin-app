@@ -602,3 +602,11 @@ struct ZoomBenchmarks {
     #expect(EditorZoom.stretched(8.8) > 8 && EditorZoom.stretched(8.8) < 8.8)
     #expect(EditorZoom.stretched(.nan) == 1 && EditorZoom.stretched(0) == 1)
 }
+
+@Test func aPinchRestsOnFitWidthAndOnTheLimits() {
+    for near in [0.94, 0.99, 1, 1.03, 1.06] as [CGFloat] { #expect(EditorZoom.released(near) == 1) }
+    for kept in [0.6, 0.93, 1.07, 2, 7] as [CGFloat] { #expect(EditorZoom.released(kept) == kept) }
+    #expect(EditorZoom.released(7.27) == 8 && EditorZoom.released(11) == 8)
+    #expect(EditorZoom.released(0.52) == 0.5 && EditorZoom.released(0.2) == 0.5)
+    #expect(EditorZoom.released(.nan) == 1)
+}
