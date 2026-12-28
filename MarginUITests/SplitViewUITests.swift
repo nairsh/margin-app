@@ -92,7 +92,7 @@ final class SplitViewUITests: XCTestCase {
         tapMenuItem("Open in Split", app)
         XCTAssertTrue(header(app, "right").appears(timeout: 8))
         app.buttons["newTabButton"].waitAndTap()
-        XCTAssertTrue(app.documentTab("Untitled Notebook").appears(timeout: 10))
+        XCTAssertTrue(app.button(where: "identifier BEGINSWITH 'documentTab_' AND label CONTAINS 'Notebook · '").appears(timeout: 10))
         XCTAssertTrue(app.pageCanvas(where: "value BEGINSWITH '0 elements'").appears(timeout: 10))
         shot("new notebook from split view", app)
     }

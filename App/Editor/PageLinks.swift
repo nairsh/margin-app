@@ -45,12 +45,16 @@ struct LinkPickerView: View {
                     }
                 }
                 if let error { Text(error).foregroundStyle(DS.token.accentRed) }
-            }.searchable(text: $query, prompt: "Find a notebook")
-                .mSheetPage().navigationTitle("Link to…")
+            }.safeAreaInset(edge: .top, spacing: 0) {
+                if targetNotebook == nil {
+                    MSearchField(text: $query, prompt: "Find a notebook", identifier: "linkSearchField")
+                        .padding(.horizontal, 20).padding(.bottom, 8).background(DS.token.surfaceWindow)
+                }
+            }
+                .mSheetPage("Link to…", cancel: { dismiss() })
                 .safeAreaInset(edge: .bottom) {
                     Text("The link stays with its ink when you move or resize it.").mText(.caption).foregroundStyle(DS.token.textSecondary).padding().frame(maxWidth: .infinity).background(.bar)
                 }
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
         }.macSheetFrame(minWidth: 300, idealWidth: 520, minHeight: 440, idealHeight: 640)
     }
     private func create(_ target: LinkTarget) {
@@ -143,8 +147,7 @@ struct BacklinksView: View {
                         }.padding(.vertical, 5)
                     }.accessibilityIdentifier("backlinkRow")
                 }
-            }.mSheetPage().navigationTitle("Backlinks")
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.keyboardShortcut(.cancelAction) } }
+            }.mSheetPage("Backlinks", confirm: { dismiss() })
         }
         .onDisappear { if let pending { session.open(notebook: pending.notebookID, page: pending.pageID) } }
         .macSheetFrame(minWidth: 300, idealWidth: 500, minHeight: 400, idealHeight: 580)

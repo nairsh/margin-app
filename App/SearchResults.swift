@@ -55,9 +55,11 @@ final class NotebookMatches {
             }
             error = nil
             guard matches != hits else { return false }
+            let place = editor.find.place(among: matches, previous: hits.indices.contains(selected) ? hits[selected] : nil,
+                                          pageOrder: editor.document.notebook.pages.map(\.id))
             hits = matches
-            selected = 0
-            if let first = hits.first { editor.showSearchHit(first) } else { editor.searchHit = nil }
+            selected = place ?? 0
+            if place != nil { editor.showSearchHit(hits[selected], scrolls: editor.find.scrollsToCurrent) } else { editor.searchHit = nil }
             return true
         } catch is CancellationError {} catch { self.error = "Search isn't working right now. Try again." }
         return false
@@ -102,7 +104,7 @@ struct NotebookSearch: View {
             if let error = matches.error { Text(error).mText(.caption).foregroundStyle(DS.token.accentRed) }
             if editor.find.query.count > 1024 { Text("Use a shorter search (up to 1,024 characters).").mText(.caption) }
         }.padding(10).background(.bar)
-            .onAppear { focused = true }
+            .onAppear { focused = editor.findTakesFocus }
             // ⌘F again while open: take focus back.
             .onChange(of: editor.findFocusRequest) { _, _ in focused = true }
             // Its highlight goes with it (resize to the find bar, tab switch, close).

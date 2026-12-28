@@ -10,8 +10,7 @@ final class FocusModeUITests: XCTestCase {
     }
 
     private func enterFocusMode(_ app: XCUIApplication) {
-        app.buttons["editorMoreButton"].tap()
-        app.buttons["focusModeButton"].waitAndTap()
+        tapMoreItem("focusModeButton", app)
         XCTAssertTrue(toolbar(in: app).appears(timeout: 5))
     }
 

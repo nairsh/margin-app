@@ -74,12 +74,13 @@ extension UTType {
         start([Item(source: .scan(scan), folder: folder)], named: [scan.title], folder: folder, opensWhenDone: true)
     }
 
+    /// Import from the library, or files dropped on it. One opens as soon as it is in, like a file opened from another app.
     func start(_ picked: [URL], into folder: UUID?) {
         var urls = picked
         #if DEBUG
         if TestHooks.current.mixedImport, let session { urls.append(session.library.rootURL.appending(path: "Unreadable fixture.pdf")) }
         #endif
-        start(urls.map { Item(source: .file($0), folder: folder) }, named: urls.map(\.lastPathComponent), folder: folder, opensWhenDone: false)
+        start(urls.map { Item(source: .file($0), folder: folder) }, named: urls.map(\.lastPathComponent), folder: folder, opensWhenDone: urls.count == 1)
     }
 
     private func start(_ items: [Item], named names: [String], folder: UUID?, opensWhenDone: Bool) {
@@ -144,7 +145,7 @@ extension UTType {
                 if clean, !hidden, opensBenchmark || (opensWhenDone && imported.count == 1) {
                     showsReport = false
                     batch = nil
-                    if opensWhenDone, let id = imported.first { session.open(id) }
+                    if opensWhenDone, !opensBenchmark, let id = imported.first { session.open(id) }
                 } else if !hidden {
                     showsReport = true
                 }

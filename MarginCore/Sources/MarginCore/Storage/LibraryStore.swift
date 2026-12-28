@@ -802,8 +802,9 @@ public final class LibraryStore {
         if let firstError { throw firstError }
     }
 
+    /// "Date Modified" is about the pages: a new name doesn't move an old notebook to the top (UX-087).
     public func renameNotebook(_ id: UUID, to title: String) throws {
-        try updateNotebook(id) { $0.title = title; $0.modifiedAt = .now }
+        try updateNotebook(id) { $0.title = title }
     }
 
     public func setFavorite(_ id: UUID, _ isFavorite: Bool) throws {

@@ -5,7 +5,7 @@ import argparse, collections, fcntl, hashlib, json, os, queue, re, shutil, signa
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODULE = "MarginCoreTests."
 SETTINGS = {k: v for k, v in sorted(os.environ.items()) if k.startswith("MARGIN_")}   # test settings: into the container
-JOBS, MEMORY = int(os.environ.get("LINUX_CORE_JOBS", 6)), "10g"          # up to five worktrees run this at once on a 20-thread, 61 GB machine
+JOBS, MEMORY = int(os.environ.get("LINUX_CORE_JOBS", min(6, os.cpu_count() or 1))), "10g"          # up to five worktrees run this at once on a 20-thread, 61 GB machine
 BATCH, TEST_TIMEOUT = 25, 300    # tests per process; seconds before a process counts as hung
 ATTEMPTS = 3                     # only for timing-tests.txt
 

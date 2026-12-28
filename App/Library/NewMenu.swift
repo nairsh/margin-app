@@ -16,6 +16,8 @@ struct NewMenu: Equatable {
 /// "+ New", or only the "+" where there is no room for the word.
 struct NewButton: View {
     var iconOnly = false
+    /// The "+" as the page's one blue button.
+    var filled = false
     /// Gets the button's place in the window.
     let press: (CGRect) -> Void
     @State private var frame = CGRect.zero
@@ -24,7 +26,9 @@ struct NewButton: View {
     var body: some View {
         Group {
             let button = Button("New", systemImage: "plus") { press(frame) }
-            if iconOnly {
+            if iconOnly && filled {
+                button.labelStyle(.iconOnly).buttonStyle(.mPrimary).fixedSize()
+            } else if iconOnly {
                 button.labelStyle(.iconOnly).buttonStyle(MToolButtonStyle(size: metrics.isMac ? .compact : .regular))
             } else {
                 button.buttonStyle(.mPrimary).fixedSize()

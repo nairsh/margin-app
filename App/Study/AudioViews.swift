@@ -156,8 +156,7 @@ struct RecordingsList: View {
                     }
                 }
             }
-            .mSheetPage().navigationTitle("Recordings")
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.accessibilityIdentifier("recordingsDone") } }
+            .mSheetPage("Recordings", confirm: { dismiss() }, confirmIdentifier: "recordingsDone")
             .confirmationDialog("Delete this recording?", isPresented: $pendingDelete.isPresent(), titleVisibility: .visible) {
                 Button("Delete Recording", role: .destructive) {
                     if let recording = pendingDelete { audio.delete(recording) }

@@ -23,7 +23,7 @@ extension LibraryView {
         h.add(.recentlyDeleted) { select(.trash) }
         h.add(.search) { startSearch() }
         h.add(.quickOpen) { toggleQuickOpen() }
-        h.add(.editTags) { session.openTagEditorFromSidebar() }
+        h.add(.editTags) { session.openTagEditor() }
         h.add(.toggleSidebar) { toggleSidebar() }
         if session.editor == nil { h.add(.find) { startSearch() } }
 
@@ -51,7 +51,7 @@ extension LibraryView {
         var h = CommandHandlers()
         let id = notebook.id
         if session.library.trashedNotebooks.contains(where: { $0.id == id }) {
-            h.add(.restore) { session.perform { try session.library.restoreNotebook(id) } }
+            h.add(.restore) { session.restore([id]) }
             return h
         }
         h.add(.rename) { name = notebook.title; prompt = .notebook(id) }
@@ -61,17 +61,8 @@ extension LibraryView {
         h.add(.favorite, active: notebook.isFavorite) {
             session.perform { try session.library.setFavorite(id, !notebook.isFavorite) }
         }
-        h.add(.tags) {
-            // Regular-width iPad and the Mac use the V3.5 tag editor (T1); compact width keeps the old picker.
-            #if os(macOS)
-            session.openTagEditor(for: notebook)
-            #else
-            if compact { sheet = .tags(notebook) } else { session.openTagEditor(for: notebook) }
-            #endif
-        }
+        h.add(.tags) { sheet = .tags([id]) }
         h.add(.export) { sheet = .export(notebook) }
-        // Export prepares a file and presents the system share sheet, as in the editor.
-        h.add(.share) { sheet = .export(notebook) }
         h.add(.saveCopy) { sheet = .saveCopy(id) }
         h.add(.pageTemplate) { sheet = .template(id) }
         h.add(.flashcards) { sheet = .flashcards(notebook) }
@@ -81,6 +72,10 @@ extension LibraryView {
         h.add(.openInSplit, enabled: session.split?.contains(id) != true) { session.openInSplit(id) }
         h.add(.showInFolder) { select(session.library.primaryFolder(in: notebook.folderIDs).map { LibraryRoute.folder($0.id) } ?? .home) }
         h.add(.moveToRecentlyDeleted) { session.moveToRecentlyDeleted([id]) }
+        // The groups of the card's menu.
+        let commands = h
+        h.addSubmenu(.shareGroup) { CommandMenuContent(layout: CommandMenus.share, handlers: commands) }
+        h.addSubmenu(.moreGroup) { CommandMenuContent(layout: CommandMenus.documentCardMore, handlers: commands) }
         return h
     }
 
@@ -118,14 +113,14 @@ extension LibraryView {
 
     /// A tag's context menu, on its sidebar row.
     @ViewBuilder func tagMenu(_ tag: Tag) -> some View {
-        Button("Rename", systemImage: "pencil") { name = tag.name; prompt = .tag(tag.id) }
-        Button("Delete Tag…", systemImage: "trash", role: .destructive) { deletion = .tag(tag) }
+        Button("Rename", systemImage: "pencil") { name = tag.name; prompt = .tag(tag.id) }.contextMenuIcon()
+        Button("Delete Tag…", systemImage: "trash", role: .destructive) { deletion = .tag(tag) }.contextMenuIcon(destructive: true)
     }
 
     /// A smart folder's context menu, on its sidebar row.
     @ViewBuilder func smartFolderMenu(_ folder: SmartFolder) -> some View {
-        Button("Edit Smart Folder…", systemImage: "pencil") { sheet = .smartFolder(folder) }
-        Button("Delete Smart Folder…", systemImage: "trash", role: .destructive) { deletion = .smartFolder(folder) }
+        Button("Edit Smart Folder…", systemImage: "pencil") { sheet = .smartFolder(folder) }.contextMenuIcon()
+        Button("Delete Smart Folder…", systemImage: "trash", role: .destructive) { deletion = .smartFolder(folder) }.contextMenuIcon(destructive: true)
     }
 
     private func askAI(about notebook: NotebookSummary) {

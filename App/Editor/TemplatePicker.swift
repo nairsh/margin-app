@@ -85,13 +85,11 @@ struct DocumentTemplateSheet: View {
 struct PaperColourSwatches: View {
     @Environment(\.mStroke) private var stroke
     @Binding var paper: PaperStyle
-    private let colors: [ColorRGBA] = [.white, .init(r: 255, g: 249, b: 225), .init(r: 35, g: 39, b: 47)]
     var body: some View {
         HStack(spacing: DS.space.xs) {
-            ForEach(Array(colors.enumerated()), id: \.offset) { index, color in
-                DSColourSwatch(color: color.swiftUIColor, label: ["White paper", "Cream paper", "Dark paper"][index], selected: paper.backgroundColor == color) {
-                    paper.backgroundColor = color
-                    paper.lineColor = index == 2 ? .init(r: 100, g: 110, b: 125) : .ruleBlue
+            ForEach(Array(PaperColour.allCases.enumerated()), id: \.offset) { index, colour in
+                DSColourSwatch(color: colour.background.swiftUIColor, label: "\(colour.title) paper", selected: paper.colour == colour) {
+                    paper.select(colour)
                 }.overlay(Circle().strokeBorder(DS.token.borderSeparator, lineWidth: stroke.hairlineWidth).padding(DS.metric.swatchInset)).accessibilityIdentifier("paperColor\(index)")
             }
         }
@@ -131,10 +129,7 @@ private struct TemplateSheetBody: View {
     @Binding var size: PageSize
     var allowsSize: Bool
     var own: Binding<PaperTemplate?>
-    private let colours: [(name: String, color: ColorRGBA, line: ColorRGBA)] = [
-        ("White", .white, .ruleBlue), ("Cream", .init(r: 255, g: 249, b: 225), .ruleBlue), ("Dark", .init(r: 35, g: 39, b: 47), .init(r: 100, g: 110, b: 125)),
-    ]
-    private var colourName: String { colours.first { $0.color == paper.backgroundColor }?.name ?? "Custom" }
+    private var colourName: String { paper.colour?.title ?? "Custom" }
     private func name(_ pattern: PaperStyle.Pattern) -> String { NewDocumentOptions.name(of: pattern) }
 
     var body: some View {
@@ -160,8 +155,8 @@ private struct TemplateSheetBody: View {
                         }
                         DSSeparator().padding(.horizontal, DS.space.md)
                         row("Color", value: colourName) {
-                            ForEach(Array(colours.enumerated()), id: \.offset) { index, item in
-                                Button(item.name) { paper.backgroundColor = item.color; paper.lineColor = item.line }.accessibilityIdentifier("paperColor\(index)")
+                            ForEach(Array(PaperColour.allCases.enumerated()), id: \.offset) { index, colour in
+                                Button(colour.title) { paper.select(colour) }.accessibilityIdentifier("paperColor\(index)")
                             }
                         }
                     }
@@ -212,6 +207,8 @@ private struct TemplateSheetBody: View {
 
 struct TemplatePicker: View {
     let title: String
+    /// "Add" for a new page, "Apply" for one that is there.
+    var confirmTitle = "Apply"
     let allowsSize: Bool
     let apply: (PaperStyle, PageSize) -> Bool
     /// Set for a new page: the user's own papers can be chosen too. Not for changing a page, whose size and PDF stay.
@@ -221,57 +218,24 @@ struct TemplatePicker: View {
     @Environment(\.dismiss) private var dismiss
     @State var paper: PaperStyle
     @State var size: PageSize
-    #if os(macOS)
-    /// 27 pt circular header button (ref 086 frames [348,131,27,27]).
-    private func circularButton(_ symbol: String, label: String, confirm: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: DS.metric.smallGlyph, weight: .semibold))
-                .foregroundStyle(confirm ? DS.token.textOnAccent : DS.token.textPrimary)
-                .frame(width: DS.metric.smallToolbar.width, height: DS.metric.smallToolbar.width)
-                .background(Circle().fill(confirm ? DS.token.accentFill : DS.token.controlActive)).contentShape(Circle())
-        }.buttonStyle(.plain).dsTooltip(label).accessibilityLabel(label)
-    }
-    #endif
     private func confirm() {
         if let own { applyOwn(own); dismiss() } else if apply(paper, size) { dismiss() }
     }
     var body: some View {
-        #if os(macOS)
-        // Template sheet (ref 086): circular cancel / confirm around a centred title.
-        VStack(spacing: 0) {
-            HStack {
-                circularButton("xmark", label: "Cancel") { dismiss() }
-                Spacer()
-                Text(title).mText(.headlineSmall)
-                Spacer()
-                circularButton("checkmark", label: "Apply", confirm: true) { confirm() }
-                    .accessibilityIdentifier("applyTemplateButton")
-            }.padding(.horizontal, DS.space.md).frame(height: DS.metric.header)
-            DSSeparator()
-            ScrollView {
-                VStack(alignment: .leading, spacing: DS.space.xl) {
-                    TemplateSheetBody(paper: $paper, size: $size, allowsSize: allowsSize, own: $own)
-                    if let templates { OwnTemplatesRow(templates: templates, selected: $own) }
-                }.padding(DS.space.xl)
-            }
-        }.foregroundStyle(DS.token.textPrimary).background(DS.token.surfaceWindow)
-            .frame(width: DS.metric.sheet.width, height: DS.metric.sheet.height)
-        #else
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    TemplateGrid(paper: $paper, size: $size, allowsSize: allowsSize, own: $own)
-                    if let templates { OwnTemplatesRow(templates: templates, selected: $own) }
-                }.padding(24)
-            }
-                .navigationTitle(title)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Apply") { confirm() }.accessibilityIdentifier("applyTemplateButton")
-                    }
-                }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                #if os(macOS)
+                TemplateSheetBody(paper: $paper, size: $size, allowsSize: allowsSize, own: $own)
+                #else
+                TemplateGrid(paper: $paper, size: $size, allowsSize: allowsSize, own: $own)
+                #endif
+                if let templates { OwnTemplatesRow(templates: templates, selected: $own) }
+            }.padding(24)
         }
+        .foregroundStyle(DS.token.textPrimary)
+        .mSheetPage(title, cancel: { dismiss() }, confirmTitle: confirmTitle, confirm: confirm, confirmIdentifier: "applyTemplateButton")
+        #if os(macOS)
+        .frame(width: DS.metric.sheet.width, height: DS.metric.sheet.height)
         #endif
     }
 }

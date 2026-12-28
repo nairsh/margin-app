@@ -44,7 +44,8 @@ App/Library/SelectMove.swift                                SelectMoveUITests
 App/Library/FolderSheet.swift                               FoldersUITests SelectMoveUITests
 App/Library/RepairBanner.swift|App/Debug/DamageFixture.swift  RepairUITests LibrarySortUITests FoldersUITests
 App/Library/FolderTile.swift|App/Library/OrganisationViews.swift|App/Debug/FoldersFixture.swift  FoldersUITests
-App/Library/*                                               SMOKE GlideInkUITests FoldersUITests LibrarySortUITests SettingsEmptyStateUITests AccessibilitySizesUITests
+App/Platform/AlertText.swift                                FoldersUITests LibrarySortUITests
+App/Library/*                                               SMOKE LibraryHomeUITests GlideInkUITests FoldersUITests LibrarySortUITests SettingsEmptyStateUITests AccessibilitySizesUITests
 App/Editor/LassoSelection.swift|App/Editor/LineToolbar.swift  LassoUITests LineToolbarUITests
 App/Editor/SendPagesSheet.swift                             SendPagesUITests
 App/Editor/PagePull.swift|App/Editor/PinchZoom.swift        PageDirectionUITests ZoomRotateUITests EditorBasicsUITests

@@ -33,7 +33,7 @@ struct MarginApp: App {
         .commands { MarginCommands(); TextFormattingCommands() }
         #endif
         #if os(macOS)
-        Settings { ScrollView { SettingsStack(shared: shared).padding(24) }.background(DS.token.surfaceWindow).frame(width: 560).frame(minHeight: 560) }
+        Settings { ScrollView { SettingsStack(shared: shared) { shared.openTour() }.padding(24) }.background(DS.token.surfaceWindow).frame(width: 560).frame(minHeight: 560) }
         Window("Presentation", id: "presentation") {
             PresentationView(state: shared.presentation, controls: true) { shared.presentation.stop() }
                 .background(PresentationFullScreenWindow())

@@ -236,11 +236,14 @@ public actor SearchWorker {
         }.value
     }
 
+    /// The most rows a search of the library returns.
+    public static let searchLimit = 100
+
     nonisolated public func search(_ query: String, notebookID: UUID?) async throws -> [SearchHit] {
         // Bound work and SQLite expression depth for pasted, arbitrarily long input.
         guard query.count <= 1024, let index = currentIndex() else { return [] }
         return try await Task.detached(priority: .userInitiated) {
-            try index.search(query: query, notebookID: notebookID, limit: 100)
+            try index.search(query: query, notebookID: notebookID, limit: Self.searchLimit)
         }.value
     }
 

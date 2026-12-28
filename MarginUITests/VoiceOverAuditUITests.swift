@@ -221,13 +221,14 @@ final class VoiceOverAuditUITests: XCTestCase {
         }
         // The active tool is marked selected.
         XCTAssertTrue(app.buttons["toolPen"].isSelected, "the active tool is not marked selected")
-        // The "…" menu commands read their catalog titles.
+        // The menu commands read their catalog titles.
         app.buttons["editorMoreButton"].tap()
-        XCTAssertTrue(app.buttons["exportMenuButton"].appears(timeout: 5))
-        XCTAssertEqual(app.buttons["exportMenuButton"].label, "Export…")
+        XCTAssertTrue(app.buttons["notebookSearchButton"].appears(timeout: 5))
+        XCTAssertEqual(app.buttons["notebookSearchButton"].label, "Find in Document")
+        XCTAssertEqual(app.buttons["morePageGroup"].label, "This Page")
         // Dismiss the menu from the toolbar's empty trailing edge (never the canvas).
         app.element("editorToolbar").point(0.997, 0.5).tap()
-        XCTAssertTrue(wait("exists == false", app.buttons["exportMenuButton"]))
+        XCTAssertTrue(wait("exists == false", app.buttons["morePageGroup"]))
     }
 
     // MARK: Tool pop-ups (5a)

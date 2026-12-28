@@ -275,6 +275,13 @@ struct iPadCustomizableTools: View {
     }
 
     private var visiblePresets: [PenPreset] { Array(editor.toolbarPresetOptions.presets.suffix(4)) }
+    /// A full-screen iPad in portrait has room for a few pens but not for all four and the "+".
+    private var fittingPresets: [PenPreset] {
+        guard workspaceSize != .compact else { return [] }
+        let room = toolsWidth - CGFloat(layout.shown.count) * 46 - 25 - 28   // the divider and spacers, then the chevron
+        let used = editor.toolbarPresetOptions
+        return ToolbarLayout.fittingPens(visiblePresets, count: Int(room / 36)) { used.matches($0) }
+    }
 
     var body: some View {
         HStack(spacing: 2) {
@@ -299,7 +306,7 @@ struct iPadCustomizableTools: View {
             }
             .fixedSize(horizontal: true, vertical: false)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { toolButtonsWidth = $0 }
-            if editor.tool == .lasso && !editor.selection.isEmpty {
+            if editor.showsSelectionInToolbar {
                 divider
                 // Measured: the tool buttons, the divider and the bar's 4 pt end spacers leave this much room.
                 FittingSelectionToolbarActions(editor: editor, remainingWidth: toolsWidth - toolButtonsWidth - 33)
@@ -308,16 +315,21 @@ struct iPadCustomizableTools: View {
                 if workspaceSize != .compact && toolsWidth >= CGFloat(layout.shown.count) * 46 + 200 {
                     presetRow(visiblePresets)
                 } else {
+                    let pens = fittingPresets
+                    // The pop-up holds the same pens, so VoiceOver reads them only there while it is open.
+                    if !pens.isEmpty { presetRow(pens, showAdd: false).accessibilityHidden(showingPresets) }
                     Button { showingPresets.toggle() } label: {
-                        // N16a: the pen in use, and a chevron for the others.
+                        // N16a: the pen in use when no other fits, and a chevron for the rest.
                         let options = editor.toolbarPresetOptions
                         HStack(spacing: 0) {
-                            MPenPresetMark(color: options.color, width: options.width, selected: editor.tool == editor.presetTool,
-                                           highlighter: editor.presetTool == .highlighter)
+                            if pens.isEmpty {
+                                MPenPresetMark(color: options.color, width: options.width, selected: editor.tool == editor.presetTool,
+                                               highlighter: editor.presetTool == .highlighter)
+                            }
                             Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(DS.token.textSecondary)
-                                .frame(width: 12)
+                                .frame(width: pens.isEmpty ? 12 : 28, height: 44)
                         }
-                        .contentShape(Rectangle())
+                        .mHitOutset()
                     }
                     .buttonStyle(.plain)
                     .accessibilityShowsLargeContentViewer {
@@ -328,8 +340,8 @@ struct iPadCustomizableTools: View {
                     .popover(isPresented: $showingPresets) {
                         VStack(alignment: .leading, spacing: 6) {
                             let all = editor.toolbarPresetOptions.presets
-                            presetRow(Array(all.prefix(4)), showAdd: all.count <= 4)
-                            if all.count > 4 { presetRow(Array(all.dropFirst(4))) }
+                            presetRow(Array(all.prefix(4)), showAdd: all.count <= 4, spacing: 6)
+                            if all.count > 4 { presetRow(Array(all.dropFirst(4)), spacing: 6) }
                         }
                         .padding()
                         .presentationCompactAdaptation(.popover)
@@ -339,16 +351,16 @@ struct iPadCustomizableTools: View {
         }
     }
 
-    private func presetRow(_ presets: [PenPreset], showAdd: Bool = true) -> some View {
+    private func presetRow(_ presets: [PenPreset], showAdd: Bool = true, spacing: CGFloat = 0) -> some View {
         let all = editor.toolbarPresetOptions.presets
-        return HStack(spacing: showAdd && !showingPresets ? 0 : 6) {
+        return HStack(spacing: spacing) {
             ForEach(presets) { preset in
                 MPenPresetChip(preset: preset, selected: editor.isToolbarPresetSelected(preset),
                                highlighter: editor.presetTool == .highlighter) { editor.applyToolbarPreset(preset) }
                 .contextMenu {
                     Button("Remove from Toolbar", systemImage: "minus.circle", role: .destructive) { editor.removeToolbarPreset(preset) }
                         .disabled(all.count <= 1)
-                        .accessibilityIdentifier("toolbarPresetRemove")
+                        .accessibilityIdentifier("toolbarPresetRemove").contextMenuIcon(destructive: true)
                 }
                 .accessibilityIdentifier("toolbarPenPreset_\(all.firstIndex(of: preset) ?? 0)")
             }

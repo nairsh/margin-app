@@ -116,7 +116,9 @@ extension LibraryView {
                 let layout = SidebarLayout(sidebarLayout)
                 ToggleListPopover(title: "Customize Sidebar", message: "Show, hide and reorder. What you hide moves under More.",
                                   order: layout.order, enabled: layout.enabled, name: \.title,
-                                  identifier: "customizeSidebarPopover", itemIdentifier: "sidebarItem") { sidebarLayout = ToggleList.encode($0, enabled: $1) }
+                                  note: { $0 == .tags || $0 == .smartFolders ? "Hidden while empty" : nil },
+                                  identifier: "customizeSidebarPopover", itemIdentifier: "sidebarItem",
+                                  reset: sidebarLayout == SidebarLayout.defaultValue ? nil : { sidebarLayout = SidebarLayout.defaultValue }) { sidebarLayout = ToggleList.encode($0, enabled: $1) }
             }
     }
 
@@ -126,8 +128,9 @@ extension LibraryView {
         case .favorites: inlineDocuments(.favorites, .favorites, name: "favorites", identifier: "sidebarFavorites")
         case .folders:
             let folders = session.library.childFoldersByName(of: nil)
-            folderSectionHeader
-            ForEach(folders) { folder in v35FolderTree(folder, level: 0) }
+            folderSectionHeader(adds: !folders.isEmpty)
+            let chevrons = folders.contains { !session.library.childFolders(of: $0.id).isEmpty }
+            ForEach(folders) { folder in v35FolderTree(folder, level: 0, chevrons: chevrons) }
             if folders.isEmpty {
                 MSidebarRow(title: "New Folder", action: { newFolderAction(parent: nil) }) {
                     Image(systemName: "folder.badge.plus").font(.system(size: isMac ? 12 : 14)).foregroundStyle(DS.token.textSecondary)
@@ -153,7 +156,7 @@ extension LibraryView {
     @ViewBuilder private func inlineDocuments(_ target: LibraryRoute, _ scope: LibraryScope, name: String, identifier: String) -> some View {
         let documents = lists.notebooks(scope, in: session.library, sort: LibrarySort(stored: sort), newestFirst: newestFirst)
         let open = isOpen(name)
-        MSidebarRow(title: target.title(in: session.library), selected: isCurrent(target), expanded: documents.isEmpty ? nil : open, trailingChevron: true,
+        MSidebarRow(title: target.title(in: session.library), count: target == .favorites ? shownCount(documents.count) : nil, selected: isCurrent(target), expanded: documents.isEmpty ? nil : open, trailingChevron: true,
                     action: { select(target) }) {
             Image(systemName: target.symbol).font(.system(size: sidebarGlyphSize)).foregroundStyle(DS.token.textPrimary)
         }
@@ -194,20 +197,25 @@ extension LibraryView {
     private func isCurrent(_ target: LibraryRoute) -> Bool { location == target && session.editor == nil && !search.active }
 
     private func v35Place(_ target: LibraryRoute) -> some View {
-        MSidebarRow(title: target.title(in: session.library), selected: isCurrent(target), action: { select(target) }) {
+        let count = target == .trash ? shownCount(lists.notebooks(.trash, in: session.library, sort: LibrarySort(stored: sort), newestFirst: newestFirst).count) : nil
+        return MSidebarRow(title: target.title(in: session.library), count: count, selected: isCurrent(target), action: { select(target) }) {
             Image(systemName: target.symbol).font(.system(size: sidebarGlyphSize)).foregroundStyle(DS.token.textPrimary)
         }
     }
 
-    /// A folder row and, when expanded, its subfolders indented 14 pt per level.
-    private func v35FolderTree(_ folder: Folder, level: Int) -> AnyView {
+    /// A row's number: none for an empty place, or when Settings turns the numbers off.
+    private func shownCount(_ count: Int) -> Int? { showsSidebarCounts && count > 0 ? count : nil }
+
+    /// A folder row and, when expanded, its subfolders indented per level. `chevrons`: a folder somewhere in the
+    /// tree opens, so every row keeps the chevron's room and folders of one level line up (UX-033).
+    private func v35FolderTree(_ folder: Folder, level: Int, chevrons: Bool) -> AnyView {
         let children = session.library.childFoldersByName(of: folder.id)
         let expanded = Binding(get: { expandedFolders.contains(folder.id) },
                                set: { if $0 { expandedFolders.insert(folder.id) } else { expandedFolders.remove(folder.id) } })
         let count = session.library.notebookCount(inFolder: folder.id)
         return AnyView(VStack(spacing: 0) {
-            MSidebarRow(title: folder.name, count: showsSidebarCounts && count > 0 ? count : nil, selected: isCurrent(.folder(folder.id)), level: level,
-                        expanded: children.isEmpty ? nil : expanded, action: { select(.folder(folder.id)) }) {
+            MSidebarRow(title: folder.name, count: shownCount(count), selected: isCurrent(.folder(folder.id)), level: level,
+                        expanded: children.isEmpty ? nil : expanded, reservesDisclosure: chevrons, action: { select(.folder(folder.id)) }) {
                 MFolderGlyph(folder: folder, size: usesAccessibleSidebar ? sidebarGlyphSize : 15)
             }
             .folderDrop(folder, session: session)
@@ -215,21 +223,23 @@ extension LibraryView {
             .accessibilityIdentifier("sidebarFolder_\(folder.name)")
             .accessibilityValue(FolderStyle.name(for: folder.symbol ?? ""))
             if expanded.wrappedValue {
-                ForEach(children) { child in v35FolderTree(child, level: level + 1).transition(DS.motion.fade) }
+                ForEach(children) { child in v35FolderTree(child, level: level + 1, chevrons: chevrons).transition(DS.motion.fade) }
             }
         })
     }
 
-    /// The Folders heading is always there, with a + that makes a folder at the top level (THE-143).
-    private var folderSectionHeader: some View {
+    /// The Folders heading is always there, with a + that makes a folder at the top level (THE-143). Without folders the
+    /// "New Folder" row below it is that button (UX-102).
+    private func folderSectionHeader(adds: Bool) -> some View {
         MSidebarSection(title: "Folders")
             .overlay(alignment: .trailing) {
-                Button { newFolderAction(parent: nil) } label: {
+                if adds { Button { newFolderAction(parent: nil) } label: {
                     Image(systemName: "plus").font(.system(size: isMac ? 11 : 14, weight: .medium)).frame(minWidth: isMac ? 24 : 44, alignment: .trailing)
                 }
                     .buttonStyle(TallLabelStyle()).foregroundStyle(DS.token.textSecondary)
                     .padding(.trailing, isMac ? 8 : 10).padding(.top, 8)
                     .help("New Folder").accessibilityLabel("New Folder").accessibilityIdentifier("sidebarAddFolder")
+                }
             }
     }
 
@@ -257,9 +267,10 @@ extension LibraryView {
     private func v35Tag(_ tag: Tag) -> some View {
         let target = LibraryRoute.tag(tag.id)
         let count = session.library.notebookCount(withTag: tag.id)
-        return MSidebarRow(title: tag.name, count: showsSidebarCounts && count > 0 ? count : nil, selected: isCurrent(target), action: { select(target) }) {
+        return MSidebarRow(title: tag.name, count: shownCount(count), selected: isCurrent(target), action: { select(target) }) {
             MTagBadge(color: TagPalette.color(for: tag).swiftUIColor, content: .letter(tag.name), size: isMac ? 15 : 18)
         }
+        .tagDrop(tag, session: session)
         .accessibilityIdentifier("sidebarTag_\(tag.name)")
         .contextMenu {
             CommandButton(id: .editTags, handlers: commandHandlers)

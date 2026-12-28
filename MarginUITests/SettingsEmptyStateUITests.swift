@@ -61,7 +61,8 @@ final class SettingsEmptyStateUITests: XCTestCase {
         relaunch(app)
         XCTAssertTrue(more.appears(timeout: 15), "remembered")
         XCTAssertTrue(inline.exists, "Recents is still open")
-        app.buttons["sidebarAddFolder"].tap()
+        XCTAssertFalse(app.buttons["sidebarAddFolder"].exists, "one New Folder button is enough while there are no folders")
+        app.buttons["sidebarNewFolder"].tap()
         XCTAssertTrue(app.textFields["folderNameField"].appears(timeout: 5))
     }
 
@@ -158,7 +159,7 @@ final class SettingsEmptyStateUITests: XCTestCase {
         XCTAssertTrue(wait("value == '1'", newTab))
         app.buttons["settingsDone"].tap()
         XCTAssertTrue(wait("label == 'Counted Folder'", folder))
-        app.buttons["notebookTile_Untitled Notebook"].waitAndTap()
+        app.button(where: "identifier BEGINSWITH 'notebookTile_' AND label CONTAINS 'Counted Folder · '").waitAndTap()
         app.documentTab("Field Notes").waitAndTap()
         app.buttons["Close Field Notes"].tap()
         tapHome(app)

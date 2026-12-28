@@ -13,6 +13,12 @@ final class AppSession {
     var libraryNotice: MToastItem?
     /// One that stays until it is dismissed.
     func tellLibrary(_ text: String) { libraryNotice = MToastItem(message: text, stays: true, identifier: "libraryNotice") }
+    /// A sheet, a menu or a question opens: an Undo for what came before it would look like part of it (UX-078). What
+    /// stays until it is dismissed is there to be read, so it stays.
+    func dropPassingNotices() {
+        if libraryNotice?.stays == false { libraryNotice = nil }
+        for editor in panes where editor.notice?.offersUndo == true { editor.notice = nil }
+    }
     /// Open tabs and the paired split view (frames N12/M5). `editor` is the active document's (the active pane's) editor.
     private(set) var tabs = TabsModel()
     var openTabs: [UUID] { tabs.tabs }
@@ -25,7 +31,7 @@ final class AppSession {
     /// The page a tab was on when its editor was let go.
     @ObservationIgnored private var releasedPages: [UUID: UUID] = [:]
     var errorMessage: String?
-    /// T1: the tag editor showing (sidebar's Tags section or a document's Tags… command); nil when closed.
+    /// T1: the tag editor showing; nil when closed.
     var tagEditor: TagEditorRequest?
     /// The window's import queue (PDFs and Margin bundles) and its report sheet.
     @ObservationIgnored private(set) lazy var imports = ImportController(session: self)
@@ -96,10 +102,18 @@ final class AppSession {
         return shown
     }
 
-    func openFromLibrary(_ hit: SearchHit) {
-        guard library.summary(hit.notebookID) != nil else { return }
-        openFromLibrary(hit.notebookID)?.showSearchHit(hit)
+    @discardableResult func openFromLibrary(_ hit: SearchHit) -> EditorState? {
+        guard library.summary(hit.notebookID) != nil else { return nil }
+        let shown = openFromLibrary(hit.notebookID)
+        shown?.showSearchHit(hit)
+        return shown
     }
+
+    /// The tour, or the copy of it that is still in the library.
+    func tourNotebook() throws -> UUID {
+        try (library.notebooks.first { $0.title == TourNotebook.title } ?? TourNotebook.write(to: library)).id
+    }
+    func openTour() { perform { openFromLibrary(try tourNotebook()) } }
 
     @discardableResult func open(_ id: UUID) -> EditorState? { open(id, replacing: nil) }
     func isInAnotherWindow(_ id: UUID) -> Bool { shared.window(showing: id, besides: self) != nil }
@@ -455,6 +469,28 @@ final class AppSession {
         offerUndo(text, identifier: "undoDeleteButton") { session in
             session.perform { try session.library.restoreNotebooks(gone) }
             if let shown, gone.contains(shown), session.library.summary(shown) != nil { session.open(shown) }
+        }
+    }
+    /// Every Restore: says where the documents went, in place of a message about something before it (UX-036).
+    func restore(_ ids: Set<UUID>) {
+        libraryNotice = nil
+        perform { try library.restoreNotebooks(ids) }
+        let back = ids.compactMap { library.summary($0) }
+        guard !back.isEmpty else { return }
+        let places = Set(back.map { library.primaryFolder(in: $0.folderIDs)?.name })
+        libraryNotice = MToastItem(message: TrashRetention.restoredNotice(titles: back.map(\.title), folders: places), identifier: "libraryNotice")
+    }
+    /// A tag for documents dropped on it, with an Undo that takes it off the ones that didn't have it.
+    func addTag(_ tag: Tag, to ids: Set<UUID>) {
+        let new = ids.filter { library.summary($0)?.tagIDs.contains(tag.id) == false }
+        guard let first = new.first else {
+            if let first = ids.first { libraryNotice = MToastItem(message: "“\(title(first))” already has the tag “\(tag.name)”.", identifier: "libraryNotice") }
+            return
+        }
+        do { try library.setTag(tag.id, on: true, for: new) } catch { errorMessage = error.localizedDescription; return }
+        let what = new.count > 1 ? "\(new.count) documents" : "“\(title(first))”"
+        offerUndo("\(what) tagged “\(tag.name)”.", identifier: "undoTagButton") { session in
+            session.perform { try session.library.setTag(tag.id, on: false, for: new) }
         }
     }
     /// "Move…" (`LibraryStore.moveNotebooks`), with an Undo that puts each document back into the folders it left and

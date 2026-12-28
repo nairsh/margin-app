@@ -34,6 +34,11 @@ struct LibraryView: View {
     @AppStorage(Prefs.sidebarOpen) var sidebarOpen
     @State var customizingSidebar = false
     @State var homeWidth: CGFloat = 900
+    /// iPad: the page's own header has scrolled away (`headerPinned`).
+    @State var pageScrolled = false
+    /// The width of that header.
+    @State var pageWidth: CGFloat = 900
+    @State var gettingStartedClosed = Prefs.gettingStartedClosed.value
     /// The ⌘K Quick Open palette (M9) is showing.
     @State var quickOpenShown = false
     /// R4 recent searches, as `RecentSearches` JSON.
@@ -148,14 +153,16 @@ struct LibraryView: View {
                 indexingStatus.padding(.horizontal, 16)
                 if !search.trimmedQuery.isEmpty {
                     LazyVStack(alignment: .leading) {
-                        ForEach(Array(search.hits.enumerated()), id: \.offset) { _, hit in
+                        let documents = SearchGrouping.byDocument(search.hits, page: search.pageNumber(ofPage:))
+                        let hits = (documents.exact + documents.similar).flatMap(\.hits)
+                        ForEach(Array(hits.enumerated()), id: \.offset) { _, hit in
                             Button { session.openFromLibrary(hit) } label: {
                                 SearchResultRow(hit: hit, summary: session.library.summary(hit.notebookID), pageNumber: search.pageNumber(of: hit))
                             }.buttonStyle(.plain).accessibilityIdentifier("librarySearchResult")
                                 .contextMenu { searchHitMenu(hit) }
                             Divider()
                         }
-                        if search.hits.isEmpty && search.answered { Text(search.query.count > 1024 ? "Use a shorter search (up to 1,024 characters)." : "No matching notes").foregroundStyle(.secondary).padding() }
+                        if search.hits.isEmpty && search.answered { Text(noResultsTitle).foregroundStyle(.secondary).padding() }
                     }.padding(24)
                 } else if let savedQuery {
                     LibraryMatchesView(session: session, query: savedQuery, matches: $matches) { docs in
@@ -210,8 +217,8 @@ struct LibraryView: View {
                 ToolbarItemGroup(placement: .primaryAction) {
                     if session.shared.syncStatus().needsAttention { SyncIndicator(shared: session.shared) }
                     MMenu {
-                        Button("Notebook", systemImage: "book.closed") { sheet = .newNotebook }.accessibilityIdentifier("newNotebookMenuItem")
-                        CommandButton(id: .quickNote, handlers: commandHandlers)
+                        CommandButton(id: .newNotebook, handlers: commandHandlers)
+                        CommandButton(id: .newDocument, handlers: commandHandlers)
                         Button("Folder", systemImage: "folder.badge.plus") { sheet = .newFolder(parent: folderID) }.accessibilityIdentifier("newFolderMenuItem")
                         Button("Import PDF", systemImage: "square.and.arrow.down") { importPDF = true }.accessibilityIdentifier("importPDFButton")
                         CommandButton(id: .scanDocument, handlers: commandHandlers)
@@ -221,8 +228,9 @@ struct LibraryView: View {
                         fixtureImportButtons
                         #endif
                     } label: {
-                        HStack(spacing: 6) { Image(systemName: "plus"); Text("New") }.fontWeight(.semibold).padding(.horizontal, 12).padding(.vertical, 7)
-                            .foregroundStyle(.white).background(.blue, in: RoundedRectangle(cornerRadius: 9))
+                        // The symbol alone: the bar has no room for the word, and cut it off.
+                        Image(systemName: "plus").fontWeight(.semibold).frame(width: 36, height: 32)
+                            .foregroundStyle(DS.token.textOnAccent).background(DS.token.accentFill, in: RoundedRectangle(cornerRadius: 9))
                     }.buttonStyle(.plain).accessibilityLabel("New").accessibilityIdentifier("newButton")
                     // Sort, layout and Settings share one menu so the title keeps its room.
                     MMenu {
@@ -293,13 +301,16 @@ struct LibraryView: View {
             guard searchRun != .paused else { return }
             await search.update(in: session.shared)
         }
-        .alert("Name", isPresented: Binding(get: { prompt != nil }, set: { if !$0 { prompt = nil } })) {
+        .selectsAlertText(while: prompt != nil)
+        .onChange(of: deletion != nil || prompt != nil || selecting) { _, asks in if asks { session.dropPassingNotices() } }
+        .alert(prompt?.title ?? "", isPresented: Binding(get: { prompt != nil }, set: { if !$0 { prompt = nil } })) {
             TextField("Name", text: $name)
             Button("Cancel", role: .cancel) { prompt = nil }
             Button("Save") { saveName() }.disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        .confirmationDialog(deletion?.question ?? "", isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
-                            titleVisibility: .visible, presenting: deletion) { deletion in
+        // An alert: beside a sidebar row a dialog is a popover, which leaves out Cancel (UX-034).
+        .alert(deletion?.question ?? "", isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
+               presenting: deletion) { deletion in
             Button(deletion.confirm.title, role: .destructive) { delete(deletion) }.accessibilityIdentifier(deletion.confirm.identifier)
             Button("Cancel", role: .cancel) {}
         } message: { Text($0.consequence(in: session.library)) }
@@ -324,7 +335,7 @@ struct LibraryView: View {
 
     @ViewBuilder func notebookActions(_ notebook: NotebookSummary) -> some View {
         if notebook.deletedAt != nil {
-            Button("Restore") { session.perform { try session.library.restoreNotebook(notebook.id) } }
+            Button("Restore") { session.restore([notebook.id]) }
         } else {
             Button(notebook.isFavorite ? "Remove Favorite" : "Favorite") { session.perform { try session.library.setFavorite(notebook.id, !notebook.isFavorite) } }
             Button("Move…") { sheet = .folders(.move([notebook.id])) }
@@ -344,7 +355,7 @@ struct LibraryView: View {
                     // The index catches up after its usual delay; drop the row now.
                     search.dropBookmarkHit(notebookID: notebookID, pageID: pageID)
                 } catch { session.errorMessage = error.localizedDescription }
-            }
+            }.contextMenuIcon()
         }
     }
 
@@ -399,5 +410,14 @@ struct LibraryView: View {
         }
     }
 
-    enum NamePrompt { case folder(UUID), notebook(UUID), tag(UUID) }
+    enum NamePrompt {
+        case folder(UUID), notebook(UUID), tag(UUID)
+        var title: String {
+            switch self {
+            case .folder: "Rename Folder"
+            case .notebook: "Rename Notebook"
+            case .tag: "Rename Tag"
+            }
+        }
+    }
 }

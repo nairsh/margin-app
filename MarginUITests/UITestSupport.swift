@@ -92,10 +92,12 @@ extension XCTestCase {
     /// Launches a fresh app (`-MarginUITestReset YES` plus `arguments`), in dark mode if asked. Waits up to
     /// `canvasTimeout` seconds for the page canvas; pass nil when the app opens on the library. The window is full screen.
     @discardableResult
-    func launchApp(_ arguments: [String] = [], dark: Bool = false, canvasTimeout: TimeInterval? = 15) -> XCUIApplication {
+    /// `gettingStarted`: Home's "Get started" row, which small libraries have, shows.
+    func launchApp(_ arguments: [String] = [], dark: Bool = false, gettingStarted: Bool = false, canvasTimeout: TimeInterval? = 15) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-MarginUITestReset", "YES"] + arguments
+        if !gettingStarted { app.launchArguments += ["-MarginGettingStartedClosed", "YES"] }
         if dark { app.launchArguments += ["-MarginUITestDark", "YES"] }
         app.launch()
         if let canvasTimeout {
@@ -322,4 +324,14 @@ extension XCTestCase {
 @MainActor func flip(_ toggle: XCUIElement) {
     let inner = toggle.switches.firstMatch
     if inner.exists { inner.tap() } else { toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5)).tap() }
+}
+
+/// Taps an alert button at its centre: on the iOS 27 simulator XCUITest computes no hit point for alert buttons
+/// ({-1, -1}), so a plain `tap()` lands nowhere and the alert stays open.
+@MainActor func tapAlertButton(_ identifier: String, _ app: XCUIApplication) {
+    let button = app.alerts.buttons[identifier].firstMatch
+    XCTAssertTrue(button.appears(timeout: 5), "no alert button \(identifier)")
+    let frame = button.frame
+    app.point(0, 0).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
+    XCTAssertTrue(button.waitForNonExistence(timeout: 10), "the alert stayed open after \(identifier)")
 }
