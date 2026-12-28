@@ -3,8 +3,8 @@ import SwiftUI
 
 // The pen preset chip of the N2 pop-up (phase 5a). Colours are `DS.token`, type is `MTextStyle`.
 
-/// Figma: PenPreset `25:3079`. A full pen (type + colour + width) as a mini stroke on a small round
-/// paper chip (`preset/chip`), so ink reads true in light and dark mode (design plan §9). A 30 pt circle; selected =
+/// Figma: PenPreset `25:3079`. A full pen (type + colour + width) as a mini stroke on a small round chip: white in light
+/// mode, dark in dark mode, and the other way round for ink that couldn't be seen on it. A 30 pt circle; selected =
 /// 2 pt `accent/blue` ring around it, 34 pt wide, so it stays clear of the next chip. 36 × 44 pt.
 struct MPenPresetChip: View {
     let preset: PenPreset
@@ -39,18 +39,21 @@ struct MPenPresetChip: View {
     }
 }
 
-/// The chip's drawing: a pen's colour and width as a small rising stroke on paper.
+/// The chip's drawing: a pen's colour and width as a small rising stroke.
 struct MPenPresetMark: View {
     let color: ColorRGBA
     let width: Float
     var selected = false
     var highlighter = false
     @Environment(\.mStroke) private var stroke
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        let dark = scheme == .dark
         let ring = selected ? stroke.focusRingWidth : 1
         ZStack {
-            Circle().fill(DS.token.presetChip).frame(width: 30, height: 30)
+            Circle().fill(DS.token.surfaceRaised).frame(width: 30, height: 30)
+                .environment(\.colorScheme, dark != color.vanishes(onDark: dark) ? .dark : .light)
             Circle().strokeBorder(selected ? DS.token.accentBlue : DS.token.borderSeparator, lineWidth: ring)
                 .frame(width: 30 + 2 * ring, height: 30 + 2 * ring)
             Path { path in

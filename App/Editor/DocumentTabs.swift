@@ -79,6 +79,18 @@ struct V35TabRow: View {
         .folderSheet($folderSheet, session: session)
     }
 
+    /// The split's own tab row takes this one's place. The menu goes first: without its tab it hung empty over the split.
+    private func openInSplit(_ id: UUID) {
+        #if os(iOS)
+        Task {
+            try? await Task.sleep(for: .milliseconds(250))
+            session.openInSplit(id)
+        }
+        #else
+        session.openInSplit(id)
+        #endif
+    }
+
     private var newButton: some View {
         MToolButton(symbol: "plus", label: "New notebook", size: .compact, shortcut: metrics.isMac ? "⌥⌘N" : nil, action: newTab)
             .mHitOutset()
@@ -104,7 +116,7 @@ struct V35TabRow: View {
         .contextMenu {
             Group {
                 if !phoneLayout, session.split?.contains(id) != true {
-                    Button("Open in Split", systemImage: "rectangle.split.2x1") { session.openInSplit(id) }
+                    Button("Open in Split", systemImage: "rectangle.split.2x1") { openInSplit(id) }
                         .accessibilityIdentifier("openInSplitButton")
                 }
                 Button("Move…", systemImage: "folder") { folderSheet = .move([id]) }

@@ -104,7 +104,7 @@ struct PageView: View {
                     .accessibilityIdentifier("pageCanvas")
                 } else {
                     Rectangle().fill(page.paper.backgroundColor.swiftUIColor)
-                        .overlay { if let picture = PagePictures.picture(of: page) { Image(decorative: picture, scale: 1).resizable() } }
+                        .overlay { if let picture = PagePictures.picture(of: page) ?? PagePictures.paper(of: page) { Image(decorative: picture, scale: 1).resizable() } }
                         .accessibilityElement().accessibilityLabel("\(pageLabel), loading")
                         .accessibilityAction(named: "Next page") { _ = turnPage(1) }
                         .accessibilityAction(named: "Previous page") { _ = turnPage(-1) }
