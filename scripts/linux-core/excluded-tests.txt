@@ -18,6 +18,7 @@ scalingScalesRunSizesAndRendererFitsHeight()
 
 ## Drawing: renders pages to pixels with a CoreGraphics bitmap context
 HighlighterOrderTests/aHighlightDrawnOverInkGoesBehindIt()
+HighlighterOrderTests/blackInkCanBeSeenOnEveryPaper()
 HighlighterOrderTests/aHighlightShowsOnDarkPaper()
 HighlighterOrderTests/besideAPhotoAHighlightIsStillBehindTheInk()
 HighlighterOrderTests/everyTileAgrees()

@@ -13,7 +13,7 @@ final class LibrarySortUITests: XCTestCase {
         createNotebook("Zebra", app)
         tapHome(app)
         XCTAssertTrue(app.buttons["notebookTile_Zebra"].appears(timeout: 10))
-        app.buttons["sortButton"].tap(); app.buttons["List"].tap()
+        app.buttons["listViewButton"].tap()
         let alpha = app.buttons["notebookTile_Alpha"], zebra = app.buttons["notebookTile_Zebra"]
         app.buttons["sortButton"].tap(); app.buttons["Date Created"].tap()
         XCTAssertTrue(wait("exists == true", zebra))

@@ -37,6 +37,18 @@ final class DocumentTabsUITests: XCTestCase {
         shot("restored document tabs", app)
     }
 
+    /// The tab is drawn 36 pt high; a finger just above or below that still selects it.
+    func testATabTakesTouchesAt44Points() {
+        let app = launch()
+        let first = app.documentTab("Chemistry"), second = app.documentTab("Research Notes")
+        XCTAssertTrue(first.appears(timeout: 10) && second.appears(timeout: 5))
+        first.point(0.3, 0.5).withOffset(CGVector(dx: 0, dy: -20)).tap()
+        XCTAssertTrue(wait("isSelected == true", first), "20 pt above the middle")
+        second.point(0.3, 0.5).withOffset(CGVector(dx: 0, dy: 20)).tap()
+        XCTAssertTrue(wait("isSelected == true", second), "20 pt below the middle")
+        shot("tabs with room for a finger", app)
+    }
+
     /// THE-25: a trashed notebook leaves the screen at once and stays trashed, even though closing it saves the text
     /// box that was still open. What it saves and which tab is next: `TrashTests`, `TabsModelTests`.
     func testTrashingTheOpenNotebookOpensTheNextTabAndSaysWhy() {
@@ -134,9 +146,14 @@ final class DocumentTabsUITests: XCTestCase {
         XCTAssertTrue(inked.appears(timeout: 5))
         app.documentTab("Chemistry").tap()
         XCTAssertTrue(wait("isSelected == true", app.documentTab("Chemistry")))
+        // SwiftUI itself keeps the screen it took away last until the next touch, so go on working first.
+        XCTAssertTrue(empty.appears(timeout: 5))
+        waitStill(empty)
+        empty.drag(from: (0.3, 0.3), to: (0.6, 0.35))
+        XCTAssertTrue(inked.appears(timeout: 5))
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
             CFNotificationName("com.nairsh.margin.test.memoryWarning" as CFString), nil, nil, true)
-        XCTAssertTrue(wait("label == '1 editors'", editors), "only the tab on screen keeps its editor")
+        XCTAssertTrue(wait("label == '1 editors'", editors), "only the tab on screen keeps its editor. Now: \(editors.value ?? "")")
         XCTAssertEqual(tabTitles(app).count, 3)
         app.documentTab("Welcome to Margin").tap()
         XCTAssertTrue(wait("label == 'Page 2 of 3'", page))
@@ -145,6 +162,22 @@ final class DocumentTabsUITests: XCTestCase {
         XCTAssertTrue(waitFor { app.buttons["undoButton"].isEnabled })
         app.buttons["undoButton"].tap()
         XCTAssertTrue(waitFor { !inked.exists }, "undo still works")
+    }
+
+    /// An action chosen in a group of the "…" menu, two menus deep, must not keep the menu and the notebook behind it.
+    func testAMenuGroupLetsItsNotebookGo() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = launchApp(Seed.tabs + ["-MarginMemoryWarningTest", "YES"])
+        let editors = app.staticTexts["liveEditorCount"]
+        XCTAssertTrue(wait("label == '3 editors'", editors))
+        tapMoreItem("zoomMenu", app)
+        app.buttons["zoomPreset100"].waitAndTap()
+        XCTAssertTrue(app.element("documentMoreMenu").waitForNonExistence(timeout: 5))
+        app.documentTab("Chemistry").tap()
+        XCTAssertTrue(wait("isSelected == true", app.documentTab("Chemistry")))
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName("com.nairsh.margin.test.memoryWarning" as CFString), nil, nil, true)
+        XCTAssertTrue(wait("label == '1 editors'", editors), "only the tab on screen keeps its editor")
     }
 
     func testDarkEditorTabsAndTemplatePicker() {

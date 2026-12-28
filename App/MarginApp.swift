@@ -11,12 +11,15 @@ struct MarginApp: App {
         if TestHooks.current.reset, !TestHooks.current.animations { UIView.setAnimationsEnabled(false) }
         #endif
         #if os(iOS)
+        TileLayoutGuard.install()
         _ = TextFocus.shared   // from the first field on
+        _ = WindowTheme.shared   // before the first window
         MTextStyle.applyToNavigationBars()
         AutomaticBackup.register(shared)
         #endif
         #if DEBUG && os(iOS)
         if TestHooks.current.secondWindow { SecondWindowTest.listen() }
+        if TestHooks.current.tileLayout { TileLayoutTest.start() }
         #endif
     }
     #if os(macOS)
@@ -33,7 +36,7 @@ struct MarginApp: App {
         .commands { MarginCommands(); TextFormattingCommands() }
         #endif
         #if os(macOS)
-        Settings { ScrollView { SettingsStack(shared: shared).padding(24) }.background(DS.token.surfaceWindow).frame(width: 560).frame(minHeight: 560) }
+        Settings { ScrollView { SettingsStack(shared: shared) { shared.openTour() }.padding(24) }.background(DS.token.surfaceWindow).frame(width: 560).frame(minHeight: 560) }
         Window("Presentation", id: "presentation") {
             PresentationView(state: shared.presentation, controls: true) { shared.presentation.stop() }
                 .background(PresentationFullScreenWindow())
@@ -91,6 +94,9 @@ private struct MarginScene: View {
         #endif
         .tint(DS.token.accentBlue)
         .preferredColorScheme(TestHooks.current.colorScheme ?? theme.colorScheme)
+        #if os(iOS)
+        .onChange(of: theme) { WindowTheme.shared.update() }
+        #endif
         #if DEBUG && os(macOS)
         .background(ScreenshotWindow(ready: session.shared.isLoaded && session.errorMessage == nil))
         #endif

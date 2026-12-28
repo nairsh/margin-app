@@ -2,8 +2,8 @@ import MarginCore
 import SwiftUI
 
 // Figma: 136:33869 (✓ 3.5·N6 · iPad — New document), sheet 136:33967, header 136:33968.
-/// The V3.5 "New document" sheet (N6): the paper templates, Size, Orientation, Name and Location, then Cancel /
-/// Create. Everything it decides is in `NewDocumentOptions` (MarginCore); this view binds to it. The sheet opens from "New document…" in the
+/// The V3.5 "New document" sheet (N6): Name and Location, the paper templates, Color, Size and Orientation, then Cancel /
+/// Create. Everything it decides is in `NewDocumentOptions` (MarginCore); this view binds to it. The sheet opens from "New Notebook with Options…" in the
 /// menu of every "+" (`NewMenu`); the one-tap New Notebook stays the fast path.
 struct NewDocumentSheet: View {
     let session: AppSession
@@ -26,11 +26,12 @@ struct NewDocumentSheet: View {
 
     var body: some View {
         MSheet {
-            MSheetHeader(title: "New Document", cancel: close, confirmTitle: "Create", confirmDisabled: !options.canCreate || creating != nil,
+            MSheetHeader(title: "New Notebook", cancel: close, confirmTitle: "Create", confirmDisabled: !options.canCreate || creating != nil,
                          confirm: create, cancelIdentifier: "newDocumentCancel", confirmIdentifier: "newDocumentCreate")
         } content: {
             // The Mac draws it as an overlay that hugs its content.
-            if metrics.isMac { fields } else { ScrollView { VStack(alignment: .leading, spacing: 12) { fields } }.scrollBounceBehavior(.basedOnSize) }
+            if metrics.isMac { fields } else { ScrollView { VStack(alignment: .leading, spacing: 12) { fields } }.scrollBounceBehavior(.basedOnSize)
+                .safeAreaPadding(.bottom, DS.space.lg) }   // the name and location stay clear of a landscape keyboard
         }
         .frame(maxWidth: metrics.isMac ? 552 : .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
@@ -42,11 +43,47 @@ struct NewDocumentSheet: View {
         }
     }
 
+    private var defaultTitle: String { NewDocumentCreator.defaultTitle(folderID: location, in: session.library) }
+
     @ViewBuilder private var fields: some View {
+        // First, so the keyboard never covers what is typed (UX-112).
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                MSectionLabel(title: "Name")
+                TextField("", text: $options.title, prompt: Text(defaultTitle).foregroundStyle(DS.token.textTertiary))
+                    .textFieldStyle(.plain)
+                    .mText(.body).foregroundStyle(DS.token.textPrimary)
+                    .focused($titleFocused)
+                    .submitLabel(.done)
+                    .onSubmit(create)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: metrics.isMac ? 28 : 44)
+                    .background(DS.token.surfaceRaised, in: fieldShape)
+                    .overlay(fieldShape.strokeBorder(DS.token.borderSubtle))
+                    .contentShape(fieldShape).onTapGesture { titleFocused = true }   // the field itself is one line of text high
+                    .accessibilityLabel("Name")
+                    .accessibilityIdentifier("notebookTitleField")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 6) {
+                MSectionLabel(title: "Location")
+                locationField
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if let message = options.titleProblem {
+            Text(message).mText(.caption).foregroundStyle(DS.token.accentRed)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("newDocumentTitleError")
+        }
         MSectionLabel(title: "Paper")
         paperRow
         OwnTemplatesRow(templates: session.shared.templates, selected: $own)
         VStack(alignment: .leading, spacing: 12) {
+            optionRow("Color") {
+                MSegmented(items: colourItems, selection: colourSelection)
+                    .accessibilityLabel("Paper color")
+            }
             optionRow("Size") {
                 MSegmented(items: sizeItems, selection: sizeSelection)
                     .accessibilityLabel("Size")
@@ -59,35 +96,6 @@ struct NewDocumentSheet: View {
             }
         }
         .disabled(own != nil).opacity(own == nil ? 1 : DS.metric.disabledOpacity)
-        if let message = options.titleProblem {
-            Text(message).mText(.caption).foregroundStyle(DS.token.accentRed)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityIdentifier("newDocumentTitleError")
-        }
-        DS.token.borderSubtle.frame(height: 1)
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
-                MSectionLabel(title: "Name")
-                TextField("", text: $options.title, prompt: Text(NewDocumentOptions.untitled).foregroundStyle(DS.token.textTertiary))
-                    .textFieldStyle(.plain)
-                    .mText(.body).foregroundStyle(DS.token.textPrimary)
-                    .focused($titleFocused)
-                    .submitLabel(.done)
-                    .onSubmit(create)
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: metrics.isMac ? 28 : 40)
-                    .background(DS.token.surfaceRaised, in: fieldShape)
-                    .overlay(fieldShape.strokeBorder(DS.token.borderSubtle))
-                    .accessibilityLabel("Name")
-                    .accessibilityIdentifier("notebookTitleField")
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            VStack(alignment: .leading, spacing: 6) {
-                MSectionLabel(title: "Location")
-                locationField
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
     }
 
     // MARK: Paper (the shared TemplateGrid previews, in N6's six-template row)
@@ -149,6 +157,14 @@ struct NewDocumentSheet: View {
         .frame(minHeight: metrics.isMac ? 30 : 34)
     }
 
+    private var colourItems: [MSegmented<PaperColour?>.Item] {
+        PaperColour.allCases.map { .init(id: $0, title: $0.title, identifier: "newDocumentColor_\($0.rawValue)") }
+    }
+
+    private var colourSelection: Binding<PaperColour?> {
+        Binding(get: { options.paper.colour }, set: { if let colour = $0 { options.paper.select(colour) } })
+    }
+
     private var sizeItems: [MSegmented<NewDocumentPaperSize>.Item] {
         NewDocumentPaperSize.allCases.map { size in
             .init(id: size, title: size.title, identifier: "newDocumentSize_\(size.rawValue)")
@@ -177,27 +193,31 @@ struct NewDocumentSheet: View {
 
     private var fieldShape: RoundedRectangle { RoundedRectangle(cornerRadius: metrics.isMac ? 7 : 10) }
 
+    /// A folder in its own color, or the house for the library's top.
+    @ViewBuilder private func locationIcon(_ id: UUID?) -> some View {
+        if let folder = folders.first(where: { $0.id == id }) { MFolderGlyph(folder: folder, size: 15).frame(width: 18, height: 18) }
+        else { Image(systemName: "house").font(.system(size: 14)).foregroundStyle(DS.token.textSecondary).frame(width: 18, height: 18) }
+    }
+
     private var locationField: some View {
         let rows = NewDocumentLocations.rows(folders: folders)
         let current = NewDocumentLocations.name(for: location, folders: folders)
         let exists = location.map { id in folders.contains { $0.id == id } } ?? true
         return MMenu {
             ForEach(rows) { row in
-                MMenuChoice(title: String(repeating: "\u{2003}", count: row.depth) + row.name, chosen: row.id == (exists ? location : nil)) { location = row.id }
+                MMenuChoice(title: row.name, preview: AnyView(locationIcon(row.id).padding(.leading, CGFloat(row.depth) * 16)), chosen: row.id == (exists ? location : nil)) { location = row.id }
                 .accessibilityIdentifier("newDocumentLocation_\(row.name)")
             }
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: exists ? "folder.fill" : "tray.full")
-                    .font(.system(size: 14)).foregroundStyle(DS.token.textSecondary)
-                    .frame(width: 18, height: 18).accessibilityHidden(true)
+                locationIcon(exists ? location : nil).accessibilityHidden(true)
                 Text(current).mText(.body).foregroundStyle(DS.token.textPrimary).lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Image(systemName: "chevron.down").font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(DS.token.textSecondary).frame(width: 16, height: 16).accessibilityHidden(true)
             }
             .padding(.leading, 12).padding(.trailing, 10)
-            .frame(minHeight: metrics.isMac ? 28 : 40)
+            .frame(minHeight: metrics.isMac ? 28 : 44)
             .background(DS.token.surfaceRaised, in: fieldShape)
             .overlay(fieldShape.strokeBorder(DS.token.borderSubtle))
             .contentShape(fieldShape)
@@ -219,7 +239,7 @@ struct NewDocumentSheet: View {
                 defer { creating = nil }
                 do {
                     let url = session.shared.templates.url(for: own.id)
-                    session.createdNotebookID = try await session.library.importPDF(at: url, title: options.resolvedTitle, folderID: location).id
+                    session.createdNotebookID = try await session.library.importPDF(at: url, title: options.typedTitle ?? defaultTitle, folderID: location).id
                     close()
                 } catch is CancellationError {} catch { session.errorMessage = error.localizedDescription }
             }
@@ -234,10 +254,4 @@ struct NewDocumentSheet: View {
         }
         if made { close() }
     }
-}
-
-/// Settings > General > Skip the options (owner choice, 19 Dec): on = the one-tap New Notebook creates straight away
-/// with the last settings (the N6 note); off = it always opens the N6 sheet. A device setting, on by default.
-@MainActor enum NewNotebookPreference {
-    static var isQuick: Bool { Prefs.quickNewNotebook.value }
 }

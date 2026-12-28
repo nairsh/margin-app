@@ -22,7 +22,7 @@ final class AudioRecordingUITests: XCTestCase {
     func testRecordWhileDrawingSavesRecordingOnTheInkClock() {
         let app = launchAudioCards(self, extra: ["-MarginUITestToolbarLayout", "+pen,+audio,+recordings,-highlighter,-eraser,-lasso,-shapes,-text,-image"])
         let canvas = app.pageCanvas
-        moreTools(app)
+        moreTools(app, for: "recordingsButton")
         XCTAssertTrue(app.buttons["recordingsButton"].appears(timeout: 3))
         XCTAssertEqual(app.buttons["recordingsButton"].value as? String, "1")
         app.buttons["recordButton"].tap()
@@ -31,7 +31,7 @@ final class AudioRecordingUITests: XCTestCase {
         XCTAssertTrue(wait("value BEGINSWITH '8 elements' AND value CONTAINS 'timed=true'", canvas))
         shot("recording bar", app)
         app.buttons["stopRecordingButton"].tap()
-        moreTools(app)
+        moreTools(app, for: "recordingsButton")
         XCTAssertTrue(wait("value == '2'", app.buttons["recordingsButton"]))
         XCTAssertFalse(app.otherElements["recordingIndicator"].exists)
         // Same clock: in follow mode the stroke drawn while recording is hidden at 0:00 and back at the end.
@@ -65,8 +65,15 @@ final class AudioRecordingUITests: XCTestCase {
         XCTAssertTrue(wait("value == '0:05'", elapsed), "\(elapsed.value ?? "")")
         // Key moments: the first stroke, and the one after a pause in writing.
         XCTAssertTrue(app.buttons["keyMoment1"].appears(timeout: 5))
-        app.buttons["keyMoment0"].tap()
+        // Through the slider: the marks lie on its track.
+        app.buttons["keyMoment0"].point(0.5, 0.5).tap()
         XCTAssertTrue(wait("value == '0:00'", elapsed), "\(elapsed.value ?? "")")
+        // Back and forward stop at the ends of these 6 s. The slider is level with the buttons beside it.
+        app.buttons["skipForwardButton"].tap()
+        XCTAssertTrue(wait("value == '0:06'", elapsed), "\(elapsed.value ?? "")")
+        app.buttons["skipBackButton"].tap()
+        XCTAssertTrue(wait("value == '0:00'", elapsed), "\(elapsed.value ?? "")")
+        XCTAssertEqual(scrubber.frame.midY, app.buttons["playPauseButton"].frame.midY, accuracy: 2)
         // Show all ink turns follow mode off.
         app.buttons["showAllInkButton"].tap()
         XCTAssertTrue(wait("value BEGINSWITH '\(Self.seededElements) elements'", canvas))
@@ -98,11 +105,52 @@ final class AudioRecordingUITests: XCTestCase {
         XCTAssertTrue(wait("label == 'Page 2 of 2'", pageLabel), "scrubbing follows too: \(pageLabel.label)")
     }
 
+    /// Pausing keeps one recording; what is written after it stays in step (`StudyToolsTests` checks the times).
+    func testPauseAndResumeKeepOneRecording() {
+        let app = launchAudioCards(self)
+        moreTools(app, for: "recordButton")
+        let canvas = app.pageCanvas
+        let top = canvas.frame.minY
+        app.buttons["recordButton"].tap()
+        let elapsed = app.staticTexts["recordingElapsed"], pause = app.buttons["pauseRecordingButton"]
+        XCTAssertTrue(pause.appears(timeout: 8))
+        XCTAssertTrue(waitFor { abs(canvas.frame.minY - top) < 2 }, "the page stays under the pen: \(top) → \(canvas.frame.minY)")
+        pause.tap()
+        XCTAssertTrue(wait("label BEGINSWITH 'Paused'", elapsed), elapsed.label)
+        XCTAssertEqual(pause.label, "Resume recording")
+        shot("recording paused", app)
+        let paused = elapsed.label
+        XCTAssertFalse(waitFor(timeout: 2) { elapsed.label != paused }, "the time stands still")
+        pause.tap()
+        XCTAssertTrue(wait("label BEGINSWITH 'Recording'", elapsed), elapsed.label)
+        app.buttons["stopRecordingButton"].tap()
+        moreTools(app, for: "recordingsButton")
+        XCTAssertTrue(wait("value == '2'", app.buttons["recordingsButton"]), "the seeded recording and this one")
+    }
+
+    func testRecordingShowsItsPageAndTakesAName() {
+        let app = launchAudioCards(self)
+        moreTools(app, for: "recordingsButton")
+        app.buttons["recordingsButton"].tap()
+        XCTAssertTrue(wait("label CONTAINS 'Page 1'", app.staticTexts["recordingDetails0"]), app.staticTexts["recordingDetails0"].label)
+        app.buttons["recordingMenu0"].waitAndTap()
+        app.buttons["renameRecording"].waitAndTap()
+        let field = app.alerts.textFields.firstMatch
+        XCTAssertTrue(field.appears(timeout: 5))
+        field.typeText("Lecture 1")
+        app.buttons["Save"].firstMatch.tap()
+        XCTAssertTrue(wait("label == 'Lecture 1'", app.staticTexts["recordingName0"]))
+        shot("named recording", app)
+        app.buttons["playRecording0"].tap()
+        XCTAssertTrue(wait("label == 'Lecture 1'", app.staticTexts["playerName"]))
+    }
+
     func testDeleteRecordingAsksFirst() {
         let app = launchAudioCards(self)
-        moreTools(app)
+        moreTools(app, for: "recordingsButton")
         app.buttons["recordingsButton"].tap()
-        app.buttons["deleteRecording0"].tap()
+        app.buttons["recordingMenu0"].waitAndTap()
+        app.buttons["deleteRecording"].waitAndTap()
         let confirm = app.buttons["confirmDeleteRecording"].firstMatch
         XCTAssertTrue(confirm.appears(timeout: 5))
         shot("delete recording confirm", app)
@@ -116,13 +164,13 @@ final class AudioRecordingUITests: XCTestCase {
     /// (The fake recorder has a second of audio on disk from the start; a real one leaves what the crash left.)
     func testRecordingLeftByAKilledAppReturnsToItsNotebook() {
         let app = launchAudioCards(self)
-        moreTools(app)
+        moreTools(app, for: "recordButton")
         app.buttons["recordButton"].tap()
         XCTAssertTrue(app.otherElements["recordingIndicator"].appears(timeout: 8))
         relaunch(app)
         XCTAssertTrue(app.pageCanvas.appears(timeout: 15))
         XCTAssertFalse(app.otherElements["recordingIndicator"].exists)
-        moreTools(app)
+        moreTools(app, for: "recordingsButton")
         XCTAssertTrue(wait("value == '2'", app.buttons["recordingsButton"]), "the seeded recording and the recovered one")
         app.buttons["recordingsButton"].tap()
         XCTAssertTrue(app.buttons["playRecording1"].appears(timeout: 5))
@@ -133,7 +181,7 @@ final class AudioRecordingUITests: XCTestCase {
     /// THE-93: the system's audio service restarts. The recording ends, saved, and the user is told; a player keeps its place.
     func testAudioSystemRestartSavesTheRecordingAndKeepsThePlayer() {
         let app = launchAudioCards(self)
-        moreTools(app)
+        moreTools(app, for: "recordButton")
         app.buttons["recordButton"].tap()
         let indicator = app.otherElements["recordingIndicator"]
         XCTAssertTrue(indicator.appears(timeout: 8))
@@ -141,7 +189,7 @@ final class AudioRecordingUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'the audio system restarted'")).firstMatch.appears(timeout: 5))
         XCTAssertFalse(indicator.exists)
         shot("recording saved after an audio restart", app)
-        moreTools(app)
+        moreTools(app, for: "recordingsButton")
         XCTAssertTrue(wait("value == '2'", app.buttons["recordingsButton"]), "the seeded recording and the one just saved")
         openPlayer(app, row: 1)
         let scrubber = app.sliders["playerScrubber"], canvas = app.otherElements["pageCanvas"].firstMatch
@@ -175,7 +223,7 @@ final class AudioRecordingUITests: XCTestCase {
         right.tap()
         XCTAssertTrue(wait("value == 'active pane'", right))
         // The right side's button, whether each side has its own toolbar or they share one.
-        if !app.buttons["recordButton"].firstMatch.exists { moreTools(app) }
+        if !app.buttons["recordButton"].firstMatch.exists { moreTools(app, for: "recordButton") }
         XCTAssertTrue(app.buttons["recordButton"].firstMatch.appears(timeout: 5))
         app.buttons.matching(identifier: "recordButton").allElementsBoundByIndex.max { $0.frame.midX < $1.frame.midX }?.tap()
         XCTAssertTrue(app.otherElements["recordingIndicator"].appears(timeout: 8))
@@ -199,7 +247,7 @@ final class AudioRecordingUITests: XCTestCase {
     /// session, so iOS may suspend the app here. That a real one records on is checked on an iPad.)
     func testRecordingGoesOnInTheBackground() {
         let app = launchAudioCards(self)
-        moreTools(app)
+        moreTools(app, for: "recordButton")
         app.buttons["recordButton"].tap()
         XCTAssertTrue(app.otherElements["recordingIndicator"].appears(timeout: 8))
         XCUIDevice.shared.press(.home)
@@ -207,20 +255,20 @@ final class AudioRecordingUITests: XCTestCase {
         app.activate()
         XCTAssertTrue(app.otherElements["recordingIndicator"].appears(timeout: 8))
         app.buttons["stopRecordingButton"].tap()
-        moreTools(app)
+        moreTools(app, for: "recordingsButton")
         XCTAssertTrue(wait("value == '2'", app.buttons["recordingsButton"]), "the seeded recording and this one")
     }
 
     /// THE-65: a call 1 s into the recording, over 1 s later: the first part is saved and a second recording runs.
     func testRecordingStartsAgainAfterACall() {
         let app = launchAudioCards(self, extra: ["-MarginInterruptRecordingTest", "YES"])
-        moreTools(app)
+        moreTools(app, for: "recordButton")
         app.buttons["recordButton"].tap()
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'a new one is running'")).firstMatch.appears(timeout: 10))
         XCTAssertTrue(app.otherElements["recordingIndicator"].exists)
         shot("recording again after a call", app)
         app.buttons["stopRecordingButton"].tap()
-        moreTools(app)
+        moreTools(app, for: "recordingsButton")
         XCTAssertTrue(wait("value == '3'", app.buttons["recordingsButton"]), "the seeded recording and both parts")
     }
 
@@ -228,7 +276,7 @@ final class AudioRecordingUITests: XCTestCase {
     func testRecordingGoesOnThroughSplitSwapAndUnsplit() {
         let app = launchApp(Seed.tabs + ["-MarginFakeRecorder", "YES", "-MarginUITestToolbarLayout", "+pen,+audio,+recordings"])
         let indicator = app.otherElements["recordingIndicator"]
-        moreTools(app)
+        moreTools(app, for: "recordButton")
         app.buttons["recordButton"].tap()
         XCTAssertTrue(indicator.appears(timeout: 8))
         let tab = app.documentTab("Chemistry")
@@ -246,12 +294,24 @@ final class AudioRecordingUITests: XCTestCase {
         XCTAssertTrue(wait("value == 'active pane' AND label BEGINSWITH 'Welcome to Margin'", right))
         XCTAssertTrue(indicator.exists, "swapping sides")
         shot("recording in a split", app)
+        // Focus Mode on the other side: the recording goes on, and its bar stays.
+        left.tap()
+        XCTAssertTrue(wait("value == 'active pane'", left))
+        app.buttons["toolbarFocusModeButton"].waitAndTap()
+        XCTAssertTrue(app.element("focusModeOverlay").appears(timeout: 5))
+        XCTAssertTrue(indicator.appears(timeout: 5), "Focus Mode on the other side")
+        shot("recording behind focus mode", app)
+        app.buttons["exitFocusModeButton"].waitAndTap()
+        XCTAssertTrue(right.appears(timeout: 8))
+        XCTAssertTrue(indicator.appears(timeout: 5), "leaving Focus Mode")
+        right.tap()
+        XCTAssertTrue(wait("value == 'active pane'", right))
         app.buttons["splitTabMenuButton"].tap()
         tapMenuItem("Unsplit into Two Tabs", app)
         XCTAssertTrue(wait("exists == false", app.otherElements["splitDivider"].firstMatch))
         XCTAssertTrue(indicator.appears(timeout: 5), "unsplitting")
         app.buttons["stopRecordingButton"].tap()
-        moreTools(app)
+        moreTools(app, for: "recordingsButton")
         XCTAssertTrue(wait("value == '1'", app.buttons["recordingsButton"]), "one recording, not one per change")
     }
 
@@ -285,7 +345,7 @@ final class CompactAudioFlashcardsUITests: XCTestCase {
     /// THE-21: crossing the width where the window changes to the iPhone layout rebuilds the editor; the recording goes on.
     func testRecordingGoesOnWhenTheWindowGetsNarrow() {
         let app = launchApp(Seed.audioCards + ["-MarginUITestToolbarLayout", "+audio,+pen,+recordings"])
-        moreTools(app)
+        moreTools(app, for: "recordButton")
         app.buttons["recordButton"].tap()
         XCTAssertTrue(app.otherElements["recordingIndicator"].appears(timeout: 8))
         narrowWindow(app)
@@ -293,7 +353,7 @@ final class CompactAudioFlashcardsUITests: XCTestCase {
         XCTAssertTrue(app.otherElements["recordingIndicator"].exists)
         shot("recording compact", app)
         app.buttons["stopRecordingButton"].tap()
-        moreTools(app)
+        moreTools(app, for: "recordingsButton")
         XCTAssertTrue(wait("value == '2'", app.buttons["recordingsButton"]))
     }
 }
@@ -302,7 +362,7 @@ final class CompactAudioFlashcardsUITests: XCTestCase {
 private extension XCTestCase {
     /// Opens a recording from the list and pauses it, so follow-mode checks never race the clock.
     func openPlayer(_ app: XCUIApplication, row: Int) {
-        moreTools(app)
+        moreTools(app, for: "recordingsButton")
         app.buttons["recordingsButton"].tap()
         app.buttons["playRecording\(row)"].waitAndTap()
         let button = app.buttons["playPauseButton"]

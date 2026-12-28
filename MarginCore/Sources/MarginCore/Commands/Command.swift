@@ -67,7 +67,7 @@ public struct KeyShortcut: Hashable, Sendable, CustomStringConvertible {
 /// Everything a menu needs to show a command. What it does lives in the app (`CommandHandler`).
 public struct CommandSpec: Sendable, Identifiable {
     public let id: CommandID
-    /// Menu title, in the frozen V3.5 terminology ("Add to Favorites", "Move to Recently Deleted", "Export…").
+    /// Menu title, in the frozen V3.5 terminology ("Add to Favorites", "Move to Recently Deleted", "Share or Export…").
     public let title: String
     /// Label in compact action bars ("Delete", "Favorite"): the same command, shorter (handoff recommendation 4).
     let shortTitle: String?

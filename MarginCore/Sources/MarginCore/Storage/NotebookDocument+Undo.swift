@@ -227,8 +227,7 @@ extension NotebookDocument {
 
         case .title(let title):
             let old = notebook.title
-            notebook.title = title
-            notebook.modifiedAt = .now
+            notebook.title = title   // not `modifiedAt`: see `LibraryStore.renameNotebook`
             return .title(expect: title, set: old)
 
         case .page(let id, let value):

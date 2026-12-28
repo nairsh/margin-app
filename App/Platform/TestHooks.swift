@@ -64,6 +64,7 @@ struct TestHooks {
     // Stand-ins and switches.
     /// `-MarginTestPDFPages <n>` (≤ 500): Import offers a generated PDF; 500 is the benchmark.
     var pdfPages = 0
+    var lockedPDF = false            // -MarginLockedPDF: that PDF opens only with the password "orchard"
     var testImage = false
     var scan = false                 // -MarginScanFixture: Scan gives two fixture pages instead of opening the camera
     /// `-MarginBackupTestFolder YES` (not the name of the stored folder: an argument hides a setting): choosing it takes one in the test library instead of the Files picker.
@@ -92,6 +93,7 @@ struct TestHooks {
     var scribble = false             // -MarginScribbleTest: a pen drag becomes a scribble 60 pt high along it (ScribbleFixture)
     var secondWindow = false         // -MarginSecondWindowTest: the test can open a window and close the others (SecondWindowTest)
     var memoryWarning = false        // -MarginMemoryWarningTest: the test can send a memory warning
+    var tileLayout = false           // -MarginTileLayoutTest: tiles are drawn while views wait for their layout (TileLayoutTest)
 
     #if DEBUG
     static let current = TestHooks(arguments: .standard, environment: ProcessInfo.processInfo.environment)
@@ -138,6 +140,7 @@ extension TestHooks {
         recoveredNotice = on("MarginRecoveredNoticeTest"); recoveredNoticeCount = d.integer(forKey: "MarginRecoveredNoticeCount")
         syncFixture = d.string(forKey: "MarginSyncFixture")
         pdfPages = min(500, max(0, d.integer(forKey: "MarginTestPDFPages")))
+        lockedPDF = on("MarginLockedPDF")
         testImage = on("MarginTestImage"); scan = on("MarginScanFixture"); backupFolder = on("MarginBackupTestFolder")
         mixedImport = on("MarginMixedImportFixture")
         transferTest = on("MarginTransferTest")
@@ -151,7 +154,7 @@ extension TestHooks {
         selectionKeys = on("MarginSelectionKeysTest"); sheetError = on("MarginSheetErrorTest")
         damagedFiles = on("MarginDamagedFiles")
         laserFade = d.double(forKey: "MarginLaserFade")
-        memoryWarning = on("MarginMemoryWarningTest")
+        memoryWarning = on("MarginMemoryWarningTest"); tileLayout = on("MarginTileLayoutTest")
         pencilGestures = on("MarginPencilGesturesTest")
         scribble = on("MarginScribbleTest")
         interruptRecording = on("MarginInterruptRecordingTest")

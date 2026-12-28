@@ -81,6 +81,7 @@ struct EditorNotice: Equatable {
     var kind: Kind = .info
     /// "Undo" for something outside this notebook (another one was moved to Recently Deleted). An edit here doesn't end it.
     var undo: (@MainActor @Sendable () -> Void)?
+    var offersUndo: Bool { kind == .undoable || undo != nil }
     /// A repeated notice with the same text is still a new one (VoiceOver announces it again).
     let id = UUID()
 
@@ -104,15 +105,29 @@ final class EditorState {
     var findFocusRequest = 0
     private var highlightTask: Task<Void, Never>?
 
+    /// The find bar takes the keyboard when it opens. Not when a result of the library's search brought it: the page is to be read.
+    @ObservationIgnored private(set) var findTakesFocus = true
+    /// While All Pages is open, the page the person came from and goes back to: Undo there changes the pages, not the place.
+    @ObservationIgnored var placeToKeep: UUID?
+
+    /// A result of the library's search: its page, with find open on the same words, so the other matches are a tap away
+    /// and Done clears the marks.
+    func openFind(_ query: String, at hit: SearchHit) {
+        showSearchHit(hit)
+        findTakesFocus = false
+        find.open(query, startingOn: hit.pageID)
+    }
+
     /// The find bar's current match: scrolls to it and keeps it highlighted while the bar is open (no 6 s timeout).
-    func showFindMatch(_ hit: SearchHit) {
+    func showFindMatch(_ hit: SearchHit, scrolls: Bool = true) {
         highlightTask?.cancel()
         searchHit = hit
-        scrollRequest = hit.pageID ?? document.notebook.pages.first?.id
+        if scrolls { scrollRequest = hit.pageID ?? document.notebook.pages.first?.id }
     }
 
     /// ⌘F and the find buttons: open find, or focus its field again when it is already open.
     func openFind() {
+        findTakesFocus = true
         find.open()
         findFocusRequest += 1
     }
@@ -125,11 +140,11 @@ final class EditorState {
     }
 
     /// The find UI that drew the matches went away (resize, tab switch): drop them and the highlight. The query
-    /// stays and find stays open, so the UI that shows next searches again and restores them.
+    /// stays and find stays open, so the UI that shows next searches again and restores them, on the page being read by then.
     func clearFindMatches() {
         highlightTask?.cancel()
         searchHit = nil
-        find.clearMatches()
+        find.leave(on: currentPageID)
     }
 
     /// The document title menu's commands that need the open editor. The tab row has the same menu, outside the editor's view.
@@ -143,18 +158,34 @@ final class EditorState {
         return h
     }
 
-    func showSearchHit(_ hit: SearchHit) {
+    func showSearchHit(_ hit: SearchHit, scrolls: Bool = true) {
         searchHit = hit
-        scrollRequest = hit.pageID ?? document.notebook.pages.first?.id
+        if scrolls { scrollRequest = hit.pageID ?? document.notebook.pages.first?.id }
+        fadeSearchHit()
+    }
+    /// The mark goes after 6 s. A passage Ask AI cites stays while its answer is open: closing that starts the 6 s.
+    private func fadeSearchHit() {
         highlightTask?.cancel()
+        guard askAI == nil else { return }
         highlightTask = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(6)) } catch { return }
             self?.searchHit = nil
         }
     }
-    var tool = EditorTool.pen { didSet { if tool != oldValue { previousTool = oldValue } } }
+    var tool = EditorTool.pen {
+        didSet {
+            guard tool != oldValue else { return }
+            previousTool = oldValue
+            toolBeforeImage = nil
+            previousDrewShapes = shapeTool
+            shapeTool = false
+            canvasMenu = nil
+        }
+    }
     /// The tool before this one, for the Pencil's double-tap and squeeze.
     private(set) var previousTool = EditorTool.pen
+    /// The pen before this tool was drawing shapes.
+    @ObservationIgnored private var previousDrewShapes = false
     /// The Pencil asks the toolbar on screen for the tool's pop-up; the toolbar clears it.
     var toolOptionsRequest: UUID?
     /// The per-tool options model lives in MarginCore (V3.5 phase 5a: presets, eraser mode, highlighter mode).
@@ -175,7 +206,7 @@ final class EditorState {
         set { self[options: tool] = newValue }
     }
     var strokeInput: StrokeInput {
-        StrokeInput(tool: tool, options: currentOptions, drawnShape: drawnShape, shapeTool: shapeTool, laserLine: laserLine, rectangularLasso: rectangularLasso)
+        StrokeInput(tool: tool, options: currentOptions, drawnShape: drawnShape, shapeTool: shapeTool, laserLine: laserLine, rectangularLasso: rectangularLasso, lassoKinds: lassoKinds)
     }
     /// Erasing has no ink colour. The toolbar sets the ink for the pen you return to.
     var toolbarInkColor: ColorRGBA {
@@ -226,7 +257,7 @@ final class EditorState {
 
     func applyToolbarPreset(_ preset: PenPreset) {
         let target = presetTool
-        selectTool(target)
+        if tool != target { selectTool(target) }   // another pen for the shapes: they go on
         if tool == target { applyPreset(preset) }
     }
 
@@ -271,17 +302,22 @@ final class EditorState {
         get { self[options: .highlighter].snapsToText ?? true }
         set { self[options: .highlighter].snapsToText = newValue }
     }
-    var shapeTool = false
-    /// "Snap Drawn Shapes" on or off; on picks the pen, which draws them.
+    /// "Snap Drawn Shapes": the pen draws clean shapes. A tool like the others: picking one, the pen too, ends it.
+    private(set) var shapeTool = false
     func toggleShapeSnap() {
         guard commitText() else { return }
-        shapeTool.toggle()
-        if shapeTool { selectTool(.pen) }
+        guard !shapeTool else { shapeTool = false; return }
+        selectTool(.pen)
+        shapeTool = tool == .pen
     }
+    /// The tool whose button shows as chosen. Drawing shapes has a button of its own, so the pen's doesn't then.
+    func isChosen(_ value: EditorTool) -> Bool { tool == value && !(value == .pen && shapeTool) }
     var drawnShape = DrawnShape.rectangle
     var laserLine = false
     var stickyFill = ColorRGBA(r: 250, g: 231, b: 120)
     var rectangularLasso = false
+    /// What the lasso picks up; never empty.
+    var lassoKinds = Set(LassoKind.allCases)
     var drawWithFinger: Bool { get { toolOptions.drawWithFinger } set { toolOptions.drawWithFinger = newValue } }
     var scrollRequest: UUID?
     /// The page sidebar's tab (Pages / Bookmarks / Outline); N10 "Bookmarks" sets it before opening the sidebar.
@@ -298,7 +334,7 @@ final class EditorState {
     /// The notice as a toast. Only "done, and you can undo it" goes by itself: the others explain something.
     func noticeToast(undo: String, _ identifier: String) -> MToastItem? {
         notice.map { notice in
-            let canUndo = notice.kind == .undoable || notice.undo != nil
+            let canUndo = notice.offersUndo
             return MToastItem(id: notice.id.uuidString, message: notice.text, actionTitle: canUndo ? "Undo" : nil,
                               actionIdentifier: undo, action: { [weak self] in self?.undoNotice() }, stays: !canUndo,
                               announces: false, identifier: identifier)
@@ -316,12 +352,19 @@ final class EditorState {
     /// The page most on screen, mirrored from the editor view so the tab menu can say "Pages 2 of 5".
     var currentPageID: UUID?
     /// The Ask AI panel's scope; nil = closed. Shown only while `AskAI.gate` allows (`LibraryStore.showsAI`).
-    var askAI: AIScope? { didSet { if askAI != oldValue { askAIDetent = .large } } }
+    var askAI: AIScope? {
+        didSet {
+            if askAI != oldValue { askAIDetent = .large }
+            if askAI == nil, oldValue != nil, searchHit != nil, !find.isOpen { fadeSearchHit() }
+        }
+    }
     /// The Ask AI sheet's height in compact width; a citation jump lowers it so the page shows (iPhone; iPad sheets
     /// ignore detents, so there the jump closes the sheet and `askAILast` brings the answer back on reopening).
     var askAIDetent = PresentationDetent.large
     /// The last answer, shown again when Ask AI reopens with the same scope. Memory only; cleared when AI turns off.
     @ObservationIgnored var askAILast: (scope: AIScope, answer: AIAnswer, title: String)?
+    /// The question being typed. Here and not in the panel, which is a new one for each scope.
+    var askAIQuestion = ""
     /// Misspelled handwriting per page, from the page's spelling pass (`SpellingLayer`).
     var misspellings: [UUID: [Misspelling]] = [:]
     /// The system checker's answer per word (nil = spelled right), so re-checks only look up new words.
@@ -347,9 +390,15 @@ final class EditorState {
         didSet { clipboardChangeCount = ImageImport.clipboardChangeCount }
     }
     var clipboardChangeCount: Int?
+    /// The menu a finger held on the page opened (`CanvasMenu`); the next touch closes it.
+    var canvasMenu: CanvasPlace?
     var textDraft: TextElement?
     var textPageID: UUID?
     var textOriginal: TextElement?
+    /// The width handle is dragged, or was a moment ago: the end of that touch may still come to the page.
+    var isResizingText: Bool { ProcessInfo.processInfo.systemUptime - lastTextResize < 0.3 }
+    func textResized() { lastTextResize = ProcessInfo.processInfo.systemUptime }
+    @ObservationIgnored private var lastTextResize: TimeInterval = 0
     /// The open box's native text view and its formatting actions.
     let rich = RichTextController()
     var revision = 0
@@ -376,6 +425,11 @@ final class EditorState {
             self?.textDraft?.text = text; self?.textDraft?.runs = runs
             self?.saveOpenTextSoon()
         }
+        rich.start = { [weak self] in self.flatMap { $0.tool == .text && $0.textOriginal == nil ? $0.startTextStyle : nil } }
+        rich.showsLight = { [weak self] in
+            guard let self, let draft = textDraft, draft.fillColor == nil, let page = page(textPageID) else { return false }
+            return page.shownInk(.black, at: draft.frame.origin, over: (try? document.content(for: page.id).elements) ?? []) != .black
+        }
         rich.done = { [weak self] in _ = self?.commitText() }
     }
 
@@ -393,7 +447,15 @@ final class EditorState {
         #endif
     }
 
+    /// Back from the eraser, or with the Pencil's double-tap: the pen draws shapes again if it did. Choosing the pen itself ends that.
+    func goBack(to value: EditorTool) {
+        guard value != tool else { return }
+        let shapes = value == previousTool && previousDrewShapes
+        selectTool(value)
+        if tool == value { shapeTool = shapes }
+    }
     func selectTool(_ value: EditorTool) {
+        if value == tool { shapeTool = false }
         guard value != tool, commitText() else { return }
         clearSelection()
         tool = value
@@ -443,10 +505,12 @@ final class EditorState {
         guard commitText() else { return }
         clearSelection()
         var result: UndoResult?
+        let placeWasGone = page(placeToKeep) == nil
         change { result = try run() }
         notice = nil
         guard let result else { return }
-        scrollRequest = result.pageID
+        if placeToKeep == nil { scrollRequest = result.pageID }
+        else if placeWasGone, page(placeToKeep) != nil { scrollRequest = placeToKeep }   // deleted there, and back again
         if result.skipped > 0 {
             let text = "Part of this change was edited on another device, so it was kept."
             notice = EditorNotice(text: text + (result.kept > 0 ? " The rest is in Version History." : ""), kind: .skipped)
@@ -455,6 +519,34 @@ final class EditorState {
     func reconcilePages() {
         if let id = selectionPageID, page(id) == nil { clearSelection() }
         if let id = textPageID, page(id) == nil { _ = commitText() }
+    }
+    /// The tool in use when an image was added. Adding it takes the lasso, to place the image; a tap beside it or deleting
+    /// it gives this one back. Choosing a tool or using the lasso for something else ends that.
+    /// `previous`: what the Pencil's "previous tool" was then, because the lasso wasn't chosen by hand.
+    private var toolBeforeImage: (tool: EditorTool, drewShapes: Bool, previous: EditorTool, previousDrewShapes: Bool)?
+    /// Selects a newly added image, ready to be moved and resized.
+    func place(_ image: CanvasElement, on pageID: UUID) {
+        clearSelection()
+        let before = toolBeforeImage ?? (tool, shapeTool, previousTool, previousDrewShapes)
+        tool = .lasso
+        toolBeforeImage = before.tool == .lasso ? nil : before
+        selection = [image]
+        selectionPageID = pageID
+    }
+    private func leavePlacedImage() {
+        guard let before = toolBeforeImage else { return }
+        tool = before.tool
+        shapeTool = before.drewShapes
+        previousTool = before.previous
+        previousDrewShapes = before.previousDrewShapes
+    }
+    /// Whether the toolbar shows actions for the selection: not for one tapped line, which has its own small toolbar, nor
+    /// for images alone, whose menu on the page has everything (and a color does nothing). The other tools stay in place then.
+    var showsSelectionInToolbar: Bool {
+        tool == .lasso && !showsLineToolbar && selectionTakesColor
+    }
+    var selectionTakesColor: Bool {
+        selection.contains { if case .image = $0 { false } else { true } }
     }
     func clearSelection() { selection = []; selectionPageID = nil; showsLineToolbar = false }
     /// The selection is one tapped line or shape, with its small toolbar (`LineToolbar`, THE-133).
@@ -469,6 +561,7 @@ final class EditorState {
     func tapLine(at point: CGPoint, on pageID: UUID, scale: CGFloat) {
         let line = line(at: point, on: pageID, scale: scale)
         clearSelection()
+        leavePlacedImage()
         guard let line, commitText() else { return }
         selection = [.stroke(line)]
         selectionPageID = pageID
@@ -547,6 +640,30 @@ final class EditorState {
         change { _ = try document.bringInkOntoPage(id, quarterTurns: quarterTurns) }
     }
 
+    /// Puts text (an answer of Ask AI) in a new text box on the page being read, under what is there. One undo step.
+    func insertText(_ text: String) {
+        guard !text.isEmpty, commitText(), let id = currentPageID, let page = page(id) else { return }
+        let margin: CGFloat = 40, left = min(80, page.size.width * 0.14), height = CGFloat(page.size.height)
+        let bottom = (try? document.content(for: id))?.elements.map(\.bounds.maxY).max() ?? 0
+        var box = TextElement(frame: CGRect(x: left, y: 0, width: page.size.width - left - margin, height: 10), text: text)
+        box.frame.size.height = PageRenderer.fittingHeight(box)
+        // Longer than the page: smaller letters, down to a size that still reads.
+        while box.frame.height > height - 2 * margin, box.fontSize > 10 {
+            box.fontSize -= 1
+            box.frame.size.height = PageRenderer.fittingHeight(box)
+        }
+        guard box.frame.height <= height - 2 * margin else {
+            notice = EditorNotice(text: "This text is too long for one page. Copy it and paste the parts you need.")
+            return
+        }
+        let below = max(bottom + 16, margin), lowest = max(margin, height - margin - box.frame.height)
+        box.frame.origin.y = min(below, lowest)
+        // No free place, or a PDF, whose own words aren't known here: on a note, so it can be read and moved.
+        if below > lowest || page.pdfBacking != nil { box.fillColor = stickyFill; box.color = .black }
+        guard apply(.add([.text(box)]), pageID: id) else { return }
+        notice = EditorNotice(text: "Added to page \(pageNumber(of: id)).", kind: .undoable)
+    }
+
     /// T2a "Clear page…": removes every element of the page as one undo step. The pop-up asks for
     /// confirmation first; Undo (button, ⌘Z or the toast) brings it all back.
     func clearPage(_ id: UUID) {
@@ -622,6 +739,8 @@ final class EditorState {
         guard !points.isEmpty else { return }
         // Ephemeral pointer input must never reach document edits or spelling actions.
         guard tool != .laser else { return }
+        // Writing on: a found or cited passage was read. The find bar keeps its own marks.
+        if !find.isOpen, searchHit != nil { highlightTask?.cancel(); searchHit = nil }
         if showsLineToolbar { clearSelection() }
         // A tap on a misspelled word's underline opens its suggestions instead of leaving a dot. Not the eraser:
         // tapping a word to erase it is a real action.
@@ -631,7 +750,7 @@ final class EditorState {
         let locations = points.map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) }
         switch tool {
         case .pen, .pencil, .highlighter:
-            // T2b "Straight": the highlight is the ruler-straight line from touchdown to pen-up.
+            // T2b "Straight": the canvas showed it like this too, the highlight is the ruler-straight line from touchdown to pen-up.
             let points = tool == .highlighter && options.highlighterMode == .straight ? StrokeGeometry.straightened(points) : points
             let original = Stroke(tool: tool == .highlighter ? .highlighter : tool == .pencil ? .pencil : .pen, color: color, width: width, points: points, penStyle: penStyle, startedAt: startedAt)
             if tool == .highlighter, !stroke.snap, options.snapsToText ?? true, let lines = textHighlight(original, on: pageID) {
@@ -640,7 +759,8 @@ final class EditorState {
             }
             guard apply(.add([.stroke(original)]), pageID: pageID) else { return }
             #if os(iOS)
-            if tool != .highlighter, !stroke.snap, scribbleErases { eraseScribbled(by: original, on: pageID) }
+            // While shapes are drawn too: a scribble over ink is no shape. Not after a hold, which asks for one.
+            if tool != .highlighter, stroke.shape == nil, scribbleErases, eraseScribbled(by: original, on: pageID) { return }
             #endif
             // Two history steps: undoing the snap returns the actual input, then undo removes it.
             if stroke.snap, let clean = stroke.shape.map({ ShapeRecognizer.cleanStroke(original, as: $0) }) ?? ShapeRecognizer.snap(original), clean != original { apply(.update([.stroke(clean)]), pageID: pageID) }
@@ -668,16 +788,25 @@ final class EditorState {
                 }
             }
             // T2a: "Switch back to the pen after erasing" (only when the gesture erased something).
-            if changed, erased, options.switchBackToPen { selectTool(.pen) }
+            if changed, erased, options.switchBackToPen { goBack(to: .pen) }
         case .lasso:
-            if isTap(points), let first = locations.first { tapLine(at: first, on: pageID, scale: scale); return }
+            let kinds = stroke.input.lassoKinds
+            if isTap(points), let first = locations.first {
+                if kinds.contains(.handwriting) { tapLine(at: first, on: pageID, scale: scale) } else { clearSelection(); leavePlacedImage() }
+                return
+            }
+            toolBeforeImage = nil
             do {
                 let elements = try document.content(for: pageID).elements
                 let ids = Set(stroke.input.rectangularLasso
                     ? PageEditing.elementIDs(inSelectionRect: locations.reduce(CGRect.null) { $0.union(CGRect(origin: $1, size: .zero)) }, in: elements)
                     : PageEditing.elementIDs(insideLasso: locations, in: elements))
-                selection = elements.filter { ids.contains($0.id) }
+                let found = elements.filter { ids.contains($0.id) }
+                selection = found.filter { kinds.contains(LassoKind($0)) }
                 selectionPageID = pageID
+                if selection.isEmpty, !found.isEmpty {
+                    notice = EditorNotice(text: "The lasso selects only \(LassoKind.list(kinds)). Tap it again to change that.")
+                }
             } catch { errorMessage = error.localizedDescription }
         case .shapes:
             // A click without a drag is not a shape.
@@ -694,6 +823,19 @@ final class EditorState {
         }
     }
 
+    /// Whether the highlighter follows the lines of text on this page: it shows them while it draws.
+    func highlightsText(on page: PageInfo) -> Bool { tool == .highlighter && highlighterSnapsToText && page.pdfBacking != nil }
+    func textHighlight(_ points: [StrokePoint], on pageID: UUID) -> [Stroke]? {
+        let options = self[options: .highlighter]
+        return textHighlight(Stroke(tool: .highlighter, color: options.color, width: options.width, points: points), on: pageID)
+    }
+
+    /// Opens the PDF for the first highlight on this page, off the main thread: during the stroke it would hold up the ink.
+    func prepareTextHighlight(on page: PageInfo) async {
+        guard highlightsText(on: page), let ref = page.pdfBacking else { return }
+        await pdfText.prepare(ref, assetURL: document.assetURL(ref.assetID))
+    }
+
     /// The highlight as one stroke per line of the PDF's text; nil when it isn't along text.
     private func textHighlight(_ stroke: Stroke, on pageID: UUID) -> [Stroke]? {
         guard let ref = page(pageID)?.pdfBacking,
@@ -704,15 +846,16 @@ final class EditorState {
 
     /// Scribble to erase (THE-102), a step of its own after the stroke was added, like shape snap: if it was meant as ink,
     /// one Undo brings everything back, the new stroke included.
-    private func eraseScribbled(by scribble: Stroke, on pageID: UUID) {
-        guard let elements = try? document.content(for: pageID).elements else { return }
+    private func eraseScribbled(by scribble: Stroke, on pageID: UUID) -> Bool {
+        guard let elements = try? document.content(for: pageID).elements else { return false }
         let ids = ScribbleErase.strokeIDs(under: scribble.points, in: elements.filter { $0.id != scribble.id })
-        guard !ids.isEmpty, apply(.remove(ids + [scribble.id]), pageID: pageID) else { return }
+        guard !ids.isEmpty, apply(.remove(ids + [scribble.id]), pageID: pageID) else { return false }
         notice = EditorNotice(text: "Scribbled out.", kind: .undoable)
+        return true
     }
 
     /// Under 4 pt of movement and 0.3 s.
-    private func isTap(_ points: [StrokePoint]) -> Bool {
+    func isTap(_ points: [StrokePoint]) -> Bool {
         guard let first = points.first, let last = points.last else { return false }
         return last.timeOffset - first.timeOffset < 0.3 && points.allSatisfy { hypot($0.x - first.x, $0.y - first.y) < 4 }
     }
@@ -746,6 +889,7 @@ final class EditorState {
     func deleteSelection() {
         if let id = selectionPageID { apply(.remove(selection.map(\.id)), pageID: id) }
         clearSelection()
+        leavePlacedImage()
     }
     func cutSelection() { clipboard = selection; deleteSelection() }
     func duplicateSelection() {
@@ -793,10 +937,21 @@ final class EditorState {
         let links = page(pageID)?.links ?? []
         return change { try document.apply(edit, to: pageID, links: PageEditing.links(links, inside: selectionBounds, applying: t)) }
     }
-    func paste(into id: UUID) {
+    /// `point`: the middle of what is pasted, moved so that all of it is on the page if it fits; nil: a little beside where it was copied.
+    func paste(into id: UUID, at point: CGPoint? = nil) {
         // A copy is a new element. Existing ids are preserved for all updates.
         let copied = clipboard.map { $0.withNewID() }
-        selection = PageEditing.translate(copied, dx: 20, dy: 20)
+        let box = copied.reduce(CGRect.null) { $0.union($1.bounds) }
+        var by = CGPoint(x: 20, y: 20)
+        if let point, !box.isNull {
+            let page = page(id).map { CGSize(width: $0.size.width, height: $0.size.height) }
+            func start(_ middle: CGFloat, _ length: CGFloat, _ room: CGFloat?) -> CGFloat {
+                guard let room, length <= room else { return middle - length / 2 }
+                return min(max(0, middle - length / 2), room - length)
+            }
+            by = CGPoint(x: start(point.x, box.width, page?.width) - box.minX, y: start(point.y, box.height, page?.height) - box.minY)
+        }
+        selection = box.isNull ? [] : PageEditing.translate(copied, dx: by.x, dy: by.y)
         selectionPageID = id
         apply(.add(selection), pageID: id)
     }
@@ -827,6 +982,7 @@ final class EditorState {
     }
 
     func gestureActivity(_ active: Bool) {
+        if active { canvasMenu = nil }
         saver.gestureActivity(active)
         if isDrawing != saver.isGestureActive { isDrawing = saver.isGestureActive }
     }

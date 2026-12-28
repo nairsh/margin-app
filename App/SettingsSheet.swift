@@ -13,11 +13,15 @@ enum AppTheme: String, CaseIterable {
 /// iPhone, narrow windows and the Mac Settings window stack the same pages (`SettingsStack`).
 struct SettingsSheet: View {
     let shared: SharedLibrary
+    let openTour: () -> Void
     let done: () -> Void
     @State private var section: SettingsSection = .general
     @Environment(\.dynamicTypeSize) private var typeSize
     /// B4: at the accessibility text sizes the sheet takes the height there is and the section names have room.
     private var large: Bool { typeSize.isAccessibilitySize }
+    /// The column of section names, and the sidebar colour drawn behind it.
+    private var columnWidth: CGFloat { large ? 360 : 230 }
+    @Environment(\.mTypeMetrics) private var typeMetrics
 
     var body: some View {
         HStack(spacing: 0) {
@@ -28,7 +32,7 @@ struct SettingsSheet: View {
                         .accessibilityAddTraits(.isHeader).padding(.horizontal, 8).padding(.top, 22).padding(.bottom, 14)
                     ForEach(SettingsSection.shown) { item in
                         MSidebarRow(title: item.title(shared), selected: item == section, action: { section = item }) {
-                            Image(systemName: item.symbol(shared)).font(.system(size: 15)).foregroundStyle(DS.token.textPrimary)
+                            Image(systemName: item.symbol(shared)).font(.system(size: large ? CGFloat(typeMetrics.sidebarIconSize) - 4 : 15)).foregroundStyle(DS.token.textPrimary)
                         }
                         .accessibilityIdentifier("settingsSection_\(item.rawValue)")
                     }
@@ -38,7 +42,7 @@ struct SettingsSheet: View {
                 .padding(.bottom, 12)
             }
             .scrollBounceBehavior(.basedOnSize)
-            .frame(width: large ? 340 : 230)
+            .frame(width: columnWidth)
             .frame(maxHeight: .infinity, alignment: .top)
             // VoiceOver reads the section list as one group ("Settings, Sections"), then the page.
             .accessibilityElement(children: .contain)
@@ -55,7 +59,7 @@ struct SettingsSheet: View {
                 }
                 .padding(.horizontal, 28).padding(.top, 16).padding(.bottom, 8)
                 ScrollView {
-                    SettingsPage(shared: shared, section: section)
+                    SettingsPage(shared: shared, section: section, openTour: openTour)
                         .padding(.horizontal, 28).padding(.bottom, 28)
                 }
                 .id(section)
@@ -65,12 +69,12 @@ struct SettingsSheet: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("settingsSheet")
         .frame(minWidth: 600, idealWidth: large ? 980 : 820, maxWidth: large ? 980 : 820,
-               minHeight: 480, idealHeight: large ? 1200 : 640, maxHeight: large ? .infinity : 640)
+               minHeight: 480, idealHeight: large ? 1200 : 560, maxHeight: large ? .infinity : 560)
         .presentationSizing(.fitted)
         // Behind the whole sheet, which iPadOS makes a little taller than its content: the sidebar reaches both edges.
         .presentationBackground {
             HStack(spacing: 0) {
-                DS.token.surfaceSidebar.frame(width: 229)
+                DS.token.surfaceSidebar.frame(width: columnWidth - 1)
                 DS.token.borderSeparator.frame(width: 1)
                 DS.token.surfaceWindow
             }
@@ -95,13 +99,14 @@ extension SettingsSection {
 /// Every page stacked, with the same rows as the iPad sheet: the Mac Settings window (⌘,), iPhone and narrow windows.
 struct SettingsStack: View {
     let shared: SharedLibrary
+    let openTour: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
             ForEach(SettingsSection.shown) { section in
                 VStack(alignment: .leading, spacing: 12) {
                     Text(section.title(shared)).mText(.headline).foregroundStyle(DS.token.textPrimary).accessibilityAddTraits(.isHeader)
-                    SettingsPage(shared: shared, section: section)
+                    SettingsPage(shared: shared, section: section, openTour: openTour)
                 }
             }
         }
@@ -113,18 +118,18 @@ struct SettingsStack: View {
 struct SettingsPage: View {
     let shared: SharedLibrary
     let section: SettingsSection
+    let openTour: () -> Void
     @State private var error: String?
     @State private var storageUsed: String?
     @AppStorage(Prefs.theme) private var theme
     @AppStorage(Prefs.pageDirection) private var pageDirection
-    @AppStorage(Prefs.quickNewNotebook) private var quickNewNotebook
     #if os(iOS)
     @State private var drawWithFinger = EditorState.storedDrawWithFinger
     @AppStorage(Prefs.startScreen) private var startScreen
     @AppStorage(Prefs.sidebarItemCounts) private var showItemCounts
     @AppStorage(Prefs.opensInNewTab) private var opensInNewTab
-    @AppStorage(Prefs.newDocumentOptions) private var paperOptionsData
     #endif
+    @AppStorage(Prefs.newDocumentOptions) private var paperOptionsData
     private var library: LibraryStore { shared.library }
     private var settings: LibrarySettings { library.settings }
 
@@ -156,11 +161,10 @@ struct SettingsPage: View {
     // MARK: General (R5)
 
     @ViewBuilder private var general: some View {
-        #if os(iOS)
-        MSettingsGroup(title: "New notebooks", footer: "New Notebook then opens a page straight away, with your last settings. Touch and hold it for every option.") {
+        MSettingsGroup(title: "New notebooks", footer: "New Notebook opens a page straight away on this paper. New Notebook with Options… asks first.") {
             defaultPaper
-            switchRow("Skip the options", "quickNewNotebookSwitch", $quickNewNotebook)
         }
+        #if os(iOS)
         MSettingsGroup(title: "Library") {
             MMenu {
                 ForEach(StartScreen.allCases) { screen in
@@ -174,14 +178,9 @@ struct SettingsPage: View {
             switchRow("Show item counts in sidebar", "settingsItemCounts", $showItemCounts)
             switchRow("Open documents in a new tab", "settingsNewTab", $opensInNewTab)
         }
-        #else
-        MSettingsGroup(title: "New notebooks", footer: "New Notebook then opens a page straight away, with your last settings. Hold the button for every option.") {
-            switchRow("Skip the options", "quickNewNotebookSwitch", $quickNewNotebook)
-        }
         #endif
     }
 
-    #if os(iOS)
     private var defaultPaper: some View {
         let memory = NewDocumentMemory(defaults: Prefs.store)
         let options = NewDocumentMemory.decode(paperOptionsData)
@@ -191,6 +190,15 @@ struct SettingsPage: View {
                     MMenuChoice(title: NewDocumentOptions.name(of: pattern), chosen: pattern == options.paper.pattern) {
                         var next = options
                         next.select(pattern)
+                        memory.save(next)
+                    }
+                }
+            }
+            MSubmenu("Color") {
+                ForEach(PaperColour.allCases, id: \.self) { colour in
+                    MMenuChoice(title: colour.title, chosen: colour == options.paper.colour) {
+                        var next = options
+                        next.paper.select(colour)
                         memory.save(next)
                     }
                 }
@@ -212,17 +220,18 @@ struct SettingsPage: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("settingsDefaultPaper")
     }
-    #endif
 
     // MARK: Writing & Pencil
 
     @ViewBuilder private var writing: some View {
         #if os(iOS)
-        MSettingsGroup(title: "Apple Pencil", footer: "With only the Pencil drawing, your finger scrolls and zooms the page. Scribble to erase: scribble quickly over ink with the pen or pencil to delete it.") {
+        MSettingsGroup(title: "Apple Pencil", footer: "With only the Pencil drawing, your finger scrolls and zooms the page.") {
             switchRow("Only draw with Apple Pencil", "drawWithFingerToggle", Binding(get: { !drawWithFinger }, set: {
                 drawWithFinger = !$0
                 shared.setDrawWithFinger(drawWithFinger)
             }))
+        }
+        MSettingsGroup(title: "Erasing", footer: "Scribble quickly over ink with the pen or pencil tool to delete it.") {
             switchRow("Scribble to erase", "scribbleErasesToggle", Binding(get: { shared.toolOptions.options[EditorTool.pen.rawValue]?.scribbleErases ?? false },
                                                                          set: { shared.toolOptions.options[EditorTool.pen.rawValue]?.scribbleErases = $0 }))
         }
@@ -232,8 +241,8 @@ struct SettingsPage: View {
         }
         MSettingsGroup(title: "Your dictionary") {
             if settings.userDictionary.isEmpty {
-                MSettingsRow(title: "Words you add from a spelling suggestion show up here.")
-                    .accessibilityElement(children: .combine)
+                Text("Words you add from a spelling suggestion show up here.").mText(.callout).foregroundStyle(DS.token.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 14)
             }
             ForEach(settings.userDictionary.sorted(), id: \.self) { word in
                 // One VoiceOver element: the word, with "Remove word" as its action (the trash button).
@@ -265,7 +274,7 @@ struct SettingsPage: View {
                     .accessibilityIdentifier("themePicker")
             }
         }
-        MSettingsGroup(title: "Pages", footer: "The way pages go on, in every document. You can also change it in a document's … menu.") {
+        MSettingsGroup(title: "Pages", footer: "Scroll down to the next page, or swipe sideways to it. This applies to every document.") {
             MSettingsRow(title: "Page direction") {
                 MSegmented(items: PageDirection.allCases.map { .init(id: $0, title: $0.title, identifier: "pageDirection_\($0.rawValue)") }, selection: $pageDirection)
                     .accessibilityElement(children: .contain)
@@ -316,7 +325,7 @@ struct SettingsPage: View {
     // MARK: AI, About
 
     @ViewBuilder private var ai: some View {
-        MSettingsGroup(footer: "Ask questions about your notes and get summaries and outlines, with links back to the page. It runs on this device, so your notes stay here.") {
+        MSettingsGroup(title: "On this device", footer: "Ask questions about your notes and get summaries and outlines, with links back to the page. Your notes stay here.") {
             switchRow("Use AI features", "aiToggle", Binding(get: { settings.ai.aiEnabled }, set: { on in
                 let saved = update {
                     $0.ai.aiEnabled = on
@@ -339,6 +348,8 @@ struct SettingsPage: View {
         MSettingsGroup(title: "Margin") {
             valueRow("Version", Self.version)
             storageRow
+            Button(action: openTour) { MSettingsRow(title: TourNotebook.title, chevron: true, subtitle: "Four short pages to try things out") }
+                .buttonStyle(.plain).accessibilityIdentifier("settingsTour")
         }
     }
 
@@ -364,7 +375,7 @@ struct SettingsPage: View {
 
     /// The row draws the title; the switch keeps `title` as its VoiceOver label (labelsHidden only hides the drawn copy).
     private func switchRow(_ title: String, _ id: String, _ isOn: Binding<Bool>) -> some View {
-        MSettingsRow(title: title) {
+        MSettingsRow(title: title, accessoryReadsTitle: true) {
             Toggle(title, isOn: isOn).labelsHidden().toggleStyle(.marginSwitch)
                 .accessibilityIdentifier(id)
         }

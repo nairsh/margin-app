@@ -33,6 +33,8 @@ final class PinchZoom {
     @ObservationIgnored var scrolled = CGPoint.zero
     /// Where the scroll view was told to go and hasn't reported to be yet.
     @ObservationIgnored var landing: CGPoint?
+    /// The places before panels opened or the iPad turned, for when that is undone.
+    @ObservationIgnored var resizes = ResizeTrail()
 
     /// Also in mid-settle: new fingers catch the page where it is.
     func take(_ hold: Hold, spread: CGFloat, fingers: CGPoint) {

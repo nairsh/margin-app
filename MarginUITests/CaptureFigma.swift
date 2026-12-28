@@ -36,10 +36,10 @@ final class CaptureFigma: CaptureCase {
     func testEditorSheets() {
         let app = start(Seed.demoNoPages)
         tap(app.buttons["exportToolbarButton"]); pause()
-        if !app.descendants(matching: .any)["exportSheet"].exists { tapMoreItem("exportMenuButton", app); pause() }
+        tap(app.buttons["exportMenuButton"]); pause()
         snap("N13", app)
         tap(app.buttons["exportDismiss"].firstMatch); pause()
-        tap(app.buttons["editorMoreButton"]); tap(app.buttons["customizeToolbarMenuItem"]); pause(); snap("N9", app)
+        tapMoreItem("customizeToolbarMenuItem", app); pause(); snap("N9", app)
     }
 
     func testFind() {

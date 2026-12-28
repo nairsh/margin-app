@@ -12,7 +12,8 @@ final class BackupUITests: XCTestCase {
         let last = app.descendants(matching: .any)["backupLast"].firstMatch
         XCTAssertTrue(last.appears(timeout: 5))
         XCTAssertEqual(last.value as? String, "Never")
-        XCTAssertFalse(app.buttons["backUpNow"].exists, "no folder yet")
+        XCTAssertTrue(app.buttons["backUpNow"].isEnabled, "it asks for a folder first")
+        XCTAssertFalse(app.buttons["backupKeep"].isEnabled)
         app.buttons["backupLocation"].tap()
         let made = wait("value BEGINSWITH 'Today'", last, timeout: 20)
         shot("Automatic backup after choosing", app)
@@ -29,5 +30,19 @@ final class BackupUITests: XCTestCase {
         shot("Restore from the automatic backup", app)
         app.buttons["restoreConfirm"].tap()
         XCTAssertTrue(app.descendants(matching: .any)["restoreResult"].firstMatch.appears(timeout: 20))
+    }
+
+    /// One backup before an exam or an update, without turning the daily ones on.
+    func testBackUpNowAsksForAFolderAndLeavesAutomaticBackupOff() {
+        let app = launchApp(Seed.folders + ["-MarginBackupTestFolder", "YES"])
+        tapHome(app)
+        openSettings(app, section: "sync")
+        let last = app.descendants(matching: .any)["backupLast"].firstMatch
+        XCTAssertTrue(last.appears(timeout: 5))
+        shot("Backup without a folder", app)
+        app.buttons["backUpNow"].tap()
+        XCTAssertTrue(wait("value BEGINSWITH 'Today'", last, timeout: 20), "Last backup says \(last.value ?? "nothing")")
+        XCTAssertEqual(app.switches["backupToggle"].value as? String, "0")
+        XCTAssertTrue(app.buttons["backupKeep"].isEnabled)
     }
 }
