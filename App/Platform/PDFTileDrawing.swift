@@ -6,8 +6,37 @@ import Synchronization
 import UIKit
 #endif
 
+/// The PDF tiles drawn last, for every page on screen together: with a cache per page, a fast scroll through a long PDF
+/// held one for each page it had passed. Gone with the last canvas.
+final class PDFTileCache: NSObject, Sendable {
+    @MainActor private static weak var current: PDFTileCache?
+    @MainActor static var shared: PDFTileCache {
+        if let current { return current }
+        let new = PDFTileCache()
+        current = new
+        return new
+    }
+    /// NSCache is safe to use from any thread; it just isn't marked so.
+    nonisolated(unsafe) private let images = NSCache<NSString, CGImage>()
+
+    private override init() {
+        super.init()
+        images.totalCostLimit = 48 * 1024 * 1024
+        #if os(iOS)
+        NotificationCenter.default.addObserver(self, selector: #selector(purge), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+        #endif
+    }
+    @objc private func purge() { images.removeAllObjects() }
+
+    /// The PDF file is named after its content, so a tile never goes out of date.
+    static func key(_ ref: PDFPageRef, _ rect: CGRect, _ scale: CGFloat) -> NSString {
+        "\(ref.assetID)-\(ref.pageIndex)-\(ref.rotation)-\(rect)-\(scale)" as NSString
+    }
+    func image(_ key: NSString) -> CGImage? { images.object(forKey: key) }
+    func keep(_ image: CGImage, _ key: NSString) { images.setObject(image, forKey: key, cost: image.bytesPerRow * image.height) }
+}
+
 /// CATiledLayer requests only the exposed 512-pixel regions, on its worker pool.
-/// Each canvas owns its cache; destroying an offscreen canvas releases its tiles.
 final class PDFTileDrawing: NSObject, CALayerDelegate, Sendable {
     private static let workers = DispatchSemaphore(value: 3)
     private struct State {
@@ -16,24 +45,17 @@ final class PDFTileDrawing: NSObject, CALayerDelegate, Sendable {
         var opening: Signposts.Interval?
     }
     private let state = Mutex(State())
-    /// NSCache is safe to use from any thread; it just isn't marked so.
-    nonisolated(unsafe) private let cache = NSCache<NSString, CGImage>()
+    private let cache: PDFTileCache
 
-    override init() {
+    init(cache: PDFTileCache) {
+        self.cache = cache
         super.init()
-        cache.totalCostLimit = 24 * 1024 * 1024
-        #if os(iOS)
-        NotificationCenter.default.addObserver(self, selector: #selector(purge), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
-        #endif
     }
-
-    @objc private func purge() { cache.removeAllObjects() }
 
     func set(ref: PDFPageRef?, url: URL?, renderer: PDFPageRenderer) {
         state.withLock {
             $0.generation += 1
             $0.snapshot = ref.flatMap { ref in url.map { (ref, $0, renderer) } }
-            cache.removeAllObjects()
         }
     }
 
@@ -43,7 +65,7 @@ final class PDFTileDrawing: NSObject, CALayerDelegate, Sendable {
     }
 
     func clear() {
-        state.withLock { $0.generation += 1; $0.snapshot = nil; cache.removeAllObjects() }
+        state.withLock { $0.generation += 1; $0.snapshot = nil }
     }
 
     func draw(_ layer: CALayer, in context: CGContext) {
@@ -53,20 +75,16 @@ final class PDFTileDrawing: NSObject, CALayerDelegate, Sendable {
         guard let (ref, url, renderer) = now.snapshot else { return }
         let rect = context.boundingBoxOfClipPath
         let scale = hypot(context.ctm.a, context.ctm.c)
-        let key = "\(rect)-\(scale)" as NSString
+        let key = PDFTileCache.key(ref, rect, scale)
         let image: CGImage
-        if let cached = cache.object(forKey: key) { image = cached }
+        if let cached = cache.image(key) { image = cached }
         else {
             guard let rendered = try? renderer.renderTile(ref, assetURL: url, rect: rect, scale: scale) else {
                 now.opening?.cancel()
                 return
             }
             image = rendered
-            guard state.withLock({
-                guard $0.generation == now.generation else { return false }
-                cache.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
-                return true
-            }) else { return }
+            cache.keep(image, key)
         }
         guard state.withLock({ $0.generation == now.generation }) else { return }
         context.saveGState()

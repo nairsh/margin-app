@@ -12,6 +12,7 @@ struct MarginApp: App {
         #endif
         #if os(iOS)
         _ = TextFocus.shared   // from the first field on
+        _ = WindowTheme.shared   // before the first window
         MTextStyle.applyToNavigationBars()
         AutomaticBackup.register(shared)
         #endif
@@ -33,15 +34,55 @@ struct MarginApp: App {
         .commands { MarginCommands(); TextFormattingCommands() }
         #endif
         #if os(macOS)
-        Settings { ScrollView { SettingsStack(shared: shared).padding(24) }.background(DS.token.surfaceWindow).frame(width: 560).frame(minHeight: 560) }
+        Settings { MacSettings(shared: shared).mAccessibilityMetrics().tint(DS.token.accentBlue).marginTheme() }
         Window("Presentation", id: "presentation") {
             PresentationView(state: shared.presentation, controls: true) { shared.presentation.stop() }
-                .background(PresentationFullScreenWindow())
+                .background(PresentationFullScreenWindow(presenting: shared.presentation.editor != nil))
         }
         .windowStyle(.hiddenTitleBar)
         // Only Present opens it; never bring back an empty black window at launch.
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
+        #endif
+    }
+}
+
+#if os(macOS)
+private struct MacSettings: View {
+    let shared: SharedLibrary
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        ScrollView {
+            SettingsStack(shared: shared) {
+                guard !shared.openTour() else { return }
+                shared.tourIsWanted = true
+                openWindow(id: "margin")
+            }
+            .padding(24)
+        }
+        .background(DS.token.surfaceWindow).frame(width: 560).frame(minHeight: 560)
+    }
+}
+#endif
+
+private extension View {
+    /// Light, dark or the system's, as chosen in Settings.
+    func marginTheme() -> some View { modifier(MarginTheme()) }
+}
+
+private struct MarginTheme: ViewModifier {
+    @AppStorage(Prefs.theme) private var theme
+
+    func body(content: Content) -> some View {
+        let scheme = TestHooks.current.colorScheme ?? theme.colorScheme
+        #if os(macOS)
+        // The whole app: a window's own preference leaves out Settings, sheets that are open, and going back to the system's.
+        content.onChange(of: scheme, initial: true) {
+            NSApp.appearance = scheme.flatMap { NSAppearance(named: $0 == .dark ? .darkAqua : .aqua) }
+        }
+        #else
+        content.preferredColorScheme(scheme).onChange(of: theme) { WindowTheme.shared.update() }
         #endif
     }
 }
@@ -55,10 +96,19 @@ private struct MarginScene: View {
     /// A backup that is overdue or lacks something is mentioned once per launch and window.
     @State private var saidBackupProblem = false
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage(Prefs.theme) private var theme
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var fitsPadWorkspace = false
+    /// The window's size class; a UI test can make the app narrow inside a full-screen window (`TestWidth`).
+    private var windowSizeClass: UserInterfaceSizeClass? {
+        #if DEBUG
+        if testIsNarrow { return .compact }
+        #endif
+        return sizeClass
+    }
+    #endif
+    #if DEBUG
+    @State private var testIsNarrow = false
     #endif
 
     init(shared: SharedLibrary) {
@@ -72,32 +122,37 @@ private struct MarginScene: View {
             #if DEBUG
             switch TestHooks.current.screenshotState {
             case "controls": ControlsGallery()
-            default: sceneContent.memoryWarningTest(session.shared)
+            default: sceneContent.memoryWarningTest(session.shared).modifier(TestWidth(isSwitched: $testIsNarrow))
             }
             #else
             sceneContent
             #endif
         }
-        // Here, not in the workspace, so the iPhone layout has it too. Above the library's own toasts.
+        // Above the library's own toasts.
         .mToast(session.libraryNotice, bottom: 76) { session.libraryNotice = nil }
         .mAccessibilityMetrics()
         .mMeasuresWidthClass()
         #if os(iOS)
-        // iPadOS reports compact even at B1's 660 pt. Keep the phone UI for smaller windows.
+        // iPadOS reports compact even at B1's 660 pt. The narrow layouts are for smaller windows.
         .onGeometryChange(for: Bool.self) { $0.size.width >= WidthClass.workspaceMinimum } action: {
             fitsPadWorkspace = UIDevice.current.userInterfaceIdiom == .pad && $0
         }
         .toggleStyle(.marginSwitch)
         #endif
         .tint(DS.token.accentBlue)
-        .preferredColorScheme(TestHooks.current.colorScheme ?? theme.colorScheme)
+        .marginTheme()
         #if DEBUG && os(macOS)
         .background(ScreenshotWindow(ready: session.shared.isLoaded && session.errorMessage == nil))
         #endif
         #if os(macOS)
         .focusedSceneValue(\.marginSession, session)
         #endif
-        .task { session.load() }
+        .task {
+            session.load()
+            #if os(macOS)
+            if session.shared.tourIsWanted { session.shared.tourIsWanted = false; session.openTour() }
+            #endif
+        }
         // "Open in Margin". At a cold launch the file is here before the library is.
         .onOpenURL { opened.append($0) }
         #if os(macOS)
@@ -105,10 +160,6 @@ private struct MarginScene: View {
         #endif
         .onChange(of: session.shared.isLoaded && !opened.isEmpty) { _, ready in
             guard ready else { return }
-            #if os(iOS)
-            // The phone layout shows one or the other, and the import sheet belongs to the library.
-            if !usesWorkspace { session.close() }
-            #endif
             session.imports.open(opened)
             opened = []
         }
@@ -134,7 +185,9 @@ private struct MarginScene: View {
         #endif
         #if os(iOS)
         // On the Mac ⌘N is a menu command, and the library makes the notebook itself.
-        .sheet(isPresented: Bindable(session).newNotebook, onDismiss: { session.openCreatedNotebook() }) { NewNotebookSheet(session: session, folderID: nil).windowSheet() }
+        .sheet(isPresented: Bindable(session).newNotebook, onDismiss: { session.openCreatedNotebook() }) {
+            NewDocumentSheet(session: session, folderID: nil) { session.newNotebook = false }.newDocumentPresentation().windowSheet()
+        }
         .background {
             // With a sheet open, a second one would wait behind it and pop up when it closes.
             Button("New notebook") { if errors.sheets.isEmpty { session.newNotebook = true } }
@@ -143,7 +196,7 @@ private struct MarginScene: View {
         #endif
         .background { SessionWindowReader(place: session.window) }
         .windowErrors(errors)
-        .environment(\.mPhoneLayout, !usesWorkspace)   // for the sheets above too
+        .environment(\.mPhoneLayout, isPhoneLayout)   // for the sheets above too
         .onChange(of: scenePhase) { _, phase in
             // Cards fall due as time passes, and the daily backup too.
             if phase == .active { session.shared.refreshDue(); backUp() }
@@ -194,30 +247,24 @@ private struct MarginScene: View {
         }
     }
 
-    /// Mac and iPad: the workspace (LibraryView) hosts the sidebar, tabs and the open notebook, and draws its own
-    /// creation sheet. iPhone and narrow iPad windows swap between the library and the editor.
-    private var usesWorkspace: Bool {
+    /// The workspace's narrow layouts (`\.mPhoneLayout`).
+    private var isPhoneLayout: Bool {
         #if os(macOS)
-        true
+        false
         #else
-        // Not a large iPhone in landscape, although its size class is regular.
-        UIDevice.current.userInterfaceIdiom == .pad && (sizeClass != .compact || fitsPadWorkspace)
+        // A large iPhone in landscape too, although its size class is regular.
+        UIDevice.current.userInterfaceIdiom != .pad || windowSizeClass == .compact && !fitsPadWorkspace
         #endif
     }
 
-    @ViewBuilder private var sceneContent: some View {
-        if usesWorkspace {
-            // T1: the tag editor (Figma 137:65577) is drawn over the whole window, above the iPad status bar:
-            // a sheet over the split view would be sized to this SplitView's detail column on iPad.
-            LibraryView(session: session).tagEditorHost(session)
-                #if os(iOS)
-                .environment(\.horizontalSizeClass, .regular)
-                #endif
-        } else if let editor = session.editor {
-            EditorView(editor: editor, session: session).id(editor.document.notebook.id)
-        } else {
-            LibraryView(session: session)
-        }
+    /// The workspace (LibraryView) hosts the sidebar, tabs and the open notebook.
+    private var sceneContent: some View {
+        // T1: the tag editor (Figma 137:65577) is drawn over the whole window, above the iPad status bar:
+        // a sheet over the split view would be sized to this SplitView's detail column on iPad.
+        LibraryView(session: session).tagEditorHost(session)
+            #if os(iOS)
+            .environment(\.horizontalSizeClass, isPhoneLayout ? windowSizeClass : .regular)
+            #endif
     }
 }
 

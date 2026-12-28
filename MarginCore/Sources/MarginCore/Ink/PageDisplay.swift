@@ -13,6 +13,8 @@ public struct PageSnapshot: Sendable {
     /// `revision` and `hint` (`NotebookDocument.lastDirtyRect`) must be read together with `content`, with no `await` between.
     public init(content: PageContent, revision: UInt64, hint: (revision: UInt64, rect: CGRect)?) {
         self.content = content
+        // Nothing drawn needs the sync stamps, and while a canvas holds them each new stroke copies those of the whole page.
+        self.content.sync = nil
         self.revision = revision
         dirty = hint?.revision == revision ? hint?.rect : nil
     }

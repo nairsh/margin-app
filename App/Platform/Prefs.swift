@@ -14,7 +14,6 @@ struct Pref<Value: Sendable>: Sendable {
 enum Prefs {
     // Settings
     static let theme = Pref("MarginTheme", AppTheme.system)
-    static let quickNewNotebook = Pref("MarginQuickNewNotebook", true)
     /// Unset = by device (`EditorState.storedDrawWithFinger`).
     static let drawWithFinger = Pref("MarginDrawWithFinger", false)
     #if os(iOS)
@@ -29,6 +28,8 @@ enum Prefs {
     /// The sidebar rows shown open: "recents", "favorites", "more".
     static let sidebarOpen = Pref("MarginSidebarOpen", "")
     static let recentSearches = Pref("MarginRecentSearches", Data())
+    /// Home's "Get started" row was closed.
+    static let gettingStartedClosed = Pref("MarginGettingStartedClosed", false)
     static let newestFirst = Pref("MarginLibraryNewestFirst", true)
     static let listMode = Pref("MarginLibraryListMode", false)
     static let librarySort = Pref("MarginLibrarySort", "modified")

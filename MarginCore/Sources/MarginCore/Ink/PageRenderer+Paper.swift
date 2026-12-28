@@ -3,12 +3,12 @@ import Foundation
 
 extension PageRenderer {
     static let ruleWidth: CGFloat = 0.75
-    static let dotRadius: CGFloat = 1
+    public static let dotRadius: CGFloat = 1
 
-    static func drawPaper(_ paper: PaperStyle, pageSize: CGSize, in ctx: CGContext, rect: CGRect) {
+    static func drawPaper(_ paper: PaperStyle, pageSize: CGSize, in ctx: CGContext, rect: CGRect, dotRadius: CGFloat = PageRenderer.dotRadius) {
         ctx.setFillColor(paper.backgroundColor.cgColor)
         ctx.fill(rect)
-        let pattern = patternPath(paper, pageSize: pageSize, rect: rect)
+        let pattern = patternPath(paper, pageSize: pageSize, rect: rect, dotRadius: dotRadius)
         if !pattern.isEmpty {
             ctx.addPath(pattern)
             if paper.pattern == .dotted {
@@ -33,7 +33,7 @@ extension PageRenderer {
     }
 
     /// Rules (or dots) that fall inside `rect`. Each line or dot is one subpath.
-    static func patternPath(_ paper: PaperStyle, pageSize: CGSize, rect: CGRect) -> CGPath {
+    static func patternPath(_ paper: PaperStyle, pageSize: CGSize, rect: CGRect, dotRadius: CGFloat = PageRenderer.dotRadius) -> CGPath {
         let path = CGMutablePath()
         let sp = CGFloat(paper.spacing)
         // Below ~2pt the pattern is visual noise and the loops get huge.

@@ -88,6 +88,10 @@ enum ExportFormat {
         var startedAt: String
         /// Seconds.
         var duration: Double
+        /// The person's name for it.
+        var title: String? = nil
+        /// Where recording was paused: `at` seconds into the audio, for `length` seconds.
+        var pauses: [RecordingPause]? = nil
         /// Sorted by `at`.
         var strokes: [TimedStrokeDTO]
     }
@@ -180,7 +184,12 @@ enum ExportFormat {
     }
 
     static let dateStyle = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
-    static func date(_ d: Date) -> String { d.formatted(dateStyle) }
+    /// To the nearest millisecond: the style alone cuts the rest off, and most dates are stored just under theirs, so every
+    /// round trip lost a millisecond.
+    static func date(_ d: Date) -> String {
+        // A quarter over the whole millisecond: right whether the style cuts or rounds.
+        Date(timeIntervalSinceReferenceDate: ((d.timeIntervalSinceReferenceDate * 1000).rounded() + 0.25) / 1000).formatted(dateStyle)
+    }
     static func date(_ s: String) -> Date? { try? Date(s, strategy: dateStyle) }
 
     static func hex(_ c: ColorRGBA) -> String { String(format: "#%02X%02X%02X%02X", c.r, c.g, c.b, c.a) }
@@ -196,10 +205,11 @@ enum ExportFormat {
         return CGRect(x: a[0], y: a[1], width: a[2], height: a[3])
     }
 
-    /// Page sizes from a bundle are untrusted: 1...14,400 pt per side (the PDF limit), finite.
+    /// Page sizes from a bundle are untrusted: 1...200,000 pt per side, finite. PDF's own limit is 14,400, but larger pages
+    /// exist (plans, posters) and Margin opens them, so a backup must bring them back.
     /// A huge size would make drawing the paper pattern allocate without bound.
     static func size(_ s: SizeDTO) throws -> PageSize {
-        let ok = (1...14_400).contains(s.width) && (1...14_400).contains(s.height)
+        let ok = (1...200_000).contains(s.width) && (1...200_000).contains(s.height)
         guard ok else { throw ExportError.invalidBundle("page size \(s.width) x \(s.height) is out of range") }
         return PageSize(width: s.width, height: s.height)
     }
@@ -310,18 +320,33 @@ enum ExportFormat {
         var unreadablePages: [Int]
         /// Assets the manifest says are included but that aren't there.
         var missingFiles: Int
+        /// `ImportResult.unreadableFiles` and `partialPages` (`salvage`).
+        var unreadableFiles: [String]
+        var partialPages: [Int]
     }
 
     /// Reads and checks the bundle and copies its assets into `staging/assets` (streamed and re-hashed, never
     /// trusted by name). Decodes one page at a time, calls `progress(done, total)` after each, and stops at the
     /// next page on Task cancellation. `staging` must not exist yet; the caller removes it on any error.
     /// `async` and not main-actor isolated, so it runs on a worker thread.
-    static func prepareImport(bundle url: URL, notebookID: UUID, staging: URL,
+    /// `salvage`: as in `LibraryStore.importBundle`.
+    static func prepareImport(bundle url: URL, notebookID: UUID, staging: URL, salvage: Bool = false,
                               progress: @Sendable (_ done: Int, _ total: Int) -> Void) async throws -> PreparedImport {
         let manifest = try readManifest(url)
         let m = manifest.notebook
-        let timeline = try loadOptional(TimelineDTO.self, url, "audio.json") { $0.formatVersion }
-        let deck = try loadOptional(DeckDTO.self, url, "cards.json") { $0.formatVersion }
+        var unreadableFiles: [String] = []
+        /// With `salvage`, `spare` for a value that is damaged, and `damaged` is set.
+        func kept<T>(_ damaged: inout Bool, else spare: T, _ value: () throws -> T) throws -> T {
+            do { return try value() } catch ExportError.invalidBundle(_) where salvage { damaged = true; return spare }
+        }
+        func side<T: Decodable>(_ t: T.Type, _ path: String, version: (T) -> Int) throws -> T? {
+            do { return try loadOptional(t, url, path, version: version) } catch ExportError.invalidBundle(_) where salvage {
+                unreadableFiles.append(path)
+                return nil
+            }
+        }
+        let timeline = try side(TimelineDTO.self, "audio.json") { $0.formatVersion }
+        let deck = try side(DeckDTO.self, "cards.json") { $0.formatVersion }
         var notebook = Notebook(id: notebookID, title: m.title, defaultPageSize: try size(m.defaultPageSize),
                                 defaultPaper: try paper(m.defaultPaper), coverColor: try color(m.coverColor),
                                 createdAt: date(m.createdAt) ?? .now)
@@ -333,32 +358,53 @@ enum ExportFormat {
             guard let kind = AssetRef.Kind(rawValue: a.kind) else { continue }
             try Task.checkCancellation()
             guard let src = try bundleFile(url, "assets/\(a.id)") else { missing += 1; continue }
-            assets[a.id] = try Layout.storeAsset(fileAt: src, kind: kind, in: staging).id
+            let stored = try Layout.storeAsset(fileAt: src, kind: kind, in: staging).id
+            if salvage, stored != a.id { unreadableFiles.append("assets/\(a.id)") }   // kept, but not what was exported
+            assets[a.id] = stored
         }
 
         // New ids by position, so a bundle with a repeated page id still gets distinct pages. Links to pages of
         // this notebook are remapped after the loop, once every old id is known.
-        var pages: [(PageInfo, PageContent?)] = [], oldIDs: [UUID] = [], pageTags: [[String]] = [], unreadable: [Int] = []
-        for i in 0..<manifest.pageCount {
-            try Task.checkCancellation()
+        var pages: [(PageInfo, PageContent?)] = [], oldIDs: [UUID] = [], pageTags: [[String]] = [], unreadable: [Int] = [], partial: [Int] = []
+        func readPage(_ i: Int) throws {
+            var damaged = false
             let p = try load(PageDTO.self, url, "pages/\(i + 1).json")
             guard p.formatVersion <= formatVersion else {
                 throw ExportError.unsupportedFormatVersion(found: p.formatVersion, supported: formatVersion)
             }
             var info = PageInfo(
-                size: try size(p.size), paper: try paper(p.paper),
+                size: try kept(&damaged, else: notebook.defaultPageSize) { try size(p.size) },
+                paper: try kept(&damaged, else: notebook.defaultPaper) { try paper(p.paper) },
                 pdfBacking: p.pdf.flatMap { pdf in assets[pdf.asset].map { PDFPageRef(assetID: $0, pageIndex: pdf.pageIndex, rotation: pdf.rotation ?? 0) } },
                 createdAt: .now,
-                links: try p.links.map { l in
-                    PageLink(rect: try rect(l.rect), target: LinkTarget(notebookID: l.target.notebookID, pageID: l.target.pageID,
-                                                                        rect: try l.target.rect.map(rect)))
+                links: try p.links.compactMap { l in
+                    try kept(&damaged, else: nil) {
+                        PageLink(rect: try rect(l.rect), target: LinkTarget(notebookID: l.target.notebookID, pageID: l.target.pageID,
+                                                                            rect: try l.target.rect.map(rect)))
+                    }
                 })
             info.bookmark = p.bookmark
-            let elements = try p.elements.compactMap { try element($0, id: UUID(), asset: { assets[$0] ?? $0 }) }
-            if p.unreadable == true { unreadable.append(i + 1) }
+            let elements = try p.elements.compactMap { e in
+                try kept(&damaged, else: nil) { try element(e, id: UUID(), asset: { assets[$0] ?? $0 }) }
+            }
+            if p.unreadable == true { unreadable.append(i + 1) } else if damaged { partial.append(i + 1) }
             pages.append((info, elements.isEmpty ? nil : PageContent(pageID: info.id, elements: elements)))
             oldIDs.append(p.id)
             pageTags.append(p.tags)
+        }
+        var lost = 0
+        for i in 0..<manifest.pageCount {
+            try Task.checkCancellation()
+            do { try readPage(i) } catch let error as ExportError {
+                guard salvage, case .invalidBundle = error else { throw error }
+                // The disk with the backup is gone.
+                guard try bundleFile(url, "manifest.json") != nil else { throw error }
+                lost += 1
+                unreadable.append(i + 1)
+                pages.append((PageInfo(size: notebook.defaultPageSize, paper: notebook.defaultPaper), nil))
+                oldIDs.append(UUID())
+                pageTags.append([])
+            }
             progress(i + 1, manifest.pageCount)
         }
         let pageIDs = Dictionary(zip(oldIDs, pages.map(\.0.id)), uniquingKeysWith: { a, _ in a })
@@ -372,16 +418,27 @@ enum ExportFormat {
         }
 
         // Recordings whose audio file came with the bundle. Strokes keep `startedAt`, so replay lines up again.
+        var recordingsDamaged = false, cardsDamaged = false
         let recordings = (timeline?.recordings ?? []).compactMap { r -> AudioRecording? in
-            guard let asset = assets[r.asset], let start = date(r.startedAt), r.duration.isFinite, r.duration >= 0 else { return nil }
-            return AudioRecording(assetID: asset, startedAt: start, duration: r.duration)
+            let start = date(r.startedAt), whole = r.duration.isFinite && r.duration >= 0
+            // A missing file is counted in `missing`; one the manifest doesn't know is a damaged name.
+            if start == nil || !whole || !manifest.assets.contains(where: { $0.id == r.asset }) { recordingsDamaged = true }
+            guard let asset = assets[r.asset], salvage || (start != nil && whole) else { return nil }
+            return AudioRecording(assetID: asset, startedAt: start ?? notebook.createdAt, duration: whole ? r.duration : 0, pauses: r.pauses ?? [], title: r.title)
         }
         // Flashcards with their schedules; sources follow the new page ids. Untrusted numbers are clamped.
         let cards = try (deck?.cards ?? []).map { c -> CardState in
-            guard let created = date(c.createdAt), let due = date(c.review.due) else { throw ExportError.invalidBundle("bad card date") }
+            // The words matter most: with `salvage`, a card with a damaged date is due now.
+            func when(_ s: String) throws -> Date {
+                try kept(&cardsDamaged, else: .now) {
+                    guard let date = date(s) else { throw ExportError.invalidBundle("bad card date") }
+                    return date
+                }
+            }
+            let created = try when(c.createdAt), due = try when(c.review.due)
             let source = try c.source.flatMap { s -> CardSource? in
                 guard s.page >= 1, s.page <= pages.count else { return nil }
-                return CardSource(pageID: pages[s.page - 1].0.id, rect: try s.rect.map { try rect($0) })
+                return CardSource(pageID: pages[s.page - 1].0.id, rect: try kept(&cardsDamaged, else: nil) { try s.rect.map { try rect($0) } })
             }
             var state = CardState(card: Card(front: c.front, back: c.back, source: source, createdAt: created))
             state.review.due = due
@@ -392,6 +449,12 @@ enum ExportFormat {
             state.review.lastReviewedAt = c.review.lastReviewedAt.flatMap { date($0) }
             return state
         }
+        if salvage {
+            if recordingsDamaged { unreadableFiles.append("audio.json (part)") }
+            if cardsDamaged { unreadableFiles.append("cards.json (part)") }
+            // Nothing left to save.
+            if lost > 0, lost == manifest.pageCount, recordings.isEmpty, cards.isEmpty { throw ExportError.invalidBundle("no page can be read") }
+        }
         // A notebook always has a page: with none, the editor has nothing to show. A blank one rather than an error, so a
         // backup of such a notebook still brings back its recordings and cards. After the cards: none came from this page.
         if pages.isEmpty {
@@ -399,7 +462,8 @@ enum ExportFormat {
             pageTags.append([])
         }
         return PreparedImport(notebook: notebook, pages: pages, notebookTags: m.tags, pageTags: pageTags,
-                              recordings: recordings, cards: cards, unreadablePages: unreadable, missingFiles: missing)
+                              recordings: recordings, cards: cards, unreadablePages: unreadable, missingFiles: missing,
+                              unreadableFiles: unreadableFiles, partialPages: partial)
     }
 
     /// A file inside the bundle (resolved), or nil if missing. Bundles arrive from AirDrop, mail and Files, so a link

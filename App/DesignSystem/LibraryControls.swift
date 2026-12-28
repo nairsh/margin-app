@@ -21,7 +21,8 @@ struct MTypeFilterPopUp: View {
 
     static func choices(_ filter: Binding<String>) -> some View {
         ForEach(["all", "notes", "pdf"], id: \.self) { kind in
-            MMenuChoice(title: title(for: kind), chosen: filter.wrappedValue == kind) { filter.wrappedValue = kind }
+            MMenuChoice(title: title(for: kind), preview: kind == "all" ? AnyView(Image(systemName: "square.stack").frame(width: 18)) : AnyView(MDocIcon(pdf: kind == "pdf", size: 16).frame(width: 18)),
+                        chosen: filter.wrappedValue == kind) { filter.wrappedValue = kind }
         }
     }
 
@@ -38,10 +39,8 @@ struct MTypeFilterPopUp: View {
 /// dates, A–Z / Z–A for names), for the iPad and Mac library header sort menus. The stored values are the iPad's
 /// `MarginLibrarySort` and `MarginLibraryNewestFirst` keys; the ordering rules are `LibraryOrdering` (MarginCore).
 enum LibrarySortMenuStyle {
-    /// "Last Modified / Date Created / Name", then the order, the current ones checked: the iPad folder header.
+    /// "Date Modified / Date Created / Name", then the order, the current ones checked: the iPad folder header.
     case choices
-    /// Plain buttons (Date modified, Date created, Name): the iPhone menu.
-    case buttons
     /// The Mac header's Sort tool button: the current sort with its direction ticked, the same reversed, the rest.
     case toggle
 }
@@ -50,7 +49,7 @@ enum LibrarySortMenuStyle {
     switch style {
     case .choices:
         let current = LibrarySort(stored: sort.wrappedValue).menuOrderItem
-        MMenuChoice(title: "Last Modified", chosen: current == .modified) { sort.wrappedValue = "modified" }.accessibilityIdentifier("sortModified")
+        MMenuChoice(title: "Date Modified", chosen: current == .modified) { sort.wrappedValue = "modified" }.accessibilityIdentifier("sortModified")
         MMenuChoice(title: "Date Created", chosen: current == .created) { sort.wrappedValue = "created" }.accessibilityIdentifier("sortCreated")
         MMenuChoice(title: "Name", chosen: current == .name) { sort.wrappedValue = "name" }.accessibilityIdentifier("sortName")
         Divider()
@@ -59,10 +58,6 @@ enum LibrarySortMenuStyle {
                 newestFirst.wrappedValue = newest
             }
         }
-    case .buttons:
-        Button("Date modified") { sort.wrappedValue = "modified" }.accessibilityIdentifier("sortModified")
-        Button("Date created") { sort.wrappedValue = "created" }.accessibilityIdentifier("sortCreated")
-        Button("Name") { sort.wrappedValue = "name" }.accessibilityIdentifier("sortName")
     case .toggle:
         librarySortToggleItems(sort: sort, newestFirst: newestFirst)
     }
@@ -81,7 +76,7 @@ enum LibrarySortMenuStyle {
     }
 }
 
-/// "Name, A to Z", "Date modified, Newest First", …
+/// "Name, A to Z", "Date Modified, Newest First", …
 func librarySortMenuTitle(sort: String, newestFirst: Bool) -> String {
     "\(LibrarySort(stored: sort).menuOrderItem.title), \(librarySortOrderTitle(sort: sort, newestFirst: newestFirst))"
 }

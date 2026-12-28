@@ -142,11 +142,27 @@ public enum ExportFileName {
 
     /// Slashes and colons become "-", a leading dot is replaced, at most 120 characters; "Notebook" when empty.
     static func clean(_ name: String) -> String {
-        var base = String(name.map { $0 == "/" || $0 == ":" || $0 == "\\" ? "-" : $0 }.prefix(120))
+        var base = fitting(name.map { $0 == "/" || $0 == ":" || $0 == "\\" ? "-" : $0 }.prefix(120))
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if base.hasPrefix(".") { base = "-" + base.dropFirst() }
         return base.isEmpty ? "Notebook" : base
     }
+
+    /// The characters that fit in a file name: 255 bytes on most disks, and `writeAtomically` adds about 55 to it, " 2"
+    /// and the like not counted. 100 characters of Chinese are 300 bytes. Accents are counted apart, as Apple's file
+    /// functions write them.
+    static func fitting(_ name: some Sequence<Character>) -> String {
+        var bytes = 0
+        return String(name.prefix {
+            bytes += String($0).decomposedStringWithCanonicalMapping.utf8.count
+            return bytes <= 190
+        })
+    }
+}
+
+extension PageInfo {
+    /// Lines, dots or a grid show on this page, so an export can leave them out. An imported PDF's pages have none.
+    public var showsPaperTemplate: Bool { paper.pattern != .blank }
 }
 
 extension ExportSource {

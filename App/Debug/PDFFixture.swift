@@ -13,7 +13,8 @@ enum PDFFixture {
     static func make() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appending(path: "Orchard.pdf")
         var box = CGRect(x: 0, y: 0, width: 612, height: 792)
-        guard let context = CGContext(url as CFURL, mediaBox: &box, nil) else { throw CocoaError(.fileWriteUnknown) }
+        let password = TestHooks.current.lockedPDF ? [kCGPDFContextUserPassword: "orchard", kCGPDFContextOwnerPassword: "orchard"] as CFDictionary : nil
+        guard let context = CGContext(url as CFURL, mediaBox: &box, password) else { throw CocoaError(.fileWriteUnknown) }
         let font = CTFontCreateWithName("Helvetica" as CFString, 28, nil)
         for page in 1...TestHooks.current.pdfPages {
             context.beginPDFPage(nil)
@@ -24,6 +25,10 @@ enum PDFFixture {
             context.textPosition = CGPoint(x: 48, y: 700)
             CTLineDraw(line, context)
             context.endPDFPage()
+        }
+        if password != nil {   // unlocking must keep the outline
+            let entry: [CFString: Any] = [kCGPDFOutlineTitle: "Apricots", kCGPDFOutlineDestination: 2]
+            CGPDFContextSetOutline(context, [kCGPDFOutlineChildren: [entry]] as CFDictionary)
         }
         context.closePDF()
         return url

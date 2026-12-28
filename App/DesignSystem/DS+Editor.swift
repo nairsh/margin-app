@@ -1,3 +1,4 @@
+import MarginCore
 import SwiftUI
 #if os(macOS)
 import AppKit
@@ -88,40 +89,6 @@ struct DSNewPageCell: View {
 
 extension DS.radius {
     static let xsCell: CGFloat = 4
-}
-
-/// The "n / m" page pill under the page (Figma 2004:2) in the iPhone layout. `label` is what VoiceOver reads.
-struct DSPageCapsule: View {
-    let text: String
-    let label: String
-    let identifier: String
-    var body: some View {
-        // A plain text element for VoiceOver: on macOS a label set by modifier stayed stale after the page changed.
-        Text(text).font(DS.workspace.pill).monospacedDigit().foregroundStyle(DS.token.textPrimary)
-            .padding(.horizontal, 10).frame(height: 22)
-            .background(Capsule().fill(DS.token.surfacePaper))
-            .overlay(Capsule().strokeBorder(DS.token.borderSubtle))
-            .allowsHitTesting(false)
-            .accessibilityRepresentation { Text(label).accessibilityIdentifier(identifier) }
-    }
-}
-
-/// Transient zoom capsule beside the page capsule. Pressing it returns to fit-page.
-/// `shown` fades the colours, not the view, so its place in the accessibility tree stays.
-struct DSZoomCapsule: View {
-    let text: String
-    var shown = true
-    var reset: () -> Void
-    var body: some View {
-        Button(action: reset) {
-            Text(text).font(DS.workspace.pill).monospacedDigit().foregroundStyle(shown ? DS.token.textPrimary : Color.clear)
-                .padding(.horizontal, 10).frame(height: 22)
-                .background(Capsule().fill(shown ? DS.token.surfacePaper : Color.clear))
-                .overlay(Capsule().strokeBorder(shown ? DS.token.borderSubtle : Color.clear)).contentShape(Capsule())
-        }.buttonStyle(.plain).allowsHitTesting(shown).mHitOutset()   // 22 pt capsule: 44 pt hit region on iPad
-            .accessibilityLabel("Fit page").accessibilityValue(text).accessibilityIdentifier("fitWidthButton")
-            .accessibilityHidden(!shown)
-    }
 }
 
 // MARK: - Popover parts

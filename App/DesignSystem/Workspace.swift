@@ -15,11 +15,12 @@ extension DS {
         static let rowTitle = ui(15, .medium, .body)
         static let body = ui(15, .regular, .body)
         static let date = ui(13, .regular, .subheadline)
-        static let pill = ui(11, .medium, .caption2)
 
         static func ui(_ size: CGFloat, _ weight: Font.Weight, _ style: Font.TextStyle) -> Font {
             Font.custom(MTextStyle.family, size: size, relativeTo: style).weight(weight)
         }
+        /// For an SF Symbol: a fixed size, because symbols are not text.
+        static func glyph(_ size: CGFloat, _ weight: Font.Weight = .regular) -> Font { .system(size: size, weight: weight) }
 
         // MARK: Metrics
         static let pagePadding = EdgeInsets(top: 28, leading: 40, bottom: 28, trailing: 40)
@@ -52,9 +53,9 @@ struct WSAsset: View {
     init(_ name: String, size: CGFloat? = nil) { self.name = name; self.size = size }
     var body: some View {
         if let size {
-            Image("Margin" + name).resizable().renderingMode(.template).scaledToFit().frame(width: size, height: size)
+            Image(decorative: "Margin" + name).resizable().renderingMode(.template).scaledToFit().frame(width: size, height: size)
         } else {
-            Image("Margin" + name).renderingMode(.template)
+            Image(decorative: "Margin" + name).renderingMode(.template)
         }
     }
 }
@@ -138,7 +139,7 @@ struct WSFolderGlyph: View {
         case "sum": WSAsset("Sigma", size: size)
         case "atom": WSAsset("Atom", size: size)
         case "leaf": WSAsset("Leaf", size: size)
-        default: Image(systemName: symbol).font(.system(size: size * 0.78, weight: .medium)).frame(width: size, height: size)
+        default: Image(systemName: symbol).font(DS.workspace.glyph(size * 0.78, .medium)).frame(width: size, height: size)
         }
     }
 }
@@ -151,7 +152,7 @@ struct MDocIcon: View {
     let pdf: Bool
     var size: CGFloat = 16
     var body: some View {
-        Image(pdf ? "DocPDF" : "DocNotebook").resizable().renderingMode(.template).frame(width: size, height: size)
+        Image(decorative: pdf ? "DocPDF" : "DocNotebook").resizable().renderingMode(.template).frame(width: size, height: size)
             .accessibilityHidden(true)
     }
 }
@@ -185,7 +186,7 @@ struct WSToolButton: View {
         Button(action: action) {
             Group {
                 if let iconAsset { Image(iconAsset) }
-                else { Image(systemName: symbol).font(.system(size: DS.workspace.toolGlyph, weight: .regular)) }
+                else { Image(systemName: symbol).font(DS.workspace.glyph(DS.workspace.toolGlyph)) }
             }
                 .symbolRenderingMode(.monochrome)
                 .foregroundStyle(selected ? DS.token.accentBlue : DS.token.textSecondary)
@@ -193,10 +194,7 @@ struct WSToolButton: View {
                 .offset(x: showsOptions ? -4 : 0)
                 .frame(width: width + DS.workspace.touchExtra, height: height + DS.workspace.touchExtra)
                 .overlay(alignment: .trailing) {
-                    if showsOptions {
-                        Image(systemName: "chevron.down").font(.system(size: 7, weight: .bold)).foregroundStyle(DS.token.accentBlue)
-                            .padding(.trailing, 7).accessibilityHidden(true)
-                    }
+                    if showsOptions { MOptionsArrow() }
                 }
         }
         .buttonStyle(WSToolStyle(selected: selected, selectionRing: selectionRing))
@@ -205,6 +203,14 @@ struct WSToolButton: View {
             Label { Text(label) } icon: { if let iconAsset { Image(iconAsset) } else { Image(systemName: symbol) } }
         }
         .mHitOutset()   // 36 pt workspace tool: 44 pt hit region on iPad
+    }
+}
+
+/// On the chosen tool's button: another tap opens its options.
+struct MOptionsArrow: View {
+    var body: some View {
+        Image(systemName: "chevron.down").font(DS.workspace.glyph(7, .bold)).foregroundStyle(DS.token.accentBlue)
+            .padding(.trailing, 7).allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
@@ -257,9 +263,10 @@ struct WSEmpty: View {
     let symbol: String
     let title: String
     let message: String
+    @ScaledMetric(relativeTo: .title) private var iconSize: CGFloat = 30
     var body: some View {
         VStack(spacing: 8) {
-            Image(systemName: symbol).font(.system(size: 30, weight: .light)).foregroundStyle(DS.token.textTertiary)
+            Image(systemName: symbol).font(DS.workspace.glyph(iconSize, .light)).foregroundStyle(DS.token.textTertiary)
                 .accessibilityHidden(true)
             Text(title).font(DS.workspace.cardTitle).foregroundStyle(DS.token.textPrimary).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
             Text(message).font(DS.workspace.date).foregroundStyle(DS.token.textSecondary).multilineTextAlignment(.center)
@@ -269,13 +276,26 @@ struct WSEmpty: View {
 }
 
 extension View {
-    /// The app's type, background and accent for a system List, Form or page in a sheet with a navigation bar.
-    func mSheetPage() -> some View {
+    /// A system List, Form or page in a sheet: the app's type, background and accent under the same header as `MSheet`.
+    /// The buttons sit where every other sheet has them: Cancel at the left, the one blue button at the right. Return
+    /// doesn't press the blue button here, because these pages have fields where Return ends the typing. Inside a
+    /// `NavigationStack` a pushed page calls it too, with "Back" as its `cancelTitle`.
+    func mSheetPage(_ title: String, cancelTitle: String = "Cancel", cancel: (() -> Void)? = nil,
+                    confirmTitle: String = "Done", confirmDisabled: Bool = false, confirm: (() -> Void)? = nil,
+                    cancelIdentifier: String = "", confirmIdentifier: String = "") -> some View {
         font(MTextStyle.body.font)
             .scrollContentBackground(.hidden).background(DS.token.surfaceWindow)
+            .contentMargins(.top, 4, for: .scrollContent)   // a form leaves room for a large title otherwise
+            .safeAreaInset(edge: .top, spacing: 0) {
+                MSheetHeader(title: title, cancelTitle: cancelTitle, cancel: cancel, confirmTitle: confirmTitle,
+                             confirmDisabled: confirmDisabled, confirm: confirm, cancelIdentifier: cancelIdentifier,
+                             confirmIdentifier: confirmIdentifier, confirmOnReturn: false)
+                    .padding(.top, 16).padding(.horizontal, 24).padding(.bottom, 10)
+                    .background(DS.token.surfaceWindow)
+            }
             .tint(DS.token.accentBlue)
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .navigationBar)
             #endif
     }
 }
@@ -287,6 +307,14 @@ struct MarginSwitchStyle: ToggleStyle {
             .toggleStyle(.switch)
             #if os(iOS)
             .tint(Color(uiColor: .systemGreen))
+            // The system's switch takes touches only on its own 28 pt. A 44 pt area behind it, at the row's end, takes
+            // the ones just above and below, and VoiceOver gets a frame of that height.
+            .mAccessibilityOutset()
+            .background(alignment: .trailing) {
+                Color.clear.frame(width: 64, height: 44).contentShape(Rectangle())
+                    .onTapGesture { withAnimation(DS.motion.quick) { configuration.isOn.toggle() } }
+                    .accessibilityHidden(true)
+            }
             #endif
     }
 }

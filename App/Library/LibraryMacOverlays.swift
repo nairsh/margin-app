@@ -43,7 +43,7 @@ extension LibraryView {
         }
     }
 
-    /// ⌘N and ⇧⌘N still work over an open one, which is not a sheet to the menu bar: what was chosen in it would be lost.
+    /// Never over an open one: what was chosen in it would be lost.
     func present(_ next: LibraryOverlay) {
         if overlay == nil { overlay = next }
     }
@@ -94,6 +94,24 @@ struct MacFolderScreen: View {
     }
 
     var body: some View {
+        GeometryReader { proxy in
+            // A low window takes the gap above the picture, not the colours at the bottom.
+            let artTop = min(DS.metric.folderScreenArtTop, max(DS.space.md, proxy.size.height - DS.metric.folderScreenRest))
+            screen(artTop: artTop).frame(width: proxy.size.width, height: proxy.size.height)
+        }
+        // Esc also closes it while the focus is elsewhere.
+        .background { Button("Cancel") { close() }.keyboardShortcut(.cancelAction).hidden() }
+        .onAppear {
+            guard !ready else { return }
+            ready = true
+            if let editing { name = editing.name; color = editing.color ?? color; symbol = editing.symbol }
+            if startOnIcons { tab = 1 }
+            // Once it is in the window: before that the page behind keeps the keyboard.
+            DispatchQueue.main.async { nameFocused = true }
+        }
+    }
+
+    private func screen(artTop: CGFloat) -> some View {
         ZStack {
             Rectangle().fill(.regularMaterial).ignoresSafeArea()
             VStack(spacing: 0) {
@@ -105,7 +123,7 @@ struct MacFolderScreen: View {
                     DSCircleButton(symbol: "checkmark", label: "Done", filled: true, tint: DS.accent.confirmFolder, action: commit)
                         .accessibilityIdentifier("createFolderButton")
                 }.padding(.horizontal, DS.metric.contentInset).padding(.top, DS.metric.titlebarSafe)
-                DSFolderArt(color: color.swiftUIColor, symbol: symbol, size: DS.metric.folderScreenArt).padding(.top, DS.metric.folderScreenArtTop)
+                DSFolderArt(color: color.swiftUIColor, symbol: symbol, size: DS.metric.folderScreenArt).padding(.top, artTop)
                 TextField("Untitled", text: $name).textFieldStyle(.plain).multilineTextAlignment(.center).mText(.macBody)
                     .focused($nameFocused).onSubmit(commit)
                     .frame(maxWidth: DS.metric.folderScreenField.width, minHeight: DS.metric.folderScreenField.height)
@@ -150,14 +168,6 @@ struct MacFolderScreen: View {
                 Spacer(minLength: 0)
             }.foregroundStyle(DS.token.textPrimary)
         }
-        .onAppear {
-            guard !ready else { return }
-            ready = true
-            if let editing { name = editing.name; color = editing.color ?? color; symbol = editing.symbol }
-            if startOnIcons { tab = 1 }
-            nameFocused = true
-        }
-        .onExitCommand(perform: close)
     }
 
     private func commit() {

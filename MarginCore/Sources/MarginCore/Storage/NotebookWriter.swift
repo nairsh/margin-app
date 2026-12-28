@@ -112,13 +112,25 @@ final class NotebookWriter: @unchecked Sendable {
         baseLock.withLock { if onDisk[c.pageID] == nil { onDisk[c.pageID] = c } }
     }
 
-    /// From `trimCache`: drops the baseline now, and the page's memo and history state at the next write.
+    /// From `trimCache`: drops the baseline now, and the page's memo and history state too, or, while a save runs, at the next write.
     func forget(_ ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
         baseLock.withLock {
             for id in ids { onDisk[id] = nil }
             forgotten.formUnion(ids)
         }
+        // A notebook that was just left isn't written again. Never waits: this is the main thread.
+        guard lock.try() else { return }
+        defer { lock.unlock() }
+        dropForgotten()
+    }
+
+    /// For tests.
+    var loadedHistories: Int { lock.withLock { histories.count } }
+
+    /// Call under the lock.
+    private func dropForgotten() {
+        for id in baseLock.withLock({ () -> Set<UUID> in defer { forgotten = [] }; return forgotten }) { histories[id] = nil }
     }
 
     func diskBaseline(_ id: UUID) -> PageContent? { baseLock.withLock { onDisk[id] } }
@@ -149,7 +161,7 @@ final class NotebookWriter: @unchecked Sendable {
         try lock.withLock {
             guard !deleted else { throw StorageError.notebookDeleted(s.notebook.id) }
             guard s.generation >= latest else { return .stale }
-            for id in baseLock.withLock({ () -> Set<UUID> in defer { forgotten = [] }; return forgotten }) { histories[id] = nil }
+            dropForgotten()
             defer { for h in histories.values { h.endOperation() } }
 
             // Steps 2-4: classify captures and write one pack per page that needs one.

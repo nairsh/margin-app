@@ -8,10 +8,16 @@ struct ToggleListPopover<Item: RawRepresentable & Hashable & Identifiable>: View
     let order: [Item]
     let enabled: Set<Item>
     let name: (Item) -> String
+    /// A few words under the name: when the item isn't there although it is on.
+    var note: (Item) -> String? = { _ in nil }
     /// The popover's identifier, and what its switches' identifiers start with.
     let identifier: String
     let itemIdentifier: String
+    /// Back to how it came; nil while nothing was changed.
+    let reset: (() -> Void)?
     let save: (_ order: [Item], _ enabled: Set<Item>) -> Void
+
+    @Environment(\.mPhoneLayout) private var phoneLayout
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -26,7 +32,10 @@ struct ToggleListPopover<Item: RawRepresentable & Hashable & Identifiable>: View
                     Toggle(isOn: Binding(get: { enabled.contains(item) }, set: { on in
                         save(order, on ? enabled.union([item]) : enabled.subtracting([item]))
                     })) {
-                        Text(name(item)).mText(.body).foregroundStyle(enabled.contains(item) ? DS.token.textPrimary : DS.token.textSecondary)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(name(item)).mText(.body).foregroundStyle(enabled.contains(item) ? DS.token.textPrimary : DS.token.textSecondary)
+                            if let note = note(item) { Text(note).mText(.caption).foregroundStyle(DS.token.textSecondary) }
+                        }
                     }
                     .tint(.green)   // Figma: the system switch green
                     .accessibilityIdentifier("\(itemIdentifier)_\(item.rawValue)")
@@ -43,9 +52,13 @@ struct ToggleListPopover<Item: RawRepresentable & Hashable & Identifiable>: View
                 .accessibilityAction(named: "Move Up") { move(item, toGap: index - 1) }
                 .accessibilityAction(named: "Move Down") { move(item, toGap: index + 2) }
             }
+            Button("Reset to Default") { reset?() }.buttonStyle(.mPlain).disabled(reset == nil)
+                .accessibilityIdentifier("\(identifier)Reset")
+                .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .overlay(alignment: .top) { DS.token.borderSeparator.frame(height: 1) }
         }
         .padding(.bottom, 8)
-        .frame(width: MPlatformMetrics.current.isMac ? 280 : 320)
+        .frame(width: MPlatformMetrics.current.isMac || phoneLayout ? 280 : 320)
         .accessibilityElement(children: .contain).accessibilityIdentifier(identifier)
         .presentationBackground(DS.token.surfaceRaised)
         .presentationCompactAdaptation(.popover)
