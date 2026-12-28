@@ -17,6 +17,31 @@ import Testing
     #expect(NewDocumentPaperSize.allCases.map(\.title) == ["A4", "Letter", "A5", "Slide 16:9"])
 }
 
+@Test func paperColourIsChosenKeptAndRemembered() throws {
+    var options = NewDocumentOptions()
+    #expect(options.paper.colour == .white)
+    options.paper.select(.dark)
+    #expect(options.paper.lineColor == PaperColour.dark.line)
+    options.select(.lined)
+    #expect(options.paper.colour == .dark, "another template keeps the colour")
+    let stored = try JSONDecoder().decode(NewDocumentOptions.self, from: JSONEncoder().encode(options))
+    #expect(stored.paper.colour == .dark)
+    options.paper.backgroundColor = ColorRGBA(r: 1, g: 2, b: 3)
+    #expect(options.paper.colour == nil)
+}
+
+@Test func blackInkIsWrittenLightOnDarkPaper() {
+    var dark = PaperStyle(pattern: .lined)
+    dark.select(.dark)
+    let page = PageInfo(size: .a4, paper: dark)
+    #expect(page.hasDarkPaper)
+    #expect(!page.ink(.black).vanishes(onDark: true))
+    #expect(page.ink(ColorRGBA(r: 0, g: 0, b: 0, a: 90)).a == 90)
+    let red = ColorRGBA(r: 200, g: 30, b: 30)
+    #expect(page.ink(red) == red)
+    #expect(PageInfo(size: .a4, paper: PaperStyle(pattern: .lined)).ink(.black) == .black)
+}
+
 @Test func sizeAndOrientationDecideThePage() {
     var options = NewDocumentOptions()
     options.select(size: .letter)
@@ -197,6 +222,7 @@ private func emptyMemory() -> (memory: NewDocumentMemory, defaults: UserDefaults
 @Test func newDocumentCommandsAreInTheNewMenu() {
     #expect(CommandMenus.new.flatMap { $0 }.contains(.newDocument))
     #expect(CommandMenus.new.flatMap { $0 }.contains(.newNotebook))
-    #expect(CommandMenus.new.flatMap { $0 }.contains(.quickNote), "for people who can't double-click +")
+    #expect(!CommandMenus.new.flatMap { $0 }.contains(.quickNote), "two choices: at once, or with options")
+    #expect(CommandCatalog.standard[.quickNote] != nil, "it stays in the menu bar")
     #expect(CommandMenus.new.first?.first == .newNotebook, "the one-tap Notebook stays the first item")
 }

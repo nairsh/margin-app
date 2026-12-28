@@ -67,6 +67,27 @@ final class ToolPopoverUITests: XCTestCase {
         XCTAssertTrue(wait("exists == false", popup))
     }
 
+    /// With a tool's options open, one tap on another tool selects that one and closes them.
+    func testOneTapSwitchesToolsWhileOptionsAreOpen() {
+        let app = launch()
+        app.buttons["toolPen"].tap()
+        let popup = app.element("penPopover")
+        if !popup.appears(timeout: 2) { app.buttons["toolPen"].tap() }   // the pen was not in use yet
+        XCTAssertTrue(popup.appears(timeout: 5))
+        retapTool("toolEraser", app)
+        XCTAssertTrue(wait("isSelected == true", app.buttons["toolEraser"]))
+        XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
+        shot("eraser after one tap", app)
+        let partial = app.buttons["eraserMode_partial"]
+        XCTAssertFalse(partial.exists, "one tap selects the tool, and doesn't open its options")
+        // The eraser's own options still open and close on its button.
+        app.buttons["toolEraser"].tap()
+        XCTAssertTrue(partial.appears(timeout: 5))
+        retapTool("toolEraser", app)
+        XCTAssertTrue(partial.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["toolEraser"].isSelected)
+    }
+
     /// THE-100: what the Pencil's double-tap and squeeze do, for each choice in the iPad's Settings.
     func testPencilGesturesSwitchToolsAndOpenTheirOptions() {
         func pencil(_ action: String) {
@@ -115,7 +136,9 @@ final class ToolPopoverUITests: XCTestCase {
         app.buttons["toolPen"].tap()
         let popup = app.descendants(matching: .any)["penPopover"]
         XCTAssertTrue(popup.appears(timeout: 5))
+        waitStill(popup)   // a tap while it opens misses the switch
         tapSwitch("penScribbleErases", app)
+        XCTAssertTrue(wait("value == '1'", app.switches["penScribbleErases"]))
         shot("pen options with scribble to erase", app)
         closePopover(app)
         XCTAssertTrue(wait("exists == false", popup))
@@ -152,6 +175,26 @@ final class ToolPopoverUITests: XCTestCase {
         app.buttons["undoButton"].tap()
     }
 
+    /// A highlight stays as it was drawn; holding still at the end straightens it, and Undo first brings the drawn one back.
+    func testHoldingStraightensTheHighlight() {
+        let app = launch()
+        app.buttons["toolHighlighter"].tap()
+        let canvas = app.pageCanvas
+        func highlight(hold: TimeInterval) {
+            canvas.point(0.25, 0.55).press(forDuration: 0.05, thenDragTo: canvas.point(0.6, 0.35), withVelocity: .slow, thenHoldForDuration: hold)
+        }
+        highlight(hold: 0)
+        XCTAssertTrue(wait("value BEGINSWITH '5 elements'", canvas), "\(canvas.value ?? "")")
+        highlight(hold: 1)
+        XCTAssertTrue(wait("value BEGINSWITH '6 elements'", canvas), "\(canvas.value ?? "")")
+        shot("highlight straightened by holding", app)
+        let straight = canvas.value as? String ?? ""
+        app.buttons["undoButton"].tap()
+        XCTAssertTrue(wait("value BEGINSWITH '6 elements' AND value != %@", canvas, straight), "the first Undo only takes the straightening back")
+        app.buttons["undoButton"].tap()
+        XCTAssertTrue(wait("value BEGINSWITH '5 elements'", canvas))
+    }
+
     /// THE-101: a highlight drawn a little askew over a line of the PDF becomes a flat one as high as the line; with the
     /// switch off it stays as drawn (18 pt wide).
     func testHighlightFollowsTheTextLine() {
@@ -160,14 +203,8 @@ final class ToolPopoverUITests: XCTestCase {
         tapHome(app)
         app.buttons["newButton"].tap()
         app.buttons["importPDFFixture"].tap()
-        let show = app.buttons["importShowInLibrary"]
-        XCTAssertTrue(show.appears(timeout: 15))
-        show.tap()
-        let notebook = app.buttons["notebookTile_Orchard"]
-        XCTAssertTrue(notebook.appears(timeout: 15))
-        notebook.tap()
         let canvas = app.otherElements["pageCanvas"].firstMatch
-        XCTAssertTrue(canvas.appears(timeout: 10))
+        XCTAssertTrue(canvas.appears(timeout: 20))
         app.buttons["toolHighlighter"].tap()
         // "Margin reference page 1": 28 pt type, its baseline 92 pt from the top of a 612 x 792 pt page.
         func highlight() {
@@ -256,7 +293,7 @@ final class ToolPopoverUITests: XCTestCase {
     /// At accessibility text sizes the title stays on one line, and it and the choice (a menu there) stay inside the pop-up.
     func testPopupsFitAtAccessibilityTextSize() {
         let app = launchApp(Seed.demoNoPages + ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"], canvasTimeout: 10)
-        for (tool, title, choice) in [("toolPen", "Pen", "penType_fountain"), ("toolHighlighter", "Highlighter", "highlighterMode_straight"),
+        for (tool, title, choice) in [("toolPen", "Pen", "penType_fountain"), ("toolHighlighter", "Highlighter", "highlighterMode_freehand"),
                                       ("toolEraser", "Eraser", "eraserMode_stroke"), ("toolLasso", "Lasso", "lassoFreehand")] {
             let button = app.buttons[tool]
             if !button.isSelected { button.tap() }

@@ -117,7 +117,6 @@ struct SettingsPage: View {
     @State private var storageUsed: String?
     @AppStorage(Prefs.theme) private var theme
     @AppStorage(Prefs.pageDirection) private var pageDirection
-    @AppStorage(Prefs.quickNewNotebook) private var quickNewNotebook
     #if os(iOS)
     @State private var drawWithFinger = EditorState.storedDrawWithFinger
     @AppStorage(Prefs.startScreen) private var startScreen
@@ -157,9 +156,8 @@ struct SettingsPage: View {
 
     @ViewBuilder private var general: some View {
         #if os(iOS)
-        MSettingsGroup(title: "New notebooks", footer: "New Notebook then opens a page straight away, with your last settings. Touch and hold it for every option.") {
+        MSettingsGroup(title: "New notebooks", footer: "New Notebook opens a page straight away on this paper. New Notebook with Options… asks first.") {
             defaultPaper
-            switchRow("Skip the options", "quickNewNotebookSwitch", $quickNewNotebook)
         }
         MSettingsGroup(title: "Library") {
             MMenu {
@@ -174,10 +172,6 @@ struct SettingsPage: View {
             switchRow("Show item counts in sidebar", "settingsItemCounts", $showItemCounts)
             switchRow("Open documents in a new tab", "settingsNewTab", $opensInNewTab)
         }
-        #else
-        MSettingsGroup(title: "New notebooks", footer: "New Notebook then opens a page straight away, with your last settings. Hold the button for every option.") {
-            switchRow("Skip the options", "quickNewNotebookSwitch", $quickNewNotebook)
-        }
         #endif
     }
 
@@ -191,6 +185,15 @@ struct SettingsPage: View {
                     MMenuChoice(title: NewDocumentOptions.name(of: pattern), chosen: pattern == options.paper.pattern) {
                         var next = options
                         next.select(pattern)
+                        memory.save(next)
+                    }
+                }
+            }
+            MSubmenu("Color") {
+                ForEach(PaperColour.allCases, id: \.self) { colour in
+                    MMenuChoice(title: colour.title, chosen: colour == options.paper.colour) {
+                        var next = options
+                        next.paper.select(colour)
                         memory.save(next)
                     }
                 }

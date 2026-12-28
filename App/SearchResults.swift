@@ -56,8 +56,9 @@ final class NotebookMatches {
             error = nil
             guard matches != hits else { return false }
             hits = matches
-            selected = 0
-            if let first = hits.first { editor.showSearchHit(first) } else { editor.searchHit = nil }
+            // Opened from a result of the library's search: from that page on.
+            selected = editor.find.takeStartPage().flatMap { page in hits.firstIndex { $0.pageID == page } } ?? 0
+            if hits.indices.contains(selected) { editor.showSearchHit(hits[selected]) } else { editor.searchHit = nil }
             return true
         } catch is CancellationError {} catch { self.error = "Search isn't working right now. Try again." }
         return false
@@ -102,7 +103,7 @@ struct NotebookSearch: View {
             if let error = matches.error { Text(error).mText(.caption).foregroundStyle(DS.token.accentRed) }
             if editor.find.query.count > 1024 { Text("Use a shorter search (up to 1,024 characters).").mText(.caption) }
         }.padding(10).background(.bar)
-            .onAppear { focused = true }
+            .onAppear { focused = editor.findTakesFocus }
             // ⌘F again while open: take focus back.
             .onChange(of: editor.findFocusRequest) { _, _ in focused = true }
             // Its highlight goes with it (resize to the find bar, tab switch, close).

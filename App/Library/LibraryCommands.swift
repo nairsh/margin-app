@@ -70,8 +70,6 @@ extension LibraryView {
             #endif
         }
         h.add(.export) { sheet = .export(notebook) }
-        // Export prepares a file and presents the system share sheet, as in the editor.
-        h.add(.share) { sheet = .export(notebook) }
         h.add(.saveCopy) { sheet = .saveCopy(id) }
         h.add(.pageTemplate) { sheet = .template(id) }
         h.add(.flashcards) { sheet = .flashcards(notebook) }
@@ -81,6 +79,10 @@ extension LibraryView {
         h.add(.openInSplit, enabled: session.split?.contains(id) != true) { session.openInSplit(id) }
         h.add(.showInFolder) { select(session.library.primaryFolder(in: notebook.folderIDs).map { LibraryRoute.folder($0.id) } ?? .home) }
         h.add(.moveToRecentlyDeleted) { session.moveToRecentlyDeleted([id]) }
+        // The groups of the card's menu.
+        let commands = h
+        h.addSubmenu(.shareGroup) { CommandMenuContent(layout: CommandMenus.share, handlers: commands) }
+        h.addSubmenu(.moreGroup) { CommandMenuContent(layout: CommandMenus.documentCardMore, handlers: commands) }
         return h
     }
 
@@ -118,14 +120,14 @@ extension LibraryView {
 
     /// A tag's context menu, on its sidebar row.
     @ViewBuilder func tagMenu(_ tag: Tag) -> some View {
-        Button("Rename", systemImage: "pencil") { name = tag.name; prompt = .tag(tag.id) }
-        Button("Delete Tag…", systemImage: "trash", role: .destructive) { deletion = .tag(tag) }
+        Button("Rename", systemImage: "pencil") { name = tag.name; prompt = .tag(tag.id) }.contextMenuIcon()
+        Button("Delete Tag…", systemImage: "trash", role: .destructive) { deletion = .tag(tag) }.contextMenuIcon(destructive: true)
     }
 
     /// A smart folder's context menu, on its sidebar row.
     @ViewBuilder func smartFolderMenu(_ folder: SmartFolder) -> some View {
-        Button("Edit Smart Folder…", systemImage: "pencil") { sheet = .smartFolder(folder) }
-        Button("Delete Smart Folder…", systemImage: "trash", role: .destructive) { deletion = .smartFolder(folder) }
+        Button("Edit Smart Folder…", systemImage: "pencil") { sheet = .smartFolder(folder) }.contextMenuIcon()
+        Button("Delete Smart Folder…", systemImage: "trash", role: .destructive) { deletion = .smartFolder(folder) }.contextMenuIcon(destructive: true)
     }
 
     private func askAI(about notebook: NotebookSummary) {

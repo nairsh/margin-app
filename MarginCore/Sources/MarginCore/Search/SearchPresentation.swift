@@ -48,6 +48,29 @@ public enum SearchGrouping {
                 scoped.filter { $0.source != .title && $0.source != .bookmark })
     }
 
+    /// The matches inside one document, in page order.
+    public struct DocumentMatches: Equatable, Sendable {
+        public let notebookID: UUID
+        public let hits: [SearchHit]
+    }
+
+    /// `matches` by document, the one with the best match first. Similar words come apart from the exact matches, so a
+    /// guess never sits between them. `page`: a page's number.
+    public static func byDocument(_ matches: [SearchHit], page: (UUID) -> Int?) -> (exact: [DocumentMatches], similar: [DocumentMatches]) {
+        func grouped(_ hits: [SearchHit]) -> [DocumentMatches] {
+            var order: [UUID] = [], found: [UUID: [SearchHit]] = [:]
+            for hit in hits {
+                if found[hit.notebookID] == nil { order.append(hit.notebookID) }
+                found[hit.notebookID, default: []].append(hit)
+            }
+            return order.map { id in
+                let numbered = (found[id] ?? []).enumerated().map { (rank: $0.offset, page: $0.element.pageID.flatMap(page) ?? 0, hit: $0.element) }
+                return DocumentMatches(notebookID: id, hits: numbered.sorted { ($0.page, $0.rank) < ($1.page, $1.rank) }.map(\.hit))
+            }
+        }
+        return (grouped(matches.filter { !$0.isSimilar }), grouped(matches.filter(\.isSimilar)))
+    }
+
     /// The R4 header line: "2 documents · 4 matches inside documents".
     public static func countText(documents: Int, matches: Int) -> String {
         let docs = documents == 1 ? "1 document" : "\(documents) documents"

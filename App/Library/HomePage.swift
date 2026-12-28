@@ -201,30 +201,31 @@ extension LibraryView {
         return [.folders, .recent] + shown.filter { $0 != .folders && $0 != .recent }
     }
 
-    /// B4/B4b. Keep the primary list first and put actions that don't fit beside the title in its menu.
+    /// B4/B4b. Keep the primary list first. The actions keep buttons of their own: in the type filter's menu nobody found them.
     private var accessibleHomePage: some View {
         let docs = homeNotebooks.filter(filteredByKind)
         let largest = typeMetrics.category >= .accessibility4
         return VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 8) {
-                Text("Home")
-                    .font(.custom(MTextStyle.family, fixedSize: largest ? 60 : 52).bold())
-                    .tracking(-0.5).foregroundStyle(DS.token.textPrimary)
-                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                    .accessibilityAddTraits(.isHeader).accessibilityIdentifier("homeTitle")
-                Spacer(minLength: 0)
-                MPopUpButton(title: filter == "all" ? "All" : MTypeFilterPopUp.title(for: filter), isFiltered: filter != "all") {
-                    MTypeFilterPopUp.choices($filter)
-                    Divider()
-                    librarySortMenuItems(sort: $sort, newestFirst: $newestFirst)
-                    Divider()
-                    Button("Customize Home") { customizingHome = true }
-                    if !session.library.notebooks.isEmpty { Button("Select") { selecting = true } }
+            // Beside the sidebar an upright iPad has no room for the title and every control in one row.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    accessibleHomeTitle(largest: largest)
+                    Spacer(minLength: 0)
+                    accessibleHomeFilter
+                    if !selecting { accessibleHomeActions; accessibleHomeNew }
                 }
-                .accessibilityLabel("Type filter").accessibilityValue(MTypeFilterPopUp.title(for: filter))
-                .accessibilityIdentifier("libraryFilterButton")
-                .popover(isPresented: $customizingHome, arrowEdge: .top) { customizeHome }
-                if !selecting { NewButton(iconOnly: true, press: pressNew).accessibilityIdentifier("homeNewButton") }
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        accessibleHomeTitle(largest: largest)
+                        Spacer(minLength: 0)
+                        if !selecting { accessibleHomeNew }
+                    }
+                    HStack(spacing: 8) {
+                        accessibleHomeFilter
+                        Spacer(minLength: 0)
+                        if !selecting { accessibleHomeActions }
+                    }
+                }
             }
             .frame(minHeight: largest ? 71 : 61)
             if selecting { selectionControls() }
@@ -245,6 +246,42 @@ extension LibraryView {
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { homeWidth = $0 }
+    }
+
+    private func accessibleHomeTitle(largest: Bool) -> some View {
+        Text("Home")
+            .font(.custom(MTextStyle.family, fixedSize: largest ? 60 : 52).bold())
+            .tracking(-0.5).foregroundStyle(DS.token.textPrimary)
+            .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+            .accessibilityAddTraits(.isHeader).accessibilityIdentifier("homeTitle")
+    }
+
+    private var accessibleHomeFilter: some View {
+        MPopUpButton(title: filter == "all" ? "All" : MTypeFilterPopUp.title(for: filter), isFiltered: filter != "all") {
+            MTypeFilterPopUp.choices($filter)
+        }
+        .accessibilityLabel("Type filter").accessibilityValue(MTypeFilterPopUp.title(for: filter))
+        .accessibilityIdentifier("libraryFilterButton")
+    }
+
+    /// Select, Sort and Customize. Like a bar's buttons they keep their size; a long press shows each with its name large.
+    @ViewBuilder private var accessibleHomeActions: some View {
+        if !session.library.notebooks.isEmpty { selectToolButton() }
+        MMenu {
+            librarySortMenuItems(sort: $sort, newestFirst: $newestFirst)
+        } label: {
+            Image(systemName: "arrow.up.arrow.down")
+        }
+        .buttonStyle(MToolButtonStyle())
+        .accessibilityShowsLargeContentViewer { Label("Sort", systemImage: "arrow.up.arrow.down") }
+        .accessibilityLabel("Sort").accessibilityIdentifier("sortButton")
+        MToolButton(symbol: "slider.horizontal.3", label: "Customize Home") { customizingHome = true }
+            .accessibilityIdentifier("customizeHomeButton")
+            .popover(isPresented: $customizingHome, arrowEdge: .top) { customizeHome }
+    }
+
+    private var accessibleHomeNew: some View {
+        NewButton(iconOnly: true, press: pressNew).accessibilityIdentifier("homeNewButton")
     }
 
     private func accessibleHomeDocuments(_ docs: [NotebookSummary]) -> some View {

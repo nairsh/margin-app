@@ -194,6 +194,8 @@ struct MSegmented<ID: Hashable>: View {
     /// Equal-width segments across the offered width (sidebars, panels). By default the control hugs its labels.
     var fillsWidth = false
     var compactTrack = false
+    /// What the pop-up at accessibility sizes says while no item is chosen.
+    var noneTitle = ""
     @Environment(\.mMetrics) private var metrics
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -244,7 +246,7 @@ struct MSegmented<ID: Hashable>: View {
         } label: {
             HStack(spacing: 6) {
                 if let symbol = selectedItem?.symbol { Image(systemName: symbol) }
-                Text(selectedItem?.title ?? "").mText(mac ? .macBodyEmphasised : .calloutMedium)
+                Text(selectedItem?.title ?? noneTitle).mText(mac ? .macBodyEmphasised : .calloutMedium)
                     .foregroundStyle(DS.token.textPrimary)
                 Image(systemName: "chevron.down").font(.system(size: mac ? 9 : 10, weight: .semibold))
                     .foregroundStyle(DS.token.textSecondary)
@@ -256,7 +258,7 @@ struct MSegmented<ID: Hashable>: View {
         }
         .buttonStyle(.plain)
         .fixedSize()
-        .accessibilityLabel(selectedItem?.title ?? "")
+        .accessibilityLabel(selectedItem?.title ?? noneTitle)
         .accessibilityIdentifier(selectedItem?.identifier ?? selectedItem?.title ?? "segmentedMenu")
     }
 }

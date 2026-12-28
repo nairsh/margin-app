@@ -108,8 +108,12 @@ struct AddPagePopover: View {
 struct GoToPagePopover: View {
     let editor: EditorState
     let currentPage: Int
+    let toggleBookmark: () -> Void
     let showBookmarks: () -> Void
     @State private var pageText = ""
+    /// Go was pressed with something that isn't a page here.
+    @State private var isInvalid = false
+    @FocusState private var fieldFocused: Bool
     /// The table of contents' rows that lead to a page, with its number.
     @State private var outline: [(entry: PageOutlineEntry, number: Int)] = []
 
@@ -126,7 +130,13 @@ struct GoToPagePopover: View {
     var body: some View {
         PopoverDismissing { run in
             VStack(alignment: .leading, spacing: 10) {
-                field { if let validPage { run { jump(to: validPage) } } }
+                field {
+                    if let validPage { run { jump(to: validPage) } } else {
+                        isInvalid = true
+                        AccessibilityNotification.Announcement(invalidText).post()
+                        DispatchQueue.main.async { fieldFocused = true }   // Return takes the focus away
+                    }
+                }
                 if pages.count > 1 {
                     PageScrubber(page: candidate, count: pages.count) { number in
                         pageText = String(number)
@@ -148,11 +158,23 @@ struct GoToPagePopover: View {
                     .scrollBounceBehavior(.basedOnSize)
                 }
                 let count = pages.count { $0.bookmark != nil }
-                Button { run(showBookmarks) } label: {
-                    row("Bookmarks (\(count))", trailing: "›")
+                let bookmarked = pages.indices.contains(currentPage - 1) && pages[currentPage - 1].bookmark != nil
+                Button(action: toggleBookmark) {
+                    row(bookmarked ? "Remove Bookmark from Page \(currentPage)" : "Bookmark Page \(currentPage)", symbol: bookmarked ? "bookmark.fill" : "bookmark")
                 }
                 .buttonStyle(.plain)
-                .accessibilityIdentifier("goToPageBookmarks")
+                .accessibilityIdentifier("goToPageToggleBookmark")
+                if count > 0 {
+                    Button { run(showBookmarks) } label: {
+                        row("Bookmarks (\(count))", trailing: "›")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("goToPageBookmarks")
+                } else {
+                    Text("No bookmarks yet").mText(.callout).foregroundStyle(DS.token.textSecondary)
+                        .padding(.horizontal, 10).frame(height: 28)
+                        .accessibilityIdentifier("goToPageNoBookmarks")
+                }
             }
             .padding(.horizontal, 12)
             .padding(.top, 14)
@@ -166,37 +188,46 @@ struct GoToPagePopover: View {
         }
     }
 
+    private var invalidText: String { pages.count > 1 ? "Enter a page from 1 to \(pages.count)." : "This document has one page." }
+
     private func field(submit: @escaping () -> Void) -> some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 5) {
-                Text("Go to page…").accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Go to page").mText(.sectionLabel).foregroundStyle(DS.token.textSecondary).accessibilityHidden(true)
+            HStack(spacing: 8) {
                 TextField("Go to page", text: $pageText)
                     .textFieldStyle(.plain)
                     .keyboardType(.numbersAndPunctuation)
                     .submitLabel(.go)
+                    .focused($fieldFocused)
                     .onSubmit(submit)
                     .accessibilityIdentifier("goToPageField")
-                if validPage != nil, validPage != currentPage {
-                    Button(action: submit) {
-                        Image(systemName: "arrow.right").foregroundStyle(DS.token.accentBlue)
+                    // The number there is the page on screen: typing replaces it. After the tap has placed the cursor.
+                    .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { note in
+                        guard let field = note.object as? UITextField, field.text == pageText else { return }
+                        DispatchQueue.main.async { field.selectAll(nil) }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Go")
+                    .onChange(of: pageText) { isInvalid = false }
+                    .mText(.body)
+                    .foregroundStyle(DS.token.textPrimary)
+                    .padding(.horizontal, 12)
+                    .frame(height: 44)
+                    .background(DS.token.surfaceWindow, in: RoundedRectangle(cornerRadius: DS.radius.button))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: DS.radius.button)
+                            .strokeBorder(isInvalid ? DS.token.accentRed : DS.token.accentBlue, lineWidth: 2)
+                            .allowsHitTesting(false)
+                    }
+                Text("of \(pages.count)").mText(.callout).foregroundStyle(DS.token.textSecondary)
+                    .fixedSize()
+                    .accessibilityIdentifier("goToPageCount")
+                Button("Go", action: submit).buttonStyle(.mPrimary).fixedSize()
                     .accessibilityIdentifier("goToPageSubmit")
-                }
             }
-            .mText(.body)
-            .foregroundStyle(DS.token.textPrimary)
-            .padding(.horizontal, 12)
-            .frame(height: 44)
-            .background(DS.token.surfaceWindow, in: RoundedRectangle(cornerRadius: DS.radius.button))
-            .overlay {
-                RoundedRectangle(cornerRadius: DS.radius.button).strokeBorder(DS.token.accentBlue, lineWidth: 2)
-                    .allowsHitTesting(false)
+            if isInvalid {
+                Text(invalidText).mText(.footnote).foregroundStyle(DS.token.accentRed)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("goToPageError")
             }
-            Text("of \(pages.count)").mText(.callout).foregroundStyle(DS.token.textSecondary)
-                .fixedSize()
-                .accessibilityIdentifier("goToPageCount")
         }
     }
 
@@ -211,12 +242,13 @@ struct GoToPagePopover: View {
         .accessibilityIdentifier("goToPageOutline_\(entry.title)")
     }
 
-    private func row(_ title: String, trailing: String, indent: CGFloat = 0, selected: Bool = false) -> some View {
+    private func row(_ title: String, trailing: String = "", symbol: String? = nil, indent: CGFloat = 0, selected: Bool = false) -> some View {
         HStack(spacing: 8) {
             Text(title).mText(selected ? .bodyMedium : .body).foregroundStyle(DS.token.textPrimary)
                 .lineLimit(1).padding(.leading, indent)
             Spacer(minLength: 0)
-            Text(trailing).mText(.callout).foregroundStyle(DS.token.textSecondary)
+            if let symbol { Image(systemName: symbol).mText(.callout).foregroundStyle(DS.token.accentBlue).accessibilityHidden(true) }
+            else { Text(trailing).mText(.callout).foregroundStyle(DS.token.textSecondary) }
         }
         .padding(.horizontal, 10)
         .frame(height: 40)
@@ -252,7 +284,10 @@ private struct PageScrubber: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(DS.token.controlActive).frame(height: 6)
                 Capsule().fill(DS.token.accentBlue).frame(width: x, height: 6)
-                Image("GoToPageThumb").position(x: x, y: proxy.size.height / 2 + 1)
+                Circle().fill(DS.token.textOnAccent).frame(width: 20, height: 20)
+                    .overlay(Circle().strokeBorder(DS.token.borderSeparator, lineWidth: 1))
+                    .dsShadow(DS.shadow.paper)
+                    .position(x: x, y: proxy.size.height / 2)
             }
             .mHitOutset()
             .gesture(DragGesture(minimumDistance: 0)

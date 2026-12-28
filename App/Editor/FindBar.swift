@@ -17,7 +17,7 @@ struct FindBar: View {
     var body: some View {
         HStack(spacing: 10) {
             MSearchField(text: $editor.find.query, prompt: "Find in document", identifier: "findField",
-                         autofocus: true, onSubmit: { step(1) },
+                         autofocus: editor.findTakesFocus, onSubmit: { step(1) },
                          count: countLabel, countIdentifier: "findCount", focusRequest: editor.findFocusRequest,
                          inlineFind: true)
                 .frame(maxWidth: .infinity)

@@ -7,5 +7,3 @@ xcuserdata/
 .claude/worktrees/
 *.xcresult
 __pycache__/
-# App recordings and screenshots downloaded from CI
-/captures/

@@ -85,13 +85,11 @@ struct DocumentTemplateSheet: View {
 struct PaperColourSwatches: View {
     @Environment(\.mStroke) private var stroke
     @Binding var paper: PaperStyle
-    private let colors: [ColorRGBA] = [.white, .init(r: 255, g: 249, b: 225), .init(r: 35, g: 39, b: 47)]
     var body: some View {
         HStack(spacing: DS.space.xs) {
-            ForEach(Array(colors.enumerated()), id: \.offset) { index, color in
-                DSColourSwatch(color: color.swiftUIColor, label: ["White paper", "Cream paper", "Dark paper"][index], selected: paper.backgroundColor == color) {
-                    paper.backgroundColor = color
-                    paper.lineColor = index == 2 ? .init(r: 100, g: 110, b: 125) : .ruleBlue
+            ForEach(Array(PaperColour.allCases.enumerated()), id: \.offset) { index, colour in
+                DSColourSwatch(color: colour.background.swiftUIColor, label: "\(colour.title) paper", selected: paper.colour == colour) {
+                    paper.select(colour)
                 }.overlay(Circle().strokeBorder(DS.token.borderSeparator, lineWidth: stroke.hairlineWidth).padding(DS.metric.swatchInset)).accessibilityIdentifier("paperColor\(index)")
             }
         }
@@ -131,10 +129,7 @@ private struct TemplateSheetBody: View {
     @Binding var size: PageSize
     var allowsSize: Bool
     var own: Binding<PaperTemplate?>
-    private let colours: [(name: String, color: ColorRGBA, line: ColorRGBA)] = [
-        ("White", .white, .ruleBlue), ("Cream", .init(r: 255, g: 249, b: 225), .ruleBlue), ("Dark", .init(r: 35, g: 39, b: 47), .init(r: 100, g: 110, b: 125)),
-    ]
-    private var colourName: String { colours.first { $0.color == paper.backgroundColor }?.name ?? "Custom" }
+    private var colourName: String { paper.colour?.title ?? "Custom" }
     private func name(_ pattern: PaperStyle.Pattern) -> String { NewDocumentOptions.name(of: pattern) }
 
     var body: some View {
@@ -160,8 +155,8 @@ private struct TemplateSheetBody: View {
                         }
                         DSSeparator().padding(.horizontal, DS.space.md)
                         row("Color", value: colourName) {
-                            ForEach(Array(colours.enumerated()), id: \.offset) { index, item in
-                                Button(item.name) { paper.backgroundColor = item.color; paper.lineColor = item.line }.accessibilityIdentifier("paperColor\(index)")
+                            ForEach(Array(PaperColour.allCases.enumerated()), id: \.offset) { index, colour in
+                                Button(colour.title) { paper.select(colour) }.accessibilityIdentifier("paperColor\(index)")
                             }
                         }
                     }

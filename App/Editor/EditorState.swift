@@ -104,6 +104,19 @@ final class EditorState {
     var findFocusRequest = 0
     private var highlightTask: Task<Void, Never>?
 
+    /// The find bar takes the keyboard when it opens. Not when a result of the library's search brought it: the page is to be read.
+    @ObservationIgnored private(set) var findTakesFocus = true
+    /// All Pages is open: Undo there changes the pages, not the one the person goes back to.
+    @ObservationIgnored var undoKeepsPlace = false
+
+    /// A result of the library's search: its page, with find open on the same words, so the other matches are a tap away
+    /// and Done clears the marks.
+    func openFind(_ query: String, at hit: SearchHit) {
+        showSearchHit(hit)
+        findTakesFocus = false
+        find.open(query, startingOn: hit.pageID)
+    }
+
     /// The find bar's current match: scrolls to it and keeps it highlighted while the bar is open (no 6 s timeout).
     func showFindMatch(_ hit: SearchHit) {
         highlightTask?.cancel()
@@ -113,6 +126,7 @@ final class EditorState {
 
     /// ⌘F and the find buttons: open find, or focus its field again when it is already open.
     func openFind() {
+        findTakesFocus = true
         find.open()
         findFocusRequest += 1
     }
@@ -146,7 +160,12 @@ final class EditorState {
     func showSearchHit(_ hit: SearchHit) {
         searchHit = hit
         scrollRequest = hit.pageID ?? document.notebook.pages.first?.id
+        fadeSearchHit()
+    }
+    /// The mark goes after 6 s. A passage Ask AI cites stays while its answer is open: closing that starts the 6 s.
+    private func fadeSearchHit() {
         highlightTask?.cancel()
+        guard askAI == nil else { return }
         highlightTask = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(6)) } catch { return }
             self?.searchHit = nil
@@ -174,8 +193,10 @@ final class EditorState {
         get { self[options: tool] }
         set { self[options: tool] = newValue }
     }
-    var strokeInput: StrokeInput {
-        StrokeInput(tool: tool, options: currentOptions, drawnShape: drawnShape, shapeTool: shapeTool, laserLine: laserLine, rectangularLasso: rectangularLasso)
+    func strokeInput(on page: PageInfo) -> StrokeInput {
+        var options = currentOptions
+        if tool != .sticky { options.color = page.ink(options.color) }   // a note has a paper of its own
+        return StrokeInput(tool: tool, options: options, drawnShape: drawnShape, shapeTool: shapeTool, laserLine: laserLine, rectangularLasso: rectangularLasso)
     }
     /// Erasing has no ink colour. The toolbar sets the ink for the pen you return to.
     var toolbarInkColor: ColorRGBA {
@@ -316,7 +337,12 @@ final class EditorState {
     /// The page most on screen, mirrored from the editor view so the tab menu can say "Pages 2 of 5".
     var currentPageID: UUID?
     /// The Ask AI panel's scope; nil = closed. Shown only while `AskAI.gate` allows (`LibraryStore.showsAI`).
-    var askAI: AIScope? { didSet { if askAI != oldValue { askAIDetent = .large } } }
+    var askAI: AIScope? {
+        didSet {
+            if askAI != oldValue { askAIDetent = .large }
+            if askAI == nil, oldValue != nil, searchHit != nil, !find.isOpen { fadeSearchHit() }
+        }
+    }
     /// The Ask AI sheet's height in compact width; a citation jump lowers it so the page shows (iPhone; iPad sheets
     /// ignore detents, so there the jump closes the sheet and `askAILast` brings the answer back on reopening).
     var askAIDetent = PresentationDetent.large
@@ -446,7 +472,7 @@ final class EditorState {
         change { result = try run() }
         notice = nil
         guard let result else { return }
-        scrollRequest = result.pageID
+        if !undoKeepsPlace { scrollRequest = result.pageID }
         if result.skipped > 0 {
             let text = "Part of this change was edited on another device, so it was kept."
             notice = EditorNotice(text: text + (result.kept > 0 ? " The rest is in Version History." : ""), kind: .skipped)
@@ -622,6 +648,8 @@ final class EditorState {
         guard !points.isEmpty else { return }
         // Ephemeral pointer input must never reach document edits or spelling actions.
         guard tool != .laser else { return }
+        // Writing on: a found or cited passage was read. The find bar keeps its own marks.
+        if !find.isOpen, searchHit != nil { highlightTask?.cancel(); searchHit = nil }
         if showsLineToolbar { clearSelection() }
         // A tap on a misspelled word's underline opens its suggestions instead of leaving a dot. Not the eraser:
         // tapping a word to erase it is a real action.
@@ -631,7 +659,7 @@ final class EditorState {
         let locations = points.map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) }
         switch tool {
         case .pen, .pencil, .highlighter:
-            // T2b "Straight": the highlight is the ruler-straight line from touchdown to pen-up.
+            // T2b "Straight": the canvas showed it like this too, the highlight is the ruler-straight line from touchdown to pen-up.
             let points = tool == .highlighter && options.highlighterMode == .straight ? StrokeGeometry.straightened(points) : points
             let original = Stroke(tool: tool == .highlighter ? .highlighter : tool == .pencil ? .pencil : .pen, color: color, width: width, points: points, penStyle: penStyle, startedAt: startedAt)
             if tool == .highlighter, !stroke.snap, options.snapsToText ?? true, let lines = textHighlight(original, on: pageID) {
@@ -692,6 +720,13 @@ final class EditorState {
             textDraft = TextElement(frame: CGRect(x: max(0, min(point.x, page.size.width - 180)), y: max(0, min(point.y, page.size.height - 180)), width: 180, height: 180), text: "", fontSize: options.fontSize, color: color, fillColor: stickyFill)
         case .text, .laser: break // Inline text editing is presented by PageView.
         }
+    }
+
+    /// Whether the highlighter follows the lines of text on this page: it shows them while it draws.
+    func highlightsText(on page: PageInfo) -> Bool { tool == .highlighter && highlighterSnapsToText && page.pdfBacking != nil }
+    func textHighlight(_ points: [StrokePoint], on pageID: UUID) -> [Stroke]? {
+        let options = self[options: .highlighter]
+        return textHighlight(Stroke(tool: .highlighter, color: options.color, width: options.width, points: points), on: pageID)
     }
 
     /// The highlight as one stroke per line of the PDF's text; nil when it isn't along text.

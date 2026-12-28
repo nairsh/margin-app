@@ -36,18 +36,29 @@ struct MMenuPanel<Content: View>: View {
     @ViewBuilder let content: () -> Content
     @State private var menu = MMenuState()
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.mWidthClass) private var widthClass
+
+    /// Large text gets a wider card where the window has room, so titles break less and nothing is cut off at the edges.
+    private var fittingWidth: CGFloat {
+        #if os(iOS)
+        let large = UIApplication.shared.preferredContentSizeCategory.isAccessibilityCategory
+        return large && widthClass != .compact ? max(width, 400) : width
+        #else
+        return width
+        #endif
+    }
 
     var body: some View {
-        MPopover(width: width) {
+        MPopover(width: fittingWidth) {
             ScrollViewReader { proxy in
                 ScrollView {
                     // ponytail: builds every row at once, "Move to Page" too (one per page). A lazy stack can't tell the
                     // popover its height; add one with a fixed height if long lists open slowly.
                     VStack(alignment: .leading, spacing: 0) {
                         if let submenu = menu.submenus.last {
-                            MMenuBackRow(title: submenu.title) { menu.submenus.removeLast() }
+                            MMenuBackRow(title: submenu.title, note: submenu.note) { menu.submenus.removeLast() }
                             Divider()
-                            submenu.content
+                            submenu.content()
                         } else {
                             content()
                         }
@@ -89,6 +100,7 @@ struct MMenuPanel<Content: View>: View {
             #if os(macOS)
             menu.releaseKeys()
             #endif
+            menu.submenus = []
             menu.runChosen()
         }
     }
@@ -109,7 +121,8 @@ struct MMenuPanel<Content: View>: View {
 
 /// The open menu, for its rows. nil in a system menu.
 @MainActor @Observable final class MMenuState {
-    struct Submenu { let title: String; let content: AnyView }
+    /// `content` is asked again when the menu is drawn, so a submenu that stays open shows new values (the zoom level).
+    struct Submenu { let title: String; var note: String? = nil; let content: () -> AnyView }
 
     var submenus: [Submenu] = []
     /// The enabled rows from top to bottom, the one the arrow keys are on, and the one Return was pressed on.
@@ -342,30 +355,55 @@ struct MMenuHeader: View {
     }
 }
 
+/// A row's icon, title and a line under it that says what is inside.
+struct MMenuDetailLabel: View {
+    let title: String
+    let detail: String
+    let symbol: String
+
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                Text(detail).mText(MPlatformMetrics.current.isMac ? .macCaption : .caption).foregroundStyle(DS.token.textSecondary)
+            }
+        } icon: { Image(systemName: symbol) }
+    }
+}
+
 /// A menu in a menu. In a dropdown its rows take the place of the others, under a row that leads back; in a system
 /// context menu it is a system submenu.
 struct MSubmenu<Content: View>: View {
     private let title: String
     private let symbol: String
+    private let detail: String
+    private let note: String?
     private let content: () -> Content
     @Environment(\.mMenu) private var menu
 
-    init(_ title: String, systemImage: String = "", @ViewBuilder content: @escaping () -> Content) {
-        (self.title, symbol, self.content) = (title, systemImage, content)
+    /// `detail`: a line under the title. `note`: beside the title once it is open ("1 of 3"). Dropdowns only.
+    init(_ title: String, systemImage: String = "", detail: String = "", note: String? = nil, @ViewBuilder content: @escaping () -> Content) {
+        (self.title, symbol, self.detail, self.note, self.content) = (title, systemImage, detail, note, content)
     }
 
     var body: some View {
         if let menu {
-            Button { menu.submenus.append(.init(title: title, content: AnyView(content()))) } label: {
+            // Only `content`: this view holds `menu`, and the notebook behind it would stay in memory.
+            Button { menu.submenus.append(.init(title: title, note: note) { [content] in AnyView(content()) }) } label: {
                 HStack(spacing: 8) {
-                    Group { if symbol.isEmpty { Text(title) } else { Label(title, systemImage: symbol) } }
+                    Group {
+                        if symbol.isEmpty { Text(title) }
+                        else if detail.isEmpty { Label(title, systemImage: symbol) }
+                        else { MMenuDetailLabel(title: title, detail: detail, symbol: symbol) }
+                    }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     Image(systemName: "chevron.right").mText(MPlatformMetrics.current.isMac ? .macCaption : .caption)
                         .foregroundStyle(DS.token.textTertiary).accessibilityHidden(true)
                 }
             }
             .buttonStyle(MMenuItemStyle())
-            .accessibilityHint("Opens a submenu")
+            .accessibilityLabel(title)
+            .accessibilityHint(detail.isEmpty ? "Opens a submenu" : "Opens a submenu: \(detail)")
         } else if symbol.isEmpty {
             Menu(title, content: content)
         } else {
@@ -376,13 +414,19 @@ struct MSubmenu<Content: View>: View {
 
 private struct MMenuBackRow: View {
     let title: String
+    let note: String?
     let action: () -> Void
     var body: some View {
+        let mac = MPlatformMetrics.current.isMac
         Button(action: action) {
-            Label { Text(title).mText(MPlatformMetrics.current.isMac ? .macBodyEmphasised : .bodyMedium) } icon: { Image(systemName: "chevron.left") }
+            HStack(spacing: 8) {
+                Label { Text(title).mText(mac ? .macBodyEmphasised : .bodyMedium) } icon: { Image(systemName: "chevron.left") }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let note { Text(note).mText(mac ? .macCaption : .caption).foregroundStyle(DS.token.textSecondary) }
+            }
         }
         .buttonStyle(MMenuItemStyle())
-        .accessibilityLabel("Back from \(title)")
+        .accessibilityLabel("Back from \(title)").accessibilityValue(note ?? "")
         .accessibilityIdentifier("menuBack")
     }
 }

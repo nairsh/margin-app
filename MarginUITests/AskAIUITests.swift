@@ -8,7 +8,7 @@ final class AskAIUITests: XCTestCase {
     func testAIOffShowsNoAIAnywhere() {
         let app = launchApp(Seed.ai(on: false))
         XCTAssertFalse(app.buttons["askAIButton"].exists, "toolbar")
-        app.buttons["editorMoreButton"].tap()
+        openMoreMenu(at: "flashcardsButton", app)
         XCTAssertTrue(app.buttons["flashcardsButton"].appears(timeout: 5))
         XCTAssertFalse(app.buttons["askAIPageMenuButton"].exists, "editor menu")
         XCTAssertFalse(app.buttons["askAINotebookButton"].exists, "editor menu")
@@ -19,6 +19,7 @@ final class AskAIUITests: XCTestCase {
         XCTAssertFalse(app.buttons["askAISelectionButton"].exists, "lasso menu")
         dismissMenu(app)
         openTileMenu(app)
+        tapMenuItem("More Actions", app)
         XCTAssertTrue(app.buttons["Flashcards…"].appears(timeout: 5))
         XCTAssertFalse(app.buttons["Ask AI…"].exists, "notebook tile menu")
     }
@@ -36,6 +37,7 @@ final class AskAIUITests: XCTestCase {
         shot("settings AI on", app)
         closeSettings(app)
         openTileMenu(app)
+        tapMenuItem("More Actions", app)
         app.buttons["Ask AI…"].waitAndTap()
         XCTAssertTrue(app.textFields["askAIQuestionField"].appears(timeout: 8))
         XCTAssertTrue(wait("label CONTAINS 'Welcome to Margin'", app.element("askAIScope")))
@@ -85,12 +87,22 @@ final class AskAIUITests: XCTestCase {
         XCTAssertTrue(wait("label == 'Page 2 of 3'", app.staticTexts["currentPageLabel"]))
         XCTAssertTrue(app.otherElements["searchHighlight"].firstMatch.appears(timeout: 8))
         shot("Ask AI jumped to page 2", app)
+        // Closing Ask AI widens the page: the passage stays in view, still marked.
+        let mark = app.otherElements["searchHighlight"].firstMatch
+        waitStill(mark)
+        app.buttons["askAICloseButton"].firstMatch.tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(mark.exists)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(mark.frame) && mark.frame.minY > 60, "\(mark.frame)")
+        XCTAssertEqual(app.staticTexts["currentPageLabel"].label, "Page 2 of 3")
+        shot("Ask AI closed after a citation", app)
     }
 
     func testSummarizeNotebookFromTile() {
         let app = launchApp(Seed.ai())
         openTileMenu(app)
-        app.buttons["Ask AI…"].tap()
+        tapMenuItem("More Actions", app)
+        app.buttons["Ask AI…"].waitAndTap()
         app.buttons["askAISummarizeButton"].waitAndTap(timeout: 8)
         let answer = app.staticTexts["askAIAnswer"]
         XCTAssertTrue(answer.appears(timeout: 15))
