@@ -23,7 +23,10 @@ struct OwnTemplatesRow: View {
                 Button("Add…") { choosing = true }.buttonStyle(.mPlain).disabled(working)
                     .accessibilityLabel("Add a template from a PDF or an image").accessibilityIdentifier("addOwnTemplate")
             }
-            if !templates.all.isEmpty {
+            if templates.all.isEmpty {
+                Text("Add a PDF or an image to write on it like paper.").mText(.caption).foregroundStyle(DS.token.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("ownTemplatesHint")
+            } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(alignment: .top, spacing: 12) { ForEach(templates.all) { tile($0) } }.padding(2)
                 }

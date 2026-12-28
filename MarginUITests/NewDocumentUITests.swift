@@ -103,7 +103,11 @@ final class NewDocumentUITests: XCTestCase {
         app.buttons["newDocumentOrientation_landscape"].tap()
         XCTAssertTrue(app.buttons["newDocumentSize_letter"].isSelected)
         XCTAssertTrue(app.buttons["newDocumentOrientation_landscape"].isSelected)
-        app.textFields["notebookTitleField"].enter("Analysis — Übung 3")
+        XCTAssertTrue(app.staticTexts["ownTemplatesHint"].exists, "what My templates takes")
+        XCTAssertFalse(app.buttons["clearNotebookTitle"].exists)
+        app.textFields["notebookTitleField"].enter("Wrong name")
+        app.buttons["clearNotebookTitle"].waitAndTap()
+        app.textFields["notebookTitleField"].typeText("Analysis — Übung 3")   // still being typed in
         shot("p8c N6 choices", app)
 
         app.buttons["newDocumentCreate"].tap()

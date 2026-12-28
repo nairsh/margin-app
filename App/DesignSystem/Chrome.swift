@@ -248,13 +248,19 @@ struct MSidebarSection: View {
 }
 
 /// The 18 pt folder glyph for sidebar rows (Figma FolderGlyph `20:2426`): the folder's colour inside a `text/primary`
-/// outline, as the frames draw it, so a pale folder still stands out from the sidebar.
+/// outline, as the frames draw it, so a pale folder still stands out from the sidebar. Its symbol is on it, as on Home.
 struct MFolderGlyph: View {
     let folder: Folder
     var size: CGFloat = 15
     var body: some View {
         MFolderGlyphShape().fill(WSFolderPalette.for(folder.color, id: folder.id).back.swiftUIColor)
             .overlay(MFolderGlyphShape().stroke(DS.token.textPrimary, style: StrokeStyle(lineWidth: size * 0.08, lineJoin: .round)))
+            .overlay(alignment: .bottom) {
+                // Black, not the palette's own glyph colour: at this size that can't be told from the folder.
+                if let symbol = folder.symbol {
+                    WSFolderGlyph(symbol: symbol, size: size * 0.58).foregroundStyle(ColorRGBA.black.swiftUIColor).padding(.bottom, size * 0.06)
+                }
+            }
             .frame(width: size, height: size * 0.85)
             .accessibilityHidden(true)
     }
