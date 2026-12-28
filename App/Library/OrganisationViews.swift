@@ -34,30 +34,101 @@ struct TagPickerView: View {
                 }
                 if let error { Text(error).foregroundStyle(DS.token.accentRed) }
             }
-            .mSheetPage().navigationTitle("Tags")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { if save(selected) { dismiss() } }.accessibilityIdentifier("saveTagsButton") }
-            }
+            .mSheetPage("Tags", cancel: { dismiss() }, confirm: { if save(selected) { dismiss() } }, confirmIdentifier: "saveTagsButton")
         }.macSheetFrame(minWidth: 300, idealWidth: 480, minHeight: 420, idealHeight: 580)
+    }
+}
+
+/// The tags of one document, or of several (T3a): a tap puts a tag on or takes it off, at once. Renaming, colours and
+/// deleting are in the tag editor (`manage`), away from the everyday list (UX-035).
+struct DocumentTagsSheet: View {
+    let session: AppSession
+    let ids: Set<UUID>
+    /// Opens the tag editor; nil where there is none.
+    let manage: (() -> Void)?
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @FocusState private var editingName: Bool
+
+    private var documents: [NotebookSummary] { ids.compactMap { session.library.summary($0) } }
+    private var title: String {
+        let documents = documents
+        return documents.count == 1 ? "Tags for “\(documents[0].title)”" : "Tags for \(documents.count) documents"
+    }
+
+    var body: some View {
+        let documents = documents
+        let tags = TagEditorLogic.ordered(session.library.tags)
+        NavigationStack {
+            Form {
+                Section {
+                    if tags.isEmpty { Text("No tags yet. Type a name below to make the first one.").foregroundStyle(DS.token.textSecondary) }
+                    ForEach(tags) { tag in
+                        let count = documents.count { $0.tagIDs.contains(tag.id) }
+                        TagChoice(tag: tag, selected: Binding(get: { count > 0 && count == documents.count ? [tag.id] : [] },
+                                                              set: { set(tag.id, on: $0.contains(tag.id)) }), partly: count > 0 && count < documents.count)
+                    }
+                }
+                Section {
+                    HStack {
+                        TextField("New tag", text: $name).focused($editingName).submitLabel(.done).onSubmit { addNew() }
+                            .accessibilityIdentifier("newTagName")
+                        Button("Add") { addNew() }.foregroundStyle(DS.token.accentBlue)
+                            .disabled(TagEditorLogic.trim(name).isEmpty).accessibilityIdentifier("createTagButton")
+                    }
+                }
+                if let manage {
+                    Section {
+                        Button("Manage Tags…", systemImage: "tag") { if addNew() { manage() } }.accessibilityIdentifier("manageTagsButton")
+                    } footer: { Text("Rename, recolor or delete tags for the whole library.").mText(.caption).foregroundStyle(DS.token.textSecondary) }
+                }
+            }
+            .mSheetPage(title, confirm: { if addNew() { dismiss() } }, confirmIdentifier: "saveTagsButton")
+        }
+        .macSheetFrame(minWidth: 300, idealWidth: 420, minHeight: 360, idealHeight: 520)
+        .accessibilityIdentifier("documentTagsSheet")
+    }
+
+    private func set(_ tag: UUID, on: Bool) {
+        session.perform {
+            try session.library.setTag(tag, on: on, for: ids)
+        }
+    }
+
+    /// Makes the tag that was typed, if any, and puts it on the documents. A name that exists means that tag.
+    @discardableResult private func addNew() -> Bool {
+        guard !TagEditorLogic.trim(name).isEmpty else { return true }
+        do {
+            let tag = try session.library.createOrFindTag(name: name, color: TagPalette.next(after: session.library.tags)).tag
+            try session.library.setTag(tag.id, on: true, for: ids)
+            name = ""
+            return true
+        } catch {
+            session.errorMessage = error.localizedDescription
+            return false
+        }
     }
 }
 
 private struct TagChoice: View {
     let tag: Tag
     @Binding var selected: Set<UUID>
+    /// Only some of the documents have it.
+    var partly = false
     var body: some View {
         Button {
             if selected.contains(tag.id) { selected.remove(tag.id) } else { selected.insert(tag.id) }
         } label: {
             HStack {
-                Label { Text(tag.name).foregroundStyle(DS.token.textPrimary) } icon: { Image(systemName: "tag.fill").foregroundStyle((tag.color ?? .inkBlue).swiftUIColor) }
+                Label { Text(tag.name).foregroundStyle(DS.token.textPrimary) } icon: { Image(systemName: "tag.fill").foregroundStyle(TagPalette.color(for: tag).swiftUIColor) }
                 Spacer()
-                Image(systemName: selected.contains(tag.id) ? "checkmark.circle.fill" : "circle").foregroundStyle(selected.contains(tag.id) ? Color.blue : Color.secondary)
+                Image(systemName: selected.contains(tag.id) ? "checkmark.circle.fill" : partly ? "minus.circle.fill" : "circle")
+                    .foregroundStyle(selected.contains(tag.id) || partly ? DS.token.accentBlue : DS.token.textSecondary)
                     .accessibilityHidden(true)   // the selected trait says it
             }.frame(maxWidth: .infinity).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityIdentifier("tagToggle_\(tag.name)")
             .accessibilityAddTraits(selected.contains(tag.id) ? .isSelected : [])
+            .accessibilityValue(partly ? "On some of them" : "")
     }
 }
 
@@ -215,20 +286,22 @@ struct SmartFolderEditor: View {
                     }
                 }
                 if let error { Text(error).foregroundStyle(DS.token.accentRed) }
-            }.mSheetPage().navigationTitle(folder == nil ? "New Smart Folder" : "Edit Smart Folder")
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                    ToolbarItem(placement: .confirmationAction) { Button("Save") {
-                        do {
-                            let query = LibraryQuery(rules: rules.compactMap(\.value))
-                            if let folder { try session.library.updateSmartFolder(folder.id, name: name.trimmingCharacters(in: .whitespacesAndNewlines), query: query) }
-                            else { try session.library.createSmartFolder(name: name.trimmingCharacters(in: .whitespacesAndNewlines), query: query) }
-                            dismiss()
-                        } catch { self.error = error.localizedDescription }
-                    }.disabled(unknown || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || rules.contains { $0.value == nil || (!$0.relative && $0.hasFrom && $0.hasTo && $0.from > $0.to) || $0.text.count > 1024 })
-                        .accessibilityIdentifier("saveSmartFolderButton") }
-                }
+            }.mSheetPage(folder == nil ? "New Smart Folder" : "Edit Smart Folder", cancel: { dismiss() }, confirmTitle: "Save",
+                          confirmDisabled: !canSave, confirm: save, confirmIdentifier: "saveSmartFolderButton")
         }.macSheetFrame(minWidth: 300, idealWidth: 540, minHeight: 480, idealHeight: 720)
+    }
+
+    private var canSave: Bool {
+        !(unknown || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || rules.contains { $0.value == nil || (!$0.relative && $0.hasFrom && $0.hasTo && $0.from > $0.to) || $0.text.count > 1024 })
+    }
+
+    private func save() {
+        do {
+            let query = LibraryQuery(rules: rules.compactMap(\.value))
+            if let folder { try session.library.updateSmartFolder(folder.id, name: name.trimmingCharacters(in: .whitespacesAndNewlines), query: query) }
+            else { try session.library.createSmartFolder(name: name.trimmingCharacters(in: .whitespacesAndNewlines), query: query) }
+            dismiss()
+        } catch { self.error = error.localizedDescription }
     }
 }
 

@@ -6,16 +6,21 @@ import Foundation
 // the VoiceOver announcement. Pure value work, so `swift test` covers it without a simulator. The search itself
 // comes from `SearchIndex` (the same backend as the library search); this only arranges its hits.
 
-/// The find bar's scope chips (Figma T4: All / Handwriting / Typed). "Typed" also covers PDF text, as the design
-/// plan describes it ("typed/PDF text"); the frame has no separate PDF chip.
+/// The find bar's scope chips, named as in the library's search. "PDF text" is offered only in a document with PDF pages.
 public enum FindScope: String, CaseIterable, Hashable, Sendable {
-    case all, handwriting, typed
+    case all, handwriting, typed, pdf
+
+    /// The chips to show. A chosen one stays, also when the last PDF page goes.
+    public static func offered(hasPDF: Bool, chosen: FindScope) -> [FindScope] {
+        allCases.filter { $0 != .pdf || hasPDF || chosen == .pdf }
+    }
 
     public var title: String {
         switch self {
         case .all: "All"
         case .handwriting: "Handwriting"
         case .typed: "Typed"
+        case .pdf: "PDF text"
         }
     }
 
@@ -23,7 +28,8 @@ public enum FindScope: String, CaseIterable, Hashable, Sendable {
         switch self {
         case .all: true
         case .handwriting: source == .handwriting
-        case .typed: source == .typed || source == .pdf
+        case .typed: source == .typed
+        case .pdf: source == .pdf
         }
     }
 }
@@ -34,7 +40,9 @@ public enum FindScope: String, CaseIterable, Hashable, Sendable {
 /// the compact search bar and the Mac sidebar share them, and closing find always clears the highlights.
 public struct DocumentFind: Equatable, Sendable {
     /// What the user typed. Kept when find closes, so reopening it searches again and restores the highlights.
-    public var query: String
+    public var query: String {
+        didSet { if query != oldValue { startPage = nil; hasPlace = false } }
+    }
     /// Whether a find UI (bar, compact bar or sidebar) is open.
     public private(set) var isOpen = false
     public private(set) var scope: FindScope = .all
@@ -49,7 +57,29 @@ public struct DocumentFind: Equatable, Sendable {
     /// Index into `matches` of the current match; nil when there are none.
     public private(set) var index: Int?
 
+    /// The query the matches answer; nil before the first result.
+    private var answeredQuery: String?
+    /// The search for what is typed hasn't answered yet, so no matches doesn't mean "No results".
+    public var isWaiting: Bool { !query.isEmpty && answeredQuery != query }
+
+    /// The next results start on this page or after it: find opens on a match picked elsewhere (the library's search), or
+    /// its UI comes back.
+    private var startPage: UUID?
+    /// The query's matches were shown already: when they come again, the page being read stays.
+    private var hasPlace = false
+    /// Whether the results that came in last should bring the current match into view.
+    public private(set) var scrollsToCurrent = false
+
     public init(query: String = "") { self.query = query }
+
+    /// Opens find for `query` with the match on `page` as the current one, once the results are in.
+    public mutating func open(_ query: String, startingOn page: UUID?) {
+        clearMatches()
+        self.query = query
+        scope = .all
+        startPage = page; hasPlace = false
+        isOpen = true
+    }
 
     /// The matches on one page, in reading order.
     public func matches(onPage page: UUID) -> [SearchHit] { matchesByPage[page] ?? [] }
@@ -57,14 +87,51 @@ public struct DocumentFind: Equatable, Sendable {
     /// Opens find. The caller runs the search for `query` again, which restores the highlights.
     public mutating func open() { isOpen = true }
 
+    /// Which of `next`, the results that just came in, is the current one; nil when there are none. The find UIs that keep
+    /// their own list of matches use it too. `previous`: the match that was current.
+    /// A new query starts at the first match, a result picked elsewhere on its page. The same query searched again (an edit,
+    /// indexing) keeps the current match, or the closest to it, and the page doesn't move (`scrollsToCurrent`).
+    public mutating func place(among next: [SearchHit], previous: SearchHit?, pageOrder: [UUID]) -> Int? {
+        scrollsToCurrent = false
+        guard !next.isEmpty else { return nil }
+        defer { startPage = nil; hasPlace = true }
+        scrollsToCurrent = !hasPlace
+        func first(from page: UUID?) -> Int? {
+            guard let start = page.flatMap({ pageOrder.firstIndex(of: $0) }) else { return nil }
+            let after = Set(pageOrder[start...])
+            return next.firstIndex { $0.pageID.map(after.contains) ?? false }
+        }
+        if let startPage { return first(from: startPage) ?? 0 }
+        guard hasPlace, let previous else { return 0 }
+        let place = previous.matchRects.first?.origin ?? .zero
+        func distance(_ hit: SearchHit) -> CGFloat {
+            let origin = hit.matchRects.first?.origin ?? .zero
+            return hypot(origin.x - place.x, origin.y - place.y)
+        }
+        return next.firstIndex(of: previous)
+            ?? next.indices.filter { next[$0].pageID == previous.pageID }.min { distance(next[$0]) < distance(next[$1]) }
+            ?? first(from: previous.pageID) ?? 0
+    }
+
+    /// The find UI goes away while find stays open (another tab, a resize) and `page` is being read: the matches go, and the
+    /// UI that shows next finds them again without leaving that page.
+    public mutating func leave(on page: UUID?) {
+        clearMatches()
+        guard isOpen else { return }
+        startPage = page
+        hasPlace = true
+    }
+
     /// Closes find: no matches and no highlights remain. The query and scope stay for the next open.
     public mutating func close() {
         isOpen = false
+        startPage = nil; hasPlace = false
         clearMatches()
     }
 
     /// Drops the matches (the find UI went away or changed); the query stays, so showing it again re-searches.
     public mutating func clearMatches() {
+        answeredQuery = nil
         occurrences = []
         truncated = []
         setMatches([], keeping: nil)
@@ -83,16 +150,21 @@ public struct DocumentFind: Equatable, Sendable {
     }
 
     /// Takes a complete notebook find (`SearchIndex.find`). Hits on pages that are not in `pageOrder` are dropped.
-    /// Returns true when something changed; the same occurrences (indexing progress from unrelated pages) keep the
-    /// current match, so the user's place survives.
+    /// Returns true when something changed; the same occurrences (indexing progress from unrelated pages) change
+    /// nothing, and other ones for the same query keep the user's place (`place`).
     @discardableResult
     public mutating func update(_ result: NotebookFindResult, pageOrder: [UUID]) -> Bool {
+        answeredQuery = query
         let next = Self.occurrences(of: result.hits, pageOrder: pageOrder)
+        scrollsToCurrent = false
+        if next == occurrences, index != nil { hasPlace = true }   // another query that finds the same
         guard next != occurrences || result.truncated != truncated else { return false }
         truncated = result.truncated
         guard next != occurrences else { return true }
         occurrences = next
-        setMatches(next.filter { scope.includes($0.source) }, keeping: nil)
+        let shown = next.filter { scope.includes($0.source) }
+        let place = place(among: shown, previous: current, pageOrder: pageOrder)
+        setMatches(shown, keeping: place.map { shown[$0] })
         return true
     }
 
@@ -130,6 +202,8 @@ public struct DocumentFind: Equatable, Sendable {
         guard !others.isEmpty else { return nil }
         let numbers = others.map { "\($0.offset + 1)" }
         let total = others.reduce(0) { $0 + matches(onPage: $1.element).count }
+        // A list of page numbers would fill the bar in a long document.
+        if numbers.count > 3 { return "\(total) more matches on \(numbers.count) other pages" }
         let pages = numbers.count == 1 ? "page \(numbers[0])" : "pages \(Self.joined(numbers))"
         let matchesText = total == 1 ? "1 match" : "\(total) matches"
         return "Also on \(pages) (\(matchesText))"

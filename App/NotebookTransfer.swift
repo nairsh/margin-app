@@ -39,24 +39,27 @@ struct ExportView: View {
     let notebookID: UUID
     let currentPageID: UUID?
     /// T5 "Export" of selected pages: only these, in page order. nil = the whole notebook (or the current page).
-    var pageIDs: [UUID]? = nil
+    let pageIDs: [UUID]?
     @Environment(\.mPhoneLayout) private var phoneLayout
-    @State private var runner: ExportRunner?
+    @State private var runner: ExportRunner
+
+    init(session: AppSession, notebookID: UUID, currentPageID: UUID?, pageIDs: [UUID]? = nil) {
+        self.session = session; self.notebookID = notebookID; self.currentPageID = currentPageID; self.pageIDs = pageIDs
+        // Here and not when it appears: the sheet opened empty and then changed its height.
+        _runner = State(initialValue: ExportRunner(session: session, notebookID: notebookID))
+    }
 
     var body: some View {
         Group {
-            if let runner {
-                if phoneLayout {
-                    CompactExportForm(runner: runner, currentPageID: currentPageID, pageIDs: pageIDs)
-                } else {
-                    ExportSheet(runner: runner, currentPageID: currentPageID, selectedPageIDs: pageIDs)
-                }
-            } else { Color.clear }
+            if phoneLayout {
+                CompactExportForm(runner: runner, currentPageID: currentPageID, pageIDs: pageIDs)
+            } else {
+                ExportSheet(runner: runner, currentPageID: currentPageID, selectedPageIDs: pageIDs)
+            }
         }
-        .onAppear { if runner == nil { runner = ExportRunner(session: session, notebookID: notebookID) } }
-        .onDisappear { runner?.tearDown() }
-        .interactiveDismissDisabled(runner?.busy ?? false)
-        .sheet(item: Binding(get: { runner?.sharing }, set: { runner?.sharing = $0 })) { item in
+        .onDisappear { runner.tearDown() }
+        .interactiveDismissDisabled(runner.busy)
+        .sheet(item: Binding(get: { runner.sharing }, set: { runner.sharing = $0 })) { item in
             #if os(iOS)
             ExportShareSheet(url: item.url).windowSheet()
             #endif
@@ -121,8 +124,7 @@ private struct CompactExportForm: View {
                         Text(message).font(.callout).accessibilityIdentifier("exportMessage")
                     }
                 }
-            }.navigationTitle(pageIDs == nil ? "Export Notebook" : "Export Pages")
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).disabled(runner.busy) } }
+            }.mSheetPage(pageIDs == nil ? "Export Notebook" : "Export Pages", confirmDisabled: runner.busy, confirm: { dismiss() })
         }
         .macSheetFrame(minWidth: 300, idealWidth: 500, minHeight: 440, idealHeight: 580)
     }

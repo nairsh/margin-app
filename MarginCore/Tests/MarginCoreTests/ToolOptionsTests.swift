@@ -23,6 +23,15 @@ import Testing
         #expect(!String(decoding: data, as: UTF8.self).contains("snapsToText"))
     }
 
+    /// Straight used to be the default and was saved with every other choice, so it says nothing about what someone wants.
+    @Test func highlighterIsFreehandAlsoWithOlderSettings() throws {
+        let options = ToolOptions(color: .highlighterYellow, width: 18)
+        #expect(options.highlighterMode == .freehand)
+        var saved = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(options)) as? [String: Any])
+        saved["highlighterMode"] = "straight"
+        #expect(try JSONDecoder().decode(ToolOptions.self, from: JSONSerialization.data(withJSONObject: saved)) == options)
+    }
+
     @Test func optionsSavedBeforeScribbleToEraseStillLoad() throws {
         let options = ToolOptions(color: .black, width: 2.5)
         let data = try JSONEncoder().encode(options)
@@ -117,4 +126,36 @@ import Testing
     #expect(ColorRGBA.black.vanishes(onDark: true) && !ColorRGBA.black.vanishes(onDark: false))
     #expect(ColorRGBA.white.vanishes(onDark: false) && !ColorRGBA.white.vanishes(onDark: true))
     #expect(ColorRGBA.highlighterPalette.allSatisfy { !$0.vanishes(onDark: true) && !$0.vanishes(onDark: false) })
+}
+
+@Test func theLassoTellsWritingHighlightsTextAndImagesApart() {
+    let ink = Stroke(tool: .pencil, color: .black, width: 2, points: []), mark = Stroke(tool: .highlighter, color: .highlighterYellow, width: 18, points: [])
+    let elements: [CanvasElement] = [.stroke(ink), .stroke(mark), .text(TextElement(frame: .zero, text: "a")), .image(ImageElement(frame: .zero, assetID: "a"))]
+    #expect(elements.map(LassoKind.init) == [.handwriting, .highlights, .text, .images])
+    #expect(LassoKind.list([.images]) == "images")
+    #expect(LassoKind.list([.images, .handwriting]) == "handwriting and images")
+}
+
+@Test func theStyleOfNewTextBoxesIsSavedAndOldSettingsStillOpen() throws {
+    var options = ToolOptions(color: .black, width: 2)
+    let old = try JSONEncoder().encode(options)
+    #expect(try JSONDecoder().decode(ToolOptions.self, from: old).textStyle == nil)
+    options.textStyle = TextRun(start: 0, length: 0, bold: true, font: "Georgia", align: .center)
+    #expect(try JSONDecoder().decode(ToolOptions.self, from: JSONEncoder().encode(options)) == options)
+}
+
+@Test func aPageSizeTurnsAndKeepsItsDirection() {
+    var size = PageSize.a4
+    size.isLandscape = true
+    #expect(size == PageSize(width: PageSize.a4.height, height: PageSize.a4.width))
+    size.upright = .letter
+    #expect(size == PageSize(width: 792, height: 612), "another size stays turned")
+    size.isLandscape = false
+    #expect(size == .letter)
+}
+
+/// A light touch with the brush is thinner, not a hairline.
+@Test func theBrushNeverGetsThinnerThanAQuarterOfItsWidth() {
+    let radii = [Float(0), 0.3, 1].map { StrokeGeometry.radius(tool: .pen, width: 10, pressure: $0, penStyle: .brush) }
+    #expect(radii[0] >= 1.25 && radii[0] < radii[1] && radii[1] < radii[2] && radii[2] == 5)
 }

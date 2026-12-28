@@ -77,7 +77,7 @@ actor ImageAssetCache {
 
 extension EditorState {
     /// `session`: the window it was started in. It shows what happened if this editor is off screen when it ends.
-    func insertImage(_ data: Data, on pageID: UUID, in session: AppSession) async {
+    func insertImage(_ data: Data, on pageID: UUID, at middle: CGPoint? = nil, in session: AppSession) async {
         defer { session.showError(of: self) }
         let decoded = await Task.detached(priority: .userInitiated) { RenderedThumbnail(image: ImageImport.decode(data)) }.value
         guard let image = decoded.image else { errorMessage = "This file could not be read as an image."; return }
@@ -94,24 +94,24 @@ extension EditorState {
         }
         let scale = min(page.size.width / 2 / CGFloat(image.width), page.size.height / 2 / CGFloat(image.height), 1)
         let size = CGSize(width: CGFloat(image.width) * scale, height: CGFloat(image.height) * scale)
+        // In the middle of the page, or where the page's menu was opened, all of it on the page.
+        let middle = middle ?? CGPoint(x: page.size.width / 2, y: page.size.height / 2)
+        let origin = CGPoint(x: min(max(0, middle.x - size.width / 2), page.size.width - size.width), y: min(max(0, middle.y - size.height / 2), page.size.height - size.height))
         let inserted = change {
             let asset = try document.addAsset(staged)
             // Already decoded above: cached before the edit, the page shows it at once instead of a grey box.
             ImageAssetCache.shared.store(image, for: document.assetURL(asset.id))
-            let element = CanvasElement.image(ImageElement(frame: CGRect(x: (page.size.width - size.width) / 2, y: (page.size.height - size.height) / 2, width: size.width, height: size.height), assetID: asset.id))
+            let element = CanvasElement.image(ImageElement(frame: CGRect(origin: origin, size: size), assetID: asset.id))
             try document.apply(.add([element]), to: pageID)
-            clearSelection()
-            tool = .lasso
-            selection = [element]
-            selectionPageID = pageID
+            place(element, on: pageID)
             scrollRequest = pageID
         }
         // A picker can finish after its editor closes. Keep this state alive until
         // the imported element is saved, rather than relying on a weak autosave task.
         if inserted { _ = await saveNow() }
     }
-    func pasteImage(on pageID: UUID, in session: AppSession) {
-        if let data = ImageImport.clipboardData { Task { await insertImage(data, on: pageID, in: session) } }
+    func pasteImage(on pageID: UUID, at middle: CGPoint? = nil, in session: AppSession) {
+        if let data = ImageImport.clipboardData { Task { await insertImage(data, on: pageID, at: middle, in: session) } }
         else { notice = EditorNotice(text: "Copy an image in Photos or another app, then choose Paste Image.") }
     }
     func pasteFromClipboard(into pageID: UUID, in session: AppSession) {

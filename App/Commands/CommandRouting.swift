@@ -112,6 +112,14 @@ extension FocusedValues {
 
 // MARK: - Rendering
 
+extension View {
+    /// The icon colour of a row in a system context menu, where the app's blue accent would colour every icon, also of
+    /// rows that are off or delete something. Dropdowns (`MMenu`) colour their own rows.
+    func contextMenuIcon(destructive: Bool = false) -> some View {
+        tint(destructive ? DS.token.accentRed : DS.token.textPrimary)
+    }
+}
+
 /// One command as a menu button: the catalog's title and symbol, the context's handler. Nothing when this context
 /// cannot run it.
 struct CommandButton: View {
@@ -124,7 +132,7 @@ struct CommandButton: View {
         if let spec = AppCommands.catalog[id], let handler = handlers[id] {
             let identifier = handler.accessibilityIdentifier(for: spec)
             if let submenu = handler.submenu {
-                MSubmenu(spec.title, systemImage: spec.symbol ?? "") { submenu() }.accessibilityIdentifier(identifier)
+                MSubmenu(spec.title, systemImage: spec.symbol ?? "") { submenu() }.accessibilityIdentifier(identifier).contextMenuIcon()
             } else if bindsShortcut, let shortcut = spec.shortcut {
                 button(spec, handler).accessibilityIdentifier(identifier)
                     .disabled(!handler.isEnabled).keyboardShortcut(shortcut.keyboardShortcut)
@@ -134,9 +142,10 @@ struct CommandButton: View {
         }
     }
 
-    private func button(_ spec: CommandSpec, _ handler: CommandHandler) -> Button<Label<Text, Image>> {
+    private func button(_ spec: CommandSpec, _ handler: CommandHandler) -> some View {
         Button(handler.title ?? spec.title(active: handler.isActive), systemImage: spec.symbol ?? "",
                role: spec.isDestructive ? .destructive : nil, action: handler.run)
+            .contextMenuIcon(destructive: spec.isDestructive)
     }
 }
 
