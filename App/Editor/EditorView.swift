@@ -779,7 +779,8 @@ struct EditorView: View {
             LazyHStack(spacing: 0) {
                 ForEach(document.notebook.pages) { pageCell($0, geometry).padding(.horizontal, 24) }
             }.scrollTargetLayout().padding(.top, pagesTop).padding(.bottom, 24)
-                .frame(minWidth: viewportWidth(geometry.size), minHeight: geometry.size.height)
+                // Room for a bar only where there is one: a row that fits sits in the middle.
+                .frame(minWidth: viewportWidth(geometry.size) - (stack.scrollsDown ? scrollBarWidth : 0), minHeight: stack.viewport.height)
         } else { pageColumn(geometry) }
     }
     private func pageColumn(_ geometry: GeometryProxy) -> some View {
@@ -789,7 +790,7 @@ struct EditorView: View {
                 pageCell(page, geometry).padding(.horizontal, 24)
                     .padding(.top, page.id == document.notebook.pages.first?.id ? pagesTop : 0)
             }
-        }.scrollTargetLayout().padding(.bottom, 24).frame(minWidth: viewportWidth(geometry.size))
+        }.scrollTargetLayout().padding(.bottom, 24).frame(minWidth: viewportWidth(geometry.size) - scrollBarWidth)
     }
     #endif
 
@@ -797,7 +798,7 @@ struct EditorView: View {
         // Sideways scrolling only while the pages are wider than the view, so a page that fits always sits
         // centred. With both axes, iOS 26.5 left a page that fits flush left (24 pt off-centre) after a window
         // turned narrow, even though `onChange(of: viewportWidth)` scrolls it back to the middle.
-        let sideways = fitWidth(geometry.size) * zoom + 48 > viewportWidth(geometry.size) + 0.5
+        let sideways = fitWidth(geometry.size) * zoom + 48 > viewportWidth(geometry.size) - scrollBarWidth + 0.5
         let stack = pageStack(geometry.size, zoom: zoom), row = pageDirection == .horizontal
         let axes: Axis.Set = row ? (stack.scrollsDown ? [.horizontal, .vertical] : .horizontal) : sideways ? [.vertical, .horizontal] : .vertical
         return ScrollView(axes) { pageStackView(geometry, stack) }
@@ -845,6 +846,10 @@ struct EditorView: View {
         }
         #endif
         .scrollPosition($scrollPosition)
+        #if os(macOS)
+        // Never wider than its place, also with a scroll bar beside the pages.
+        .frame(width: viewportWidth(geometry.size), height: geometry.size.height, alignment: .top)
+        #endif
         .accessibilityRotor("Bookmarked pages") {
             ForEach(document.notebook.bookmarkedPages) { page in
                 AccessibilityRotorEntry("Page \(editor.pageNumber(of: page.id))", id: page.id) { scrollToPage(page.id, size: geometry.size) }
@@ -1172,14 +1177,25 @@ struct EditorView: View {
     }
 
     func viewportWidth(_ size: CGSize) -> CGFloat { max(0, size.width - (showsSidebar(size) ? sidebarWidth : 0)) }
+    /// The room a Mac scroll bar takes beside the pages: with a mouse, or "Show scroll bars: Always". Pages as wide as the
+    /// whole view would push the bar and the page pill over the window's edge.
+    private var scrollBarWidth: CGFloat {
+        #if os(macOS)
+        NSScroller.preferredScrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
+        #else
+        0
+        #endif
+    }
     /// Width of a page at 100 %. The Mac fits the whole page, centred (ref 031/032): the tallest page fits the height, and a
     /// landscape page fits the width instead. iOS fits the width.
     func fitWidth(_ size: CGSize) -> CGFloat {
-        let byWidth = max(100, viewportWidth(size) - 48)
+        let byWidth = max(100, viewportWidth(size) - scrollBarWidth - 48)
         #if os(macOS)
         let tallest = CGFloat(document.notebook.pages.map { $0.size.height / $0.size.width }.max() ?? 1)
-        guard size.height > pagesTop + 24, tallest > 0 else { return byWidth }
-        return max(100, min(byWidth, (size.height - pagesTop - 24) / tallest))
+        // Left to right the bar lies under the pages.
+        let height = size.height - pagesTop - 24 - (pageDirection == .horizontal ? scrollBarWidth : 0)
+        guard height > 0, tallest > 0 else { return byWidth }
+        return max(100, min(byWidth, height / tallest))
         #else
         return byWidth
         #endif
@@ -1196,7 +1212,7 @@ struct EditorView: View {
     /// The zoom that makes the page as wide as the view (Fit Width). 1 when the page already is.
     var fitWidthZoom: CGFloat {
         guard pageAreaSize.width > 0, pageAreaSize.height > 0 else { return 1 }
-        return EditorZoom.clamped(max(100, viewportWidth(pageAreaSize) - 48) / fitWidth(pageAreaSize))
+        return EditorZoom.clamped(max(100, viewportWidth(pageAreaSize) - scrollBarWidth - 48) / fitWidth(pageAreaSize))
     }
     var currentBookmarked: Bool { editor.page(currentPageID)?.bookmark != nil }
     func toggleBookmark() {
@@ -1317,7 +1333,8 @@ struct EditorView: View {
     private func pageStack(_ size: CGSize, zoom level: CGFloat) -> PageStackGeometry {
         PageStackGeometry(pageSizes: document.notebook.pages.map { CGSize(width: $0.size.width, height: $0.size.height) },
                           pageWidth: fitWidth(size) * level, gap: DS.metric.pageGap, padding: 24, topPadding: pagesTop,
-                          viewport: CGSize(width: viewportWidth(size), height: size.height), direction: pageDirection)
+                          // Left to right a Mac's bar lies under the pages.
+                          viewport: CGSize(width: viewportWidth(size), height: size.height - (pageDirection == .horizontal ? scrollBarWidth : 0)), direction: pageDirection)
     }
 
     /// Scrolls so the page's `anchor` point sits at the same relative spot of the page area, inside the padding:

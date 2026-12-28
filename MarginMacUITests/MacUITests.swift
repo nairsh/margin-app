@@ -218,6 +218,7 @@ final class MacUITests: XCTestCase {
         guard expect(canvas, "the notebooks are open", timeout: 20) else { return }
         shot("tabs")
         let tabs = element("tabOverflowButton").label   // "All 3 tabs"
+        XCTAssertLessThan(element("pagePillButton").frame.maxX, app.windows.firstMatch.frame.maxX - 8, "the page pill is inside the window")
         app.menuBars.menuBarItems["File"].click()
         shot("file menu")
         key(.escape)
@@ -331,6 +332,21 @@ final class MacUITests: XCTestCase {
         expectGone(element("printSheet"), "Cancel closes printing")
         waitUntil("the print panel is gone") { app.windows.count == windows }
         shot("after print")
+    }
+
+    // MARK: Pages in a row
+
+    func testLeftToRightFitsTheWindow() {
+        launch(["-MarginTabsFixture", "YES", "-MarginDemo", "YES", "-MarginPageDirection", "horizontal"])
+        let canvas = element("pageCanvas")
+        guard expect(canvas, "the notebooks are open", timeout: 20) else { return }
+        sleep(1)
+        shot("three pages in a row")
+        XCTAssertLessThan(element("pagePillButton").frame.maxX, app.windows.firstMatch.frame.maxX - 8, "the page pill is inside the window")
+        XCTAssertLessThan(canvas.frame.maxY, app.windows.firstMatch.frame.maxY - 8, "the whole page is inside the window")
+        key("w", .command)
+        waitUntil("one page sits in the middle") { abs(canvas.frame.midX - element("editorToolbar").frame.midX) < 3 }
+        shot("one page in a row")
     }
 
     // MARK: Windows
