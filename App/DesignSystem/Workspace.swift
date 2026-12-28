@@ -15,7 +15,6 @@ extension DS {
         static let rowTitle = ui(15, .medium, .body)
         static let body = ui(15, .regular, .body)
         static let date = ui(13, .regular, .subheadline)
-        static let pill = ui(11, .medium, .caption2)
 
         static func ui(_ size: CGFloat, _ weight: Font.Weight, _ style: Font.TextStyle) -> Font {
             Font.custom(MTextStyle.family, size: size, relativeTo: style).weight(weight)
@@ -297,6 +296,9 @@ extension View {
             .tint(DS.token.accentBlue)
             #if os(iOS)
             .toolbar(.hidden, for: .navigationBar)
+            #else
+            // The Mac's own form style puts labels in a column that a narrow sheet cuts off.
+            .formStyle(.grouped)
             #endif
     }
 }

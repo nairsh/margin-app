@@ -99,8 +99,7 @@ final class AppSession {
             let active = UUID(uuidString: Prefs.activeTab.value)
             var restoreActiveTab = true
             #if os(iOS)
-            if UIDevice.current.userInterfaceIdiom == .pad,
-               let start = Prefs.startScreen.stored {
+            if let start = Prefs.startScreen.stored {
                 location = start.location
                 lastLibraryTab = active
                 restoreActiveTab = false
@@ -119,7 +118,7 @@ final class AppSession {
     @discardableResult func openFromLibrary(_ id: UUID, page: UUID? = nil) -> EditorState? {
         var replacement: UUID?
         #if os(iOS)
-        if UIDevice.current.userInterfaceIdiom == .pad, !Prefs.opensInNewTab.value {
+        if !Prefs.opensInNewTab.value {
             replacement = tabs.reusedTab(forOpening: id, current: activeID, lastLibraryTab: lastLibraryTab)
         }
         #endif
@@ -287,15 +286,6 @@ final class AppSession {
         split = nil
         editor = nil
         persistTabs()
-    }
-    /// The editor's back button: saves, and only then goes to the library. The notebook stays open when
-    /// the save fails (the error is shown) or a new stroke has begun. A tab opened during the save stays in front.
-    func returnToLibrary(from editor: EditorState) async {
-        guard editor.commitText() else { return }
-        let asked = navigation
-        await editor.document.checkpointInBackground()
-        guard await editor.saveNow(alertAgain: true), navigation == asked, self.editor === editor else { return }
-        close()
     }
     private func leaveCurrent() -> Bool {
         guard let editor else { return true }
@@ -570,10 +560,7 @@ final class AppSession {
             else if wasRecording, !waiting.contains(gone.document.notebook.id) { (editor ?? gone).notice = EditorNotice(text: "The recording in “\(gone.document.notebook.title)” stopped and was saved, because the notebook left the screen.") }
         }
     }
-    /// Counts every change of tabs or panes, so a wait can tell that the user has gone somewhere else since.
-    @ObservationIgnored private var navigation = 0
     private func persistTabs() {
-        navigation += 1
         stopHiddenAudio()
         releasedPages = releasedPages.filter { openTabs.contains($0.key) }
         // For the next launch: a window at the library doesn't hide what another window has open.

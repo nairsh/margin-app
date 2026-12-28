@@ -7,3 +7,4 @@ sidebarItem_*           # built from a variable: ToggleListPopover(itemIdentifie
 assistantUndo           # the system keyboard's own button
 assistantRedo           # the system keyboard's own button
 layoutContinuous        # the test asserts that this control does not exist
+saveAsNameTextField     # the name field of the system save panel on the Mac

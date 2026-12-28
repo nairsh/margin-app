@@ -13,7 +13,7 @@ enum LibrarySheet: Identifiable {
     case smartFolder(SmartFolder?)
     case restore(BackupSheetModel)
     #if os(iOS)
-    case settings, newNotebook, newDocument, newFolder(parent: UUID?)
+    case settings, newDocument, newFolder(parent: UUID?)
     #endif
 
     var id: String {
@@ -30,7 +30,6 @@ enum LibrarySheet: Identifiable {
         case .restore(let model): "restore-\(model.id)"
         #if os(iOS)
         case .settings: "settings"
-        case .newNotebook: "newNotebook"
         case .newDocument: "newDocument"
         case .newFolder: "newFolder"
         #endif
@@ -79,8 +78,7 @@ extension LibraryView {
         Group {
             switch sheet {
             case .tags(let ids):
-                // The iPhone has no room for the tag editor.
-                DocumentTagsSheet(session: session, ids: ids, manage: compact ? nil : { self.sheet = nil; session.openTagEditor() })
+                DocumentTagsSheet(session: session, ids: ids, manage: { self.sheet = nil; session.openTagEditor() })
             case .folders(let request):
                 FolderSheet(session: session, request: request) { if selecting { endSelection() } }
             case .export(let notebook):
@@ -113,13 +111,8 @@ extension LibraryView {
                 } else {
                     SettingsSheet(shared: session.shared, openTour: openTourAfterSheet) { self.sheet = nil }   // R5
                 }
-            case .newNotebook:
-                NewNotebookSheet(session: session, folderID: folderID)
             case .newDocument:
-                NewDocumentSheet(session: session, folderID: folderID) { self.sheet = nil }
-                    .frame(idealWidth: 600)
-                    .presentationBackground(DS.token.surfaceRaised)
-                    .presentationSizing(.form.fitted(horizontal: true, vertical: true))
+                NewDocumentSheet(session: session, folderID: folderID) { self.sheet = nil }.newDocumentPresentation()
             case .newFolder(let parent):
                 NewFolderSheet(session: session, parentID: parent)
             #endif

@@ -60,7 +60,7 @@ extension LibraryView {
             .frame(height: 38)
             .background { Color.clear.contentShape(Rectangle()).gesture(WindowDragGesture()) }
             #endif
-            if search.active && session.editor == nil {
+            if search.active && session.editor == nil && !searchFieldOnPage {
                 librarySearchField
             } else if !usesAccessibleSidebar {
                 v35SearchButton

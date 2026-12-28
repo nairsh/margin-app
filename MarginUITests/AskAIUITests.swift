@@ -201,11 +201,8 @@ final class CompactAskAISpellcheckUITests: XCTestCase {
     }
 }
 
-/// Ask AI about the page: the iPhone layout's toolbar button (narrow windows), else the workspace "…" menu.
-@MainActor func openAskAboutPage(_ app: XCUIApplication) {
-    let direct = app.buttons["askAIButton"].firstMatch
-    if direct.exists && direct.isHittable { direct.tap() } else { tapMoreItem("askAIPageMenuButton", app) }
-}
+/// Ask AI about the page, in the "…" menu.
+@MainActor func openAskAboutPage(_ app: XCUIApplication) { tapMoreItem("askAIPageMenuButton", app) }
 
 /// Spellcheck popover, an Ask AI answer and Settings, for one appearance or window size.
 @MainActor func askAISpellcheckScreenshots(_ app: XCUIApplication, _ variant: String, test: XCTestCase) {
@@ -234,9 +231,7 @@ final class CompactAskAISpellcheckUITests: XCTestCase {
     }
     app.buttons["askAICloseButton"].tap()
     tapHome(app)
-    // Compact width moves Settings into the library's More menu.
-    let more = app.buttons["libraryMoreButton"]
-    if more.appears(timeout: 2), !app.buttons["settingsButton"].exists { more.tap() }
+    showSidebar(app)   // Settings is there; a narrow window keeps it closed
     XCTAssertTrue(app.buttons["settingsButton"].appears(timeout: 5))
     openSettings(app, section: "ai")
     XCTAssertTrue(app.switches["aiToggle"].appears(timeout: 5))

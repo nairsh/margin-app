@@ -88,11 +88,14 @@ final class CanvasLayers {
     /// The highlights of a PDF page, multiplied with the PDF under them, so its text stays black (THE-101). Other pages
     /// draw their paper and highlights in `committed`.
     let highlights: CATiledLayer = InkTiles()
-    let committed: CATiledLayer = InkTiles()
+    /// Holds the ink's tiles, and above them what stands in for them for a moment (a finished stroke, a dragged selection).
+    let committed = CALayer()
+    /// Hidden on a PDF page without ink: see-through tiles take as much memory as the PDF's.
+    private let inkTiles: CATiledLayer = InkTiles()
     let live = CALayer()
     private let tiles = TileDrawing()
     private let highlightTiles = TileDrawing(highlights: true)
-    private let pdfDrawing = PDFTileDrawing()
+    private let pdfDrawing = PDFTileDrawing(cache: .shared)
     private var previewTask: Task<Void, Never>?
     private var pictureTask: Task<Void, Never>?
     /// Under the tiles: a small picture of the page. Core Animation drops tiles it hasn't needed for a while and shows
@@ -108,6 +111,8 @@ final class CanvasLayers {
     private var shownImages: [String: RenderedThumbnail] = [:]
     private var previousSize: CGSize = .zero
     private var previousDisplayScale: CGFloat = 0
+    /// The last screen's: for a canvas that has no window for a moment.
+    var lastDisplayScale: CGFloat { previousDisplayScale > 0 ? previousDisplayScale : 2 }
     /// Incremental spatial-grid eraser session during an eraser drag (O(k) per sample; preview == commit).
     private var eraserSession: PageEditing.EraserSession?
     private var points: [StrokePoint] = []
@@ -190,7 +195,7 @@ final class CanvasLayers {
         pdf.tileSize = CGSize(width: 512, height: 512)
         pdf.levelsOfDetail = Self.detailBias + 1
         pdf.levelsOfDetailBias = Self.detailBias
-        for (layer, drawing) in [(committed, tiles), (highlights, highlightTiles)] {
+        for (layer, drawing) in [(inkTiles, tiles), (highlights, highlightTiles)] {
             layer.delegate = drawing
             layer.tileSize = CGSize(width: 512, height: 512)
             layer.levelsOfDetail = Self.detailBias + 1
@@ -198,12 +203,14 @@ final class CanvasLayers {
             layer.contentsScale = 2
             drawing.setOnDrawn { [weak self, weak drawing] generation, rect in if let drawing { self?.tilesDrew(drawing, generation, rect) } }
         }
+        inkTiles.isHidden = true
         highlights.isHidden = true
         live.allowsGroupOpacity = true
         trace.fillColor = nil
         trace.strokeColor = ColorRGBA.inkBlue.cgColor
         trace.lineWidth = 1.5
         trace.lineDashPattern = [5, 3]
+        committed.addSublayer(inkTiles)
         committed.addSublayer(trace)
     }
 
@@ -237,6 +244,15 @@ final class CanvasLayers {
         let begun = handoffs.filter { $0.waiting.allSatisfy(\.cover.isBegun) }.map(\.layer)
         if begun.count > done.count { drop(begun, after: 0.2, &partDrop) }
     }
+    /// A tile layer with nothing to show draws no tiles, so no held stroke may wait for them.
+    private func stopWaitingForHiddenTiles() {
+        guard !handoffs.isEmpty else { return }
+        for i in handoffs.indices {
+            handoffs[i].waiting.removeAll { $0.generation != nil && ($0.tiles === tiles ? inkTiles : highlights).isHidden }
+        }
+        let done = handoffs.filter { $0.waiting.allSatisfy(\.cover.isComplete) }.map(\.layer)   // also when none is left
+        if !done.isEmpty { drop(done, after: 0.035, &handoffDrop) }
+    }
     private func drop(_ layers: [CALayer], after seconds: Double, _ item: inout DispatchWorkItem?) {
         item?.cancel()
         let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.dropHandoffs(layers) } }
@@ -257,8 +273,8 @@ final class CanvasLayers {
         guard let lift else {
             guard let old = lifted else { return }
             lifted = nil
-            handoffs.append(Handoff(layer: old.layer, bounds: old.layer.frame.union(old.frame), page: committed.bounds, waiting: [tiles]))
-            tiles.setHasPendingHandoffs(true)
+            handoffs.append(Handoff(layer: old.layer, bounds: old.layer.frame.union(old.frame), page: committed.bounds, waiting: [tiles, highlightTiles]))
+            for drawing in [tiles, highlightTiles] { drawing.setHasPendingHandoffs(true) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
                 MainActor.assumeIsolated { self?.dropHandoffs([old.layer]) }
             }
@@ -356,11 +372,15 @@ final class CanvasLayers {
                 layer.position = .zero
                 layer.setAffineTransform(CGAffineTransform(scaleX: size.width / pageRect.width, y: size.height / pageRect.height))
             }
+            inkTiles.anchorPoint = .zero
+            inkTiles.position = .zero
+            inkTiles.bounds = pageRect
             // Tiling follows the layer's transform at native screen resolution, including
             // zoom. Each worker bitmap is 512 px, rather than a page-sized zoom bitmap.
-            committed.contentsScale = displayScale
+            inkTiles.contentsScale = displayScale
             highlights.contentsScale = displayScale
             pdf.contentsScale = displayScale
+            if previousDisplayScale != 0, displayScale != previousDisplayScale { dropTiles(hasPDF: page.pdfBacking != nil) }
             previousSize = size
             previousDisplayScale = displayScale
         }
@@ -412,7 +432,17 @@ final class CanvasLayers {
                 handoffs[i].waiting[j].generation = handoffs[i].waiting[j].tiles.latest
             }
         }
+        stopWaitingForHiddenTiles()
         updatePicture(Picture(page: page, content: content, images: images, pdfURL: pdfURL, renderer: renderer, complete: snapshot.revision != nil))
+    }
+
+    /// Tiles drawn for one screen scale show at the wrong size in another: twice as large when a Mac window comes to a
+    /// screen that isn't Retina. A hidden layer has none, nor has the PDF's on a page without one.
+    private func dropTiles(hasPDF: Bool) {
+        for case let layer as InkTiles in layers + (committed.sublayers ?? []) where !layer.isHidden && (hasPDF || layer !== pdf) {
+            layer.contents = nil
+            layer.setNeedsDisplay()
+        }
     }
 
     /// Highlights darken light paper and lighten dark paper, like `PageRenderer`.
@@ -421,21 +451,22 @@ final class CanvasLayers {
         guard highlights.compositingFilter as? String != highlightBlend else { return }
         highlights.compositingFilter = highlightBlend
         if !highlights.isHidden { highlights.setNeedsDisplay() }
-        committed.setNeedsDisplay()   // black ink shows light on a dark page
+        if !inkTiles.isHidden { inkTiles.setNeedsDisplay() }   // black ink shows light on a dark page
     }
 
     /// Draws `content` instead of the page's own in `area`; nil = everywhere.
     private func drawTiles(_ drawing: PageDrawing, content: PageContent, in area: CGRect?) {
-        func draw(_ layer: CATiledLayer, _ tiles: TileDrawing, in area: CGRect?) {
+        /// Hidden, a layer takes no memory for its tiles.
+        func draw(_ layer: CATiledLayer, _ tiles: TileDrawing, hidden: Bool) {
+            let wasHidden = layer.isHidden
+            layer.isHidden = hidden
+            guard !hidden else { if !wasHidden { layer.contents = nil }; return }
             tiles.set(page: drawing.page, content: content, images: shownImages, hiddenElementIDs: drawing.hiddenElementIDs)
-            if let area { layer.setNeedsDisplay(area) } else { layer.setNeedsDisplay() }
+            if let area, !wasHidden { layer.setNeedsDisplay(area) } else { layer.setNeedsDisplay() }
         }
-        draw(committed, tiles, in: area)
-        // Hidden, it takes no memory for its tiles.
-        let wasHidden = highlights.isHidden
-        highlights.isHidden = drawing.page.pdfBacking == nil || !content.elements.contains { if case .stroke(let s) = $0 { s.tool == .highlighter } else { false } }
-        if !highlights.isHidden { draw(highlights, highlightTiles, in: wasHidden ? nil : area) }
-        else if !wasHidden { highlights.contents = nil }
+        let parts = drawing.page.pdfBacking == nil ? (highlights: false, ink: true) : content.partsOverPDF
+        draw(inkTiles, tiles, hidden: !parts.ink)
+        draw(highlights, highlightTiles, hidden: !parts.highlights)
     }
 
     /// What `placeholder` is drawn from. `complete`: all of the page, not the strokes up to a moment of a recording.
@@ -490,6 +521,7 @@ final class CanvasLayers {
         var content = shown.snapshot.content
         content.elements = session.previewElements()
         drawTiles(shown, content: content, in: dirty.insetBy(dx: -2, dy: -2))
+        stopWaitingForHiddenTiles()
     }
 
     /// The strokes a highlight becomes on the lines of the PDF's text; nil when it isn't along text. Only while one is drawn.

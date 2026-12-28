@@ -92,7 +92,7 @@ extension LibraryView {
             .onChange(of: proxy.size) { newMenu = nil }   // the button is somewhere else now
         }
         .ignoresSafeArea()
-        .onDisappear { newMenu = nil }   // the window went to the iPhone layout
+        .onDisappear { newMenu = nil }
     }
 
     private var newOptions: some View {
@@ -101,6 +101,9 @@ extension LibraryView {
             newRows
             ScrollView { newRows }
         }
+        #if os(macOS)
+        .mMenuKeys { newMenu = nil }
+        #endif
         .mPanel(cornerRadius: DS.radius.menu, elevation: .popover)
         .accessibilityElement(children: .contain).accessibilityIdentifier("newMenu").accessibilityLabel("New")
         .accessibilityAddTraits(.isModal)

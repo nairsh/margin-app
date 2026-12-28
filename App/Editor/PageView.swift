@@ -14,7 +14,6 @@ struct PageView: View {
     @State private var reportedLoadError: String?
     /// The selection being dragged or resized on this page, until the page shows where it landed.
     @State private var lift: SelectionLift?
-    @Environment(\.mPhoneLayout) private var phoneLayout
     /// Follow mode: the strokes to draw at the playback position; nil draws all.
     @State private var followIDs: Set<UUID>?
     /// Recognised handwriting and PDF text, read by VoiceOver with the page.
@@ -57,7 +56,7 @@ struct PageView: View {
                     PlatformCanvas(page: page, snapshot: snapshot, images: display.images,
                                    pdfURL: page.pdfBacking.map { editor.document.assetURL($0.assetID) }, pdfRenderer: editor.pdfRenderer,
                                    input: editor.strokeInput, drawWithFinger: editor.drawWithFinger,
-                                   activity: { editor.gestureActivity($0) }, fitWidth: fitWidth,
+                                   activity: { editor.gestureActivity($0, on: page.id) }, fitWidth: fitWidth,
                                    textHighlight: editor.highlightsText(on: page) ? { editor.textHighlight($0, on: page.id) } : nil,
                                    // The canvas keeps the closures of the touch-down, so these know whether a box was open then.
                                    finish: { [boxWasOpen = editor.textPageID != nil, menuWasOpen = editor.canvasMenu != nil] stroke in
@@ -134,20 +133,14 @@ struct PageView: View {
                             .accessibilityIdentifier(current ? "searchHighlight" : "searchMatch")
                     }
                 }
-                // Compact width keeps the single-match highlight from the top search bar.
+                // A hit opened from the library search: the find bar isn't open.
                 if editor.find.matches.isEmpty, let hit = editor.searchHit, hit.pageID == page.id {
                     ForEach(Array(hit.matchRects.enumerated()), id: \.offset) { _, rect in
                         MatchMark(rect: rect, scale: scale, current: true).accessibilityIdentifier("searchHighlight")
                     }
                 }
                 if editor.selectionPageID == page.id, !editor.selection.isEmpty {
-                    // N3's selection chrome (box, handles, EditMenu) in the workspace; the iPhone layout keeps the
-                    // pre-V3.5 overlay (owner decision 5: the iPhone keeps its current UI this pass).
-                    if !phoneLayout || editor.showsLineToolbar {
-                        LassoSelectionOverlay(page: page, editor: editor, session: session, scale: scale, reflow: $reflow, lift: $lift)
-                    } else {
-                        selectionOverlay(scale: scale)
-                    }
+                    LassoSelectionOverlay(page: page, editor: editor, session: session, scale: scale, reflow: $reflow, lift: $lift)
                     if reflow?.ids == editor.selection.map(\.id) {
                         ReflowOverlay(page: page, editor: editor, session: session, scale: scale, state: $reflow)
                     }
@@ -239,33 +232,6 @@ struct PageView: View {
         }
     }
 
-    private func selectionOverlay(scale: CGFloat) -> some View {
-        let bounds = editor.paddedSelectionBounds.applying(lift.flatMap { $0.landsAt == nil ? $0.transform : nil } ?? .identity)
-        return Rectangle().fill(.blue.opacity(0.05)).overlay(Rectangle().stroke(.blue, style: StrokeStyle(lineWidth: 1.5, dash: [5, 3])))
-            .frame(width: max(20, bounds.width * scale), height: max(20, bounds.height * scale))
-            .overlay(alignment: .topTrailing) {
-                MMenu {
-                    Button("Cut") { editor.cutSelection() }
-                    Button("Copy") { editor.clipboard = editor.selection }
-                    Button("Paste") { editor.paste(into: page.id) }.disabled(editor.clipboard.isEmpty)
-                    Button("Delete", role: .destructive) { editor.deleteSelection() }
-                    Button("Duplicate") { editor.duplicateSelection() }
-                    SelectionActionItems(page: page, editor: editor, session: session, reflow: $reflow)
-                    SelectionColourAndResize(editor: editor)
-                } label: { Image(systemName: "ellipsis.circle.fill").font(.title2).background(.background, in: Circle()).tapTarget() }
-                .padding(4).accessibilityLabel("Selection actions").accessibilityIdentifier("selectionActions")
-            }
-            .accessibilityElement(children: .contain).accessibilityIdentifier("selectionBox")
-            .accessibilityLabel(editor.selection.count == 1 ? "Selection, 1 item" : "Selection, \(editor.selection.count) items")
-            .accessibilityValue(TestHooks.current.debugValues ? bounds.coordinateDescription : "")
-            .modifier(SelectionDrag(editor: editor, pageID: page.id, lift: $lift, transform: { value in
-                CGAffineTransform(translationX: value.translation.width / scale, y: value.translation.height / scale)
-            }, commit: { t in
-                editor.moveSelection(dx: t.tx, dy: t.ty)
-                session.activateSplitPane(of: editor)
-            }))
-            .offset(x: bounds.minX * scale, y: bounds.minY * scale)
-    }
 }
 
 struct PageFrames: PreferenceKey {

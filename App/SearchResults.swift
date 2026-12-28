@@ -1,25 +1,6 @@
 import MarginCore
 import SwiftUI
 
-struct SearchResultRow: View {
-    let hit: SearchHit
-    let summary: NotebookSummary?
-    let pageNumber: Int?
-    var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(summary?.title ?? "Notebook").mText(.headline)
-            if let pageNumber { Text("Page \(pageNumber)").mText(.caption).foregroundStyle(DS.token.textSecondary) }
-            if hit.source == .bookmark {
-                // The snippet is the bookmark's title, so say where it came from.
-                Label { Text("Bookmark").foregroundStyle(DS.token.textSecondary) } icon: { Image(systemName: "bookmark.fill").foregroundStyle(.red) }
-                    .mText(.caption)
-            }
-            Text(hit.snippet).lineLimit(3).mText(.callout)
-            if hit.isSimilar { SimilarMatchLabel() }
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6).contentShape(Rectangle())
-    }
-}
-
 /// Marks a hit found through a similar word: handwriting or PDF text that OCR probably misread (ADR-026).
 struct SimilarMatchLabel: View {
     var body: some View {
@@ -28,7 +9,7 @@ struct SimilarMatchLabel: View {
     }
 }
 
-/// The matches the compact search bar and the Mac's search sidebar step through. (The find bar has its own rules:
+/// The matches the Mac's search sidebar steps through. (The find bar has its own rules:
 /// `DocumentFind`.)
 @MainActor @Observable
 final class NotebookMatches {
@@ -80,46 +61,5 @@ final class NotebookMatches {
         guard hits.indices.contains(selected) else { return "No results" }
         let page = editor.pageIndex(of: hits[selected].pageID).map { ", page \($0 + 1)" } ?? ""
         return "Match \(selected + 1) of \(hits.count)\(page)"
-    }
-}
-
-struct NotebookSearch: View {
-    @Bindable var editor: EditorState
-    let session: AppSession
-    @State private var matches = NotebookMatches()
-    @FocusState private var focused: Bool
-    let dismiss: () -> Void
-
-    var body: some View {
-        VStack(spacing: 6) {
-            HStack {
-                TextField("Search this notebook", text: $editor.find.query).textFieldStyle(.roundedBorder)
-                    .focused($focused).accessibilityIdentifier("notebookSearchField")
-                if isSimilar { SimilarMatchLabel() }
-                Text(matches.countText).mText(.caption).monospacedDigit()
-                Button { move(-1) } label: { Image(systemName: "chevron.up").tapTarget() }.disabled(matches.hits.isEmpty).accessibilityLabel("Previous match")
-                Button { move(1) } label: { Image(systemName: "chevron.down").tapTarget() }.disabled(matches.hits.isEmpty).accessibilityLabel("Next match")
-                Button { editor.searchHit = nil; dismiss() } label: { Image(systemName: "xmark").tapTarget() }.accessibilityLabel("Close search")
-            }
-            if let error = matches.error { Text(error).mText(.caption).foregroundStyle(DS.token.accentRed) }
-            if editor.find.query.count > 1024 { Text("Use a shorter search (up to 1,024 characters).").mText(.caption) }
-        }.padding(10).background(.bar)
-            .onAppear { focused = editor.findTakesFocus }
-            // ⌘F again while open: take focus back.
-            .onChange(of: editor.findFocusRequest) { _, _ in focused = true }
-            // Its highlight goes with it (resize to the find bar, tab switch, close).
-            .onDisappear { editor.clearFindMatches() }
-            .task(id: "\(editor.find.query)-\(session.shared.searchState)") {
-                if await matches.search(in: editor, session: session), !editor.find.query.isEmpty { announceMatch() }
-            }
-    }
-    private var isSimilar: Bool { matches.hits.indices.contains(matches.selected) && matches.hits[matches.selected].isSimilar }
-    private func move(_ delta: Int) {
-        guard !matches.hits.isEmpty else { return }
-        matches.move(delta, in: editor)
-        announceMatch()
-    }
-    private func announceMatch() {
-        AccessibilityNotification.Announcement(matches.announcement(in: editor) + (isSimilar ? ", similar match" : "")).post()
     }
 }

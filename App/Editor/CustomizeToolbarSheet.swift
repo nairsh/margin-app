@@ -260,6 +260,7 @@ struct FlowLayout: Layout {
 struct iPadCustomizableTools: View {
     @Bindable var editor: EditorState
     @Environment(\.mWidthClass) private var workspaceSize
+    @Environment(\.mPhoneLayout) private var phoneLayout
     @State private var showingTools = false
     @State private var showingPresets = false
     @State private var toolButtonsWidth: CGFloat = 0
@@ -277,14 +278,29 @@ struct iPadCustomizableTools: View {
     /// The tools that fit beside the pens (at least the pen in use and its chevron); the rest go in "More tools".
     private var visibleToolLimit: Int {
         // The text controls need a divider and spacers (33) and one button (44), also with the pens switched off.
-        let hasText = items.contains { $0 == .text || $0 == .sticky }
-        return ToolbarLayout.fittingTools(items.count, width: toolsWidth, tool: 46, reserved: hasText ? 77 : layout.showsPenPresets ? 69 : 8,
-                                   maximum: workspaceSize == .compact ? (toolsWidth < 370 ? 4 : 7) : nil)
+        let hasText = phoneLayout || items.contains { $0 == .text || $0 == .sticky }
+        let reserved: Double = hasText ? 77 : layout.showsPenPresets ? 69 : 8
+        guard phoneLayout else {
+            return ToolbarLayout.fittingTools(items.count, width: toolsWidth, tool: 46, reserved: reserved,
+                                              maximum: workspaceSize == .compact ? (toolsWidth < 370 ? 4 : 7) : nil)
+        }
+        // In a row of their own, as many as fit beside "More tools", which also has the tools that aren't in the toolbar.
+        return min(items.count, ToolbarLayout.fittingTools(items.count + (toolsOutside.isEmpty ? 0 : 1), width: toolsWidth, tool: 46, reserved: reserved))
     }
     /// The width of the tool buttons, "More tools" included.
     private var toolRowWidth: CGFloat {
         let limit = visibleToolLimit
-        return CGFloat(limit < items.count ? limit + 1 : items.count) * 46
+        return CGFloat(hiddenItems.isEmpty ? limit : limit + 1) * 46
+    }
+
+    /// Behind "More tools": what the row has no room for. In a narrow window also what isn't in the toolbar, so recording,
+    /// sticky notes, the laser and shape snapping are there without Customize Toolbar.
+    private var hiddenItems: [MarginCore.ToolbarItem] {
+        items.dropFirst(visibleToolLimit) + toolsOutside
+    }
+    private var toolsOutside: [MarginCore.ToolbarItem] {
+        guard phoneLayout else { return [] }
+        return layout.moreTools.filter { MarginCore.ToolbarItem.available($0) && ($0 != .recordings || !editor.audio.recordings.isEmpty) }
     }
 
     private var visiblePresets: [PenPreset] { Array(editor.toolbarPresetOptions.presets.suffix(4)) }
@@ -305,22 +321,32 @@ struct iPadCustomizableTools: View {
                 ForEach(items.prefix(limit)) { item in
                     itemButton(item)
                 }
-                if items.count > limit {
-                    let more = items.dropFirst(limit)
-                    let toolsInside = more.compactMap { EditorTool(rawValue: $0.rawValue) }
-                    // Lit while the tool in use is in there, so there is always one.
-                    let toolInUseInside = more.contains { $0 == .shapesSnap ? editor.shapeTool : $0.rawValue == editor.tool.rawValue && !editor.shapeTool }
+                let hidden = hiddenItems
+                if !hidden.isEmpty {
+                    // Lit while the tool in use is in there, so there is always one. Not for the pencil when the pen button stands in for it.
+                    let penStandsIn = editor.tool == .pencil && items.prefix(limit).contains(.pen)
+                    let toolInUseInside = !penStandsIn && hidden.contains { $0 == .shapesSnap ? editor.shapeTool : tool(for: $0) == editor.tool && !editor.shapeTool }
                     WSToolButton(symbol: "ellipsis.circle", label: "More tools", selected: toolInUseInside) { showingTools.toggle() }
                         .accessibilityIdentifier("accessoriesMenu")
-                        // The tools inside keep their keys while the pop-over is closed.
                         .background {
-                            ForEach(toolsInside, id: \.self) { tool in
-                                Button(tool.label) { editor.selectTool(tool) }.toolKeyboardShortcut(tool).hidden()
+                            // Behind this button they have no button of their own for their keys and options.
+                            ForEach(hidden) { item in
+                                if let tool = tool(for: item) {
+                                    Button(tool.label) { editor.selectTool(tool) }.toolKeyboardShortcut(tool).hidden().accessibilityHidden(true)
+                                }
                             }
+                            Color.clear.modifier(ToolOptionsPopover(editor: editor, tool: editor.tool, shown: Binding(
+                                get: { !showingTools && hidden.contains { tool(for: $0) == optionsTool } ? optionsTool : nil }, set: { optionsTool = $0 })))
+                        }
+                        // The Pencil asks for a hidden tool's options while More tools is open: that closes first.
+                        .onChange(of: optionsTool) { _, tool in
+                            guard showingTools, let tool, hidden.contains(where: { self.tool(for: $0) == tool }) else { return }
+                            optionsTool = nil
+                            run(true) { optionsTool = tool }
                         }
                         .popover(isPresented: $showingTools) {
                             LazyVGrid(columns: Array(repeating: GridItem(.fixed(44)), count: 4)) {
-                                ForEach(more) { item in itemButton(item, inMore: true) }
+                                ForEach(hidden) { item in itemButton(item, inMore: true) }
                             }
                             .padding().frame(width: 244)
                             .presentationCompactAdaptation(.popover)
@@ -329,7 +355,8 @@ struct iPadCustomizableTools: View {
             }
             .fixedSize(horizontal: true, vertical: false)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { toolButtonsWidth = $0 }
-            if editor.showsSelectionInToolbar {
+            if editor.showsSelectionInToolbar && (!phoneLayout || toolsWidth - toolButtonsWidth - 33 >= 160) {
+                // In a narrow row they'd be cut off: the selection's "›" menu has them all.
                 divider
                 // Measured: the tool buttons, the divider and the bar's 4 pt end spacers leave this much room.
                 FittingSelectionToolbarActions(editor: editor, remainingWidth: toolsWidth - toolButtonsWidth - 33)
@@ -412,7 +439,7 @@ struct iPadCustomizableTools: View {
     @ViewBuilder private func itemButton(_ item: MarginCore.ToolbarItem, inMore: Bool = false) -> some View {
         switch item {
         case .pen, .pencil, .highlighter, .eraser, .lasso, .shapes, .text, .sticky, .laser:
-            if let tool = EditorTool(rawValue: item.rawValue) { toolButton(tool, inMore: inMore) }
+            if let tool = tool(for: item) { toolButton(tool, inMore: inMore) }
         case .image:
             if let insertImageMenu {
                 MMenu {
@@ -449,6 +476,15 @@ struct iPadCustomizableTools: View {
         }
     }
 
+    /// Runs what opens something of its own. A picker, sheet or alert can't open over the More tools pop-over: close that first.
+    private func run(_ inMore: Bool, _ action: @escaping () -> Void) {
+        guard inMore else { action(); return }
+        showingTools = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { action() }
+    }
+
+    private func tool(for item: MarginCore.ToolbarItem) -> EditorTool? { EditorTool(rawValue: item.rawValue) }
+
     /// A tool button with the iPad's identifiers (`toolPen`, `toolHighlighter`, …). Tapping the selected tool opens
     /// its N2 / T2a / T2b pop-up (a second tap closes it); a tool being used shows as selected.
     @ViewBuilder private func toolButton(_ tool: EditorTool, inMore: Bool) -> some View {
@@ -458,7 +494,7 @@ struct iPadCustomizableTools: View {
         let iconAsset = showsPencil ? nil : tool.iconAsset
         let button = WSToolButton(symbol: tool.symbol, label: tool.label, selected: selected, width: 36, height: 36,
                                   selectionRing: true, iconAsset: iconAsset, showsOptions: selected, shortcut: String(tool.shortcut).uppercased()) {
-            if chosen { optionsTool = optionsTool == tool ? nil : tool }
+            if chosen { run(inMore) { optionsTool = optionsTool == tool && !inMore ? nil : tool } }   // More shows them itself
             else {
                 withAnimation(DS.motion.quick) { editor.selectTool(tool) }
                 if inMore { showingTools = false }   // or the first stroke would only close it
@@ -467,9 +503,10 @@ struct iPadCustomizableTools: View {
         .accessibilityIdentifier(tool.identifier)
         .accessibilityValue(editor.chromeToolValue(tool))
         .accessibilityHint(chosen ? "Opens \(tool.label) options" : "")
-        .modifier(ToolOptionsPopover(editor: editor, tool: tool, shown: $optionsTool))
-        .background { Button(tool.label) { editor.selectTool(tool) }.toolKeyboardShortcut(tool).hidden() }
-        button
+        if inMore { button } else {
+            button.modifier(ToolOptionsPopover(editor: editor, tool: tool, shown: $optionsTool))
+                .background { Button(tool.label) { editor.selectTool(tool) }.toolKeyboardShortcut(tool).hidden() }
+        }
     }
 
     private func shapeSnapButton(_ inMore: Bool) -> some View {
@@ -490,16 +527,10 @@ struct iPadCustomizableTools: View {
         .mHitOutset()   // 36 pt workspace tool: 44 pt hit region on iPad
     }
 
-    /// From the More tools pop-over: closes it first, because no sheet or picker can open over it.
-    private func run(_ inMore: Bool, _ action: @escaping () -> Void) {
-        guard inMore else { action(); return }
-        showingTools = false
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { action() }
-    }
-
     private func audioButton(_ inMore: Bool) -> some View {
         let recording = editor.audio.recordingSince != nil
-        return Button { run(inMore) { editor.audio.toggleRecording() } } label: {
+        // Stopping closes nothing; the microphone alert can't open over the pop-over.
+        return Button { recording ? editor.audio.toggleRecording() : run(inMore) { editor.audio.toggleRecording() } } label: {
             Image(systemName: recording ? "stop.circle.fill" : "mic").font(.system(size: DS.workspace.toolGlyph))
                 .foregroundStyle(recording ? DS.token.accentRed : DS.token.textSecondary)
                 .frame(width: DS.workspace.tool.width + DS.workspace.touchExtra, height: DS.workspace.tool.height + DS.workspace.touchExtra)
@@ -522,6 +553,14 @@ struct iPadCustomizableTools: View {
             run(inMore) { if let id = editor.currentPageID { editor.panel = .history(id) } }
         }
         .accessibilityIdentifier("versionHistoryButton")
+    }
+}
+#endif
+
+#if os(iOS)
+extension View {
+    func toolKeyboardShortcut(_ tool: EditorTool) -> some View {
+        paneShortcut(KeyEquivalent(tool.shortcut), modifiers: [])
     }
 }
 #endif

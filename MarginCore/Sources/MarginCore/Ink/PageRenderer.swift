@@ -1,14 +1,19 @@
 import CoreGraphics
 import Foundation
 
-/// A cache shared by the threads that draw tiles.
+/// A cache shared by the threads that draw tiles. `limit` counts entries; `costLimit` adds up what each says it costs.
 final class BoundedCache<Key: Hashable, Value>: @unchecked Sendable {
     private let lock = NSLock()
     private let limit: Int
+    private let costLimit: Int
+    private let cost: @Sendable (Key) -> Int
     private var entries: [Key: Value] = [:]
+    private var total = 0
 
-    init(limit: Int) {
+    init(limit: Int, costLimit: Int = .max, cost: @escaping @Sendable (Key) -> Int = { _ in 0 }) {
         self.limit = limit
+        self.costLimit = costLimit
+        self.cost = cost
         entries.reserveCapacity(limit)
     }
 
@@ -29,15 +34,29 @@ final class BoundedCache<Key: Hashable, Value>: @unchecked Sendable {
     func set(_ new: [(Key, Value)]) {
         lock.withLock {
             if entries.count + new.count > limit {
-                for key in Array(entries.keys.prefix(max(new.count, entries.count / 2))) { entries[key] = nil }
+                for key in Array(entries.keys.prefix(max(new.count, entries.count / 2))) { remove(key) }
             }
-            for (key, value) in new { entries[key] = value }
+            let added = new.reduce(0) { $0 + cost($1.0) }
+            if total + added > costLimit {
+                for key in Array(entries.keys) {
+                    guard total > 0, total + added > costLimit / 2 else { break }
+                    remove(key)
+                }
+            }
+            for (key, value) in new where entries.updateValue(value, forKey: key) == nil { total += cost(key) }
         }
     }
 
-    func removeAll() {
-        lock.withLock { entries.removeAll(keepingCapacity: false) }
+    private func remove(_ key: Key) {
+        if entries.removeValue(forKey: key) != nil { total -= cost(key) }
     }
+
+    func removeAll() {
+        lock.withLock { entries.removeAll(keepingCapacity: false); total = 0 }
+    }
+
+    /// Entries and their cost, for tests.
+    var size: (count: Int, cost: Int) { lock.withLock { (entries.count, total) } }
 }
 
 /// Everything the outline depends on, without comparing every point.
@@ -67,7 +86,7 @@ private struct StrokeOutlineKey: Hashable {
 /// (`isFlipped = true`); `thumbnail` sets up its own bitmap. CoreText and image
 /// drawing assume y up, so each text/image element is flipped locally.
 public enum PageRenderer {
-    private static let strokeCache = BoundedCache<StrokeOutlineKey, CGPath>(limit: 16384)
+    private static let strokeCache = BoundedCache<StrokeOutlineKey, CGPath>(limit: 16384, costLimit: 1_500_000) { $0.pointCount }
 
     /// Frees cached fonts, text layouts and stroke outlines. Call on memory warnings.
     public static func clearCaches() {

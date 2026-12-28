@@ -111,7 +111,7 @@ final class FoldersUITests: XCTestCase {
     func testFoldersAndShareInCompactWidth() {
         let app = launchApp(Seed.folders)
         narrowWindow(app)
-        app.buttons["backToLibraryButton"].tap()   // a narrow window uses the iPhone layout
+        tapHome(app)
         let tile = app.buttons["notebookTile_Welcome to Margin"]
         XCTAssertTrue(tile.appears(timeout: 8))
         openFolders(app, tile)

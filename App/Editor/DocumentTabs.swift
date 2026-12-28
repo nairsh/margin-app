@@ -12,10 +12,13 @@ struct V35TabRow: View {
     @State private var width: CGFloat = 0
     @Environment(\.mMetrics) private var metrics
     @Environment(\.mWindowButtons) private var windowButtons
+    @Environment(\.mPhoneLayout) private var phoneLayout
+    /// A narrow window shows one document at a time: the pair are two tabs there.
+    private var split: SplitLayout? { phoneLayout ? nil : session.split }
 
     private var tabs: [NotebookSummary] {
         // In split view the pair shows as one paired tab, so neither document also gets its own tab.
-        let paired: Set<UUID> = session.split.map { [$0.leftID, $0.rightID] } ?? []
+        let paired: Set<UUID> = split.map { [$0.leftID, $0.rightID] } ?? []
         return session.openTabs.compactMap { id in
             paired.contains(id) ? nil : session.library.summary(id)
         }
@@ -26,15 +29,15 @@ struct V35TabRow: View {
         let mac = metrics.isMac
         let current = session.editor?.document.notebook.id
         // The buttons after the tabs, the row's paddings, and in split view the paired tab.
-        let room = Double(width) - 120 - Double(windowButtons) - (session.split == nil ? 0 : Double(MSplitTab.width(mac: mac)) + 4)
-        let layout = TabRowLayout(count: tabs.count, room: room, hasActive: session.split == nil)
+        let room = Double(width) - 120 - Double(windowButtons) - (split == nil ? 0 : Double(MSplitTab.width(mac: mac)) + 4)
+        let layout = TabRowLayout(count: tabs.count, room: room, hasActive: split == nil)
         let macWidth: CGFloat = tabs.count > 5 ? 124 : 180
         let overflows = mac ? CGFloat(tabs.count) * (macWidth + 4) + 120 > width : layout.overflows
         HStack(spacing: 4) {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 4) {
-                        if session.split != nil { MSplitTab(session: session, commands: commands) }
+                        if split != nil { MSplitTab(session: session, commands: commands) }
                         ForEach(Array(tabs.enumerated()), id: \.element.id) { index, notebook in
                             tab(notebook, index: index, width: mac ? macWidth : CGFloat(notebook.id == current ? layout.active : layout.inactive))
                                 .id(notebook.id).transition(DS.motion.fade)
@@ -77,7 +80,7 @@ struct V35TabRow: View {
     }
 
     private var newButton: some View {
-        MToolButton(symbol: "plus", label: metrics.isMac ? "New Tab" : "New notebook", size: .compact, shortcut: metrics.isMac ? "⌘T" : nil, action: newTab)
+        MToolButton(symbol: "plus", label: "New notebook", size: .compact, shortcut: metrics.isMac ? "⌥⌘N" : nil, action: newTab)
             .mHitOutset()
             .accessibilityIdentifier("newTabButton")
     }
@@ -100,7 +103,7 @@ struct V35TabRow: View {
         }
         .contextMenu {
             Group {
-                if session.split?.contains(id) != true {
+                if !phoneLayout, session.split?.contains(id) != true {
                     Button("Open in Split", systemImage: "rectangle.split.2x1") { session.openInSplit(id) }
                         .accessibilityIdentifier("openInSplitButton")
                 }

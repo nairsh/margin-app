@@ -48,13 +48,7 @@ extension XCTestCase {
     /// Rectangle-lassoes the fixture's handwriting, then the selection menu's Reflow.
     func openReflow(_ app: XCUIApplication) {
         lasso(from: (0.50, 0.33), to: (0.94, 0.41), app)
-        // Regular width shows the N3 EditMenu above the box; compact width keeps the pre-V3.5 overlay
-        // (owner decision 5), whose actions live behind the "Selection actions" menu.
-        if app.otherElements["lassoMenu"].appears(timeout: 2) {
-            app.buttons["lassoAction_more"].tap()
-        } else {
-            app.buttons["selectionActions"].waitAndTap()
-        }
+        app.buttons["lassoAction_more"].waitAndTap()
         let reflow = app.buttons["reflowSelectionButton"]
         XCTAssertTrue(reflow.appears(timeout: 5))
         waitStill(reflow)   // the menu grows open; at large text it also scrolls

@@ -747,7 +747,7 @@ final class AudioController {
         let document = document
         Task { [weak self] in
             var contents: [PageContent] = []
-            for id in pages { if let c = try? await document.loadContent(for: id) { contents.append(c) } }
+            for id in pages { if let c = try? await document.loadContentForThumbnail(for: id) { contents.append(c) } }
             guard let self, self.current?.id == recording.id else { return }
             self.moments = AudioSync.keyMoments(in: contents, recording: recording)
             self.visits = AudioSync.pageVisits(in: contents, recording: recording)

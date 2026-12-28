@@ -3,7 +3,7 @@ import MarginCore
 import SwiftUI
 
 /// The Mac and iPad layout (Figma V3.5 frames R1, R2, M1): a full-height sidebar and an edge-to-edge main area with the open
-/// document or a library page. iPhone keeps `iosRoot`.
+/// document or a library page.
 extension LibraryView {
     // MARK: Root
 
@@ -34,6 +34,7 @@ extension LibraryView {
                     // The library moves with it. An open page takes its new place at once: one that slid along would bend a
                     // stroke that starts meanwhile (THE-127).
                     .animation(session.editor == nil ? DS.motion.panel : nil, value: hidden)
+                    .accessibilityHidden(!hidden && WidthClass(width: proxy.size.width) == .compact)   // behind the drawer
                     .environment(\.mWindowButtons, hidden || WidthClass(width: proxy.size.width) == .compact ? windowButtons : 0)   // else the sidebar has the corner
             }
             #if os(iOS)
@@ -50,7 +51,7 @@ extension LibraryView {
                     if !hidden && WidthClass(width: proxy.size.width) == .compact {
                         Color.black.opacity(0.15).ignoresSafeArea().onTapGesture { toggleSidebar() }
                             .transition(DS.motion.fade)
-                        v35Sidebar.frame(width: librarySidebarWidth)
+                        v35Sidebar.frame(width: min(librarySidebarWidth, proxy.size.width - 56))   // room beside it to tap it away
                             .background(DS.token.surfaceWindow)
                             .transition(DS.motion.slide(.leading))
                     }
@@ -69,13 +70,17 @@ extension LibraryView {
         #if os(macOS)
         .background(DSTransparentTitleBar())
         .ignoresSafeArea()
+        .environment(\.windowIsCovered, windowCover != nil)
         .overlay { macOverlay.animation(DS.motion.standard, value: overlay) }
         // Only the Mac menu bar reads the table today; the iPad menu bar (phase 7) will publish it there too.
         .focusedSceneValue(\.marginCommands, commandHandlers)
+        .focusedSceneValue(\.marginWindowCover, windowCover)
         // ⌘1 grid, ⌘2 list on the Mac library (frame M8 view switch). Hidden buttons: the keys only.
         .background {
-            Button("Grid view") { listMode = false }.keyboardShortcut("1", modifiers: .command).hidden()
-            Button("List view") { listMode = true }.keyboardShortcut("2", modifiers: .command).hidden()
+            Group {
+                Button("Grid view") { listMode = false }.keyboardShortcut("1", modifiers: .command)
+                Button("List view") { listMode = true }.keyboardShortcut("2", modifiers: .command)
+            }.disabled(windowCover != nil).hidden()
         }
         #else
         .onChange(of: session.editor == nil) { _, closed in if closed { sidebarPinned = false } }
@@ -99,6 +104,13 @@ extension LibraryView {
         .onChange(of: selecting ? selectableDocs.map(\.id) : []) { before, now in selectedDocs.subtract(Set(before).subtracting(now)) }
         .onChange(of: session.editor == nil) { endSelection(); newMenu = nil }
     }
+
+    #if os(macOS)
+    /// What is drawn over the whole window without being a sheet.
+    private var windowCover: MarginWindowCover? {
+        overlay != nil || session.tagEditor != nil ? .form : quickOpenShown ? .palette : nil
+    }
+    #endif
 
     /// The sync menu, above the pages. Its "Restore from Backup…" opens a system sheet, which is dropped when asked for
     /// in the same update as an overlay's removal: it waits for `onDisappear` and one run-loop pass.
@@ -132,7 +144,7 @@ extension LibraryView {
     /// traffic lights.
     @ViewBuilder func v35Main(sidebarHidden: Bool) -> some View {
         Group {
-            if session.split != nil {
+            if showsSplit {
                 // Frames N12/M5 split view: two editors side by side under one paired tab.
                 SplitEditorView(session: session, sidebarHidden: sidebarHidden,
                                 chromeFor: { workspaceChrome(for: $0, sidebarHidden: sidebarHidden) }, newTab: { newNotebookAction() })
@@ -185,8 +197,21 @@ extension LibraryView {
                                 MToolButton(symbol: "sidebar.left", label: "Show sidebar", action: toggleSidebar)
                                     .accessibilityIdentifier("toggleSidebarButton")
                                 Spacer()
+                                // B2 (660 pt) has only the toggle. Narrower, the page's header has no room for New, and the
+                                // sidebar covers most of the page: the two things people come for stay one tap away.
+                                // The sidebar's footer names a sync problem, but it is closed here. (A recovered notebook has
+                                // its banner on the page.)
+                                if compact && session.shared.syncStatus().needsAttention {
+                                    ToolbarSyncStatusButton(shared: session.shared) { syncMenu = .toolbar }
+                                }
+                                if compact && !search.active {
+                                    MToolButton(symbol: "magnifyingglass", label: "Search all notes", action: startSearch)
+                                        .accessibilityIdentifier("librarySearchButton")
+                                    NewButton(iconOnly: true, filled: true, press: pressNew).accessibilityIdentifier("newButton")
+                                        .padding(.leading, 4)
+                                }
                             }
-                            .padding(.leading, 12 + windowButtons).padding(.top, 6)
+                            .padding(.leading, 12 + windowButtons).padding(.trailing, 12).padding(.top, 6)
                         }
                         #endif
                     }
@@ -202,6 +227,10 @@ extension LibraryView {
         // tidies up shared state (visible pages, find) when it goes.
     }
 
+    /// Two pages side by side don't fit a phone or a narrow window: it shows the active one, and the other as a tab. The
+    /// split is kept, and comes back when the window is wide enough.
+    var showsSplit: Bool { session.split != nil && !compact }
+
     /// The sidebar toggle, Home and the open document's library commands, for the editor's toolbar and menus.
     func workspaceChrome(for id: UUID, sidebarHidden: Bool) -> WorkspaceChrome {
         let summary = session.library.summary(id)
@@ -214,7 +243,7 @@ extension LibraryView {
                                      documentCommands: summary.map(documentCommands(for:)) ?? CommandHandlers(), location: location)
         let liveCount = session.openTabs.reduce(0) { $0 + (session.library.summary($1) != nil ? 1 : 0) }
         // In split view the paired tab row belongs to the split editor, not to each pane's toolbar.
-        if liveCount >= 2 && session.split == nil {
+        if liveCount >= 2 && !showsSplit {
             chrome.showsTabs = true
             #if os(macOS)
             chrome.tabRow = { [session] commands in
@@ -275,9 +304,7 @@ extension LibraryView {
         RepairBanner(session: session)
         if search.active { searchPage }
         else if let savedQuery {
-            HStack(alignment: .bottom) {
-                WSPageHeader(title: title)
-                Spacer()
+            pageHeaderRow(stacked: compact && selecting, alignment: .bottom) { WSPageHeader(title: title) } trailing: {
                 if selecting { selectionControls() } else if matches?.notebooks.isEmpty == false { selectToolButton() }
             }
             LibraryMatchesView(session: session, query: savedQuery, matches: $matches) {
@@ -309,6 +336,7 @@ extension LibraryView {
         endSelection()   // the bar must not act on documents the results hide
         let openID = session.activeID
         let documentFolder = openID.flatMap { session.library.summary($0) }.flatMap { session.library.primaryFolder(in: $0.folderIDs)?.id }
+        compactSidebarShown = false   // the field is on the page there
         showLibrary()
         search.start(folder: folderID, notebook: openID, documentFolder: documentFolder)
     }
@@ -364,8 +392,7 @@ extension LibraryView {
         #if os(macOS)
         present(.newDocument)
         #else
-        // iPhone and compact width aren't restyled (owner decision 5): they keep their own form.
-        sheet = compact ? .newNotebook : .newDocument
+        sheet = .newDocument
         #endif
     }
 
@@ -420,7 +447,9 @@ extension LibraryView {
     /// Wider at accessibility sizes, so the names can be read.
     func folderCards(_ folders: [Folder]) -> some View {
         let large = typeMetrics.usesListLayout
-        return LazyVGrid(columns: [GridItem(.adaptive(minimum: large ? 260 : 180, maximum: large ? .infinity : 240), spacing: 16)], alignment: .leading, spacing: 12) {
+        let column = compact ? GridItem(.adaptive(minimum: 220), spacing: 12)
+            : GridItem(.adaptive(minimum: large ? 260 : 180, maximum: large ? .infinity : 240), spacing: 16)
+        return LazyVGrid(columns: [column], alignment: .leading, spacing: 12) {
             ForEach(folders) { folder in
                 let inside = Self.contentsText(folders: session.library.childFolders(of: folder.id).count,
                                                documents: session.library.notebookCount(inFolder: folder.id))
@@ -476,7 +505,7 @@ extension LibraryView {
     /// V3.5 DocCards in a grid: `columns` fixed (Home rows) or as many 180 pt cards as fit.
     func documentGrid(_ docs: [NotebookSummary], columns: Int?, matched: Bool = false) -> some View {
         let grid = columns.map { Array(repeating: GridItem(.flexible(), spacing: 16, alignment: .top), count: $0) }
-            ?? [GridItem(.adaptive(minimum: 180, maximum: 260), spacing: 16, alignment: .top)]
+            ?? [GridItem(.adaptive(minimum: compact ? 130 : 180, maximum: 260), spacing: 16, alignment: .top)]
         return LazyVGrid(columns: grid, alignment: .leading, spacing: 20) {
             ForEach(docs) { notebook in
                 let selected = selectedDocs.contains(notebook.id)
@@ -542,21 +571,23 @@ extension LibraryView {
     @ViewBuilder func folderPageHeader(_ folder: Folder, docs: [NotebookSummary]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             folderPath(folder).padding(.bottom, 8)
-            HStack(alignment: .center, spacing: 14) {
-                WSFolderIcon(folder: folder, width: 51)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(folder.name).mText(.titleLarge).foregroundStyle(DS.token.textPrimary).lineLimit(1).accessibilityAddTraits(.isHeader)
-                    Text(Self.contentsText(folders: folders.count, documents: notebooks.count)).mText(.caption).foregroundStyle(DS.token.textSecondary)
+            pageHeaderRow(stacked: compact) {
+                HStack(spacing: 14) {
+                    WSFolderIcon(folder: folder, width: 51)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(folder.name).mText(.titleLarge).foregroundStyle(DS.token.textPrimary).lineLimit(1).accessibilityAddTraits(.isHeader)
+                        Text(Self.contentsText(folders: folders.count, documents: notebooks.count)).mText(.caption).foregroundStyle(DS.token.textSecondary)
+                    }
+                    .contextMenu { folderMenu(folder) }
                 }
-                .contextMenu { folderMenu(folder) }
-                Spacer(minLength: 8)
+            } trailing: {
                 if selecting {
                     selectionControls()
                 } else {
                     HStack(spacing: 8) {
                         MTypeFilterPopUp(filter: $filter)
                         if !docs.isEmpty { selectToolButton() }
-                        NewButton(press: pressNew).accessibilityIdentifier("folderNewButton")
+                        if !compact { NewButton(press: pressNew).accessibilityIdentifier("folderNewButton") }
                     }
                     .accessibilityHidden(headerPinned)
                 }
@@ -603,6 +634,15 @@ extension LibraryView {
         folders + documents == 0 ? "Empty" : countText(folders: folders, documents: documents)
     }
 
+    /// A page's title and, at the trailing edge, what can be done there; under the title where both don't fit.
+    @ViewBuilder func pageHeaderRow(stacked: Bool, alignment: VerticalAlignment = .center, @ViewBuilder leading: () -> some View, @ViewBuilder trailing: () -> some View) -> some View {
+        if stacked {
+            VStack(alignment: .leading, spacing: 10) { leading(); trailing() }.frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            HStack(alignment: alignment, spacing: 14) { leading(); Spacer(minLength: 8); trailing() }
+        }
+    }
+
     static func countText(folders: Int, documents: Int, separator: String = " · ") -> String {
         var parts: [String] = []
         if folders > 0 { parts.append(folders == 1 ? "1 folder" : "\(folders) folders") }
@@ -614,17 +654,24 @@ extension LibraryView {
     func folderPath(_ folder: Folder) -> some View {
         let above = session.library.folderPath(to: folder.parentID)
         let steps: [(String, LibraryRoute)] = [("Home", LibraryRoute.home)] + above.map { ($0.name, LibraryRoute.folder($0.id)) }
-        return HStack(spacing: 4) {
+        return ViewThatFits(in: .horizontal) {
+            folderPathRow(steps, from: 0)
+            folderPathRow(steps, from: steps.count - 1)   // too deep for the width: the folder above, which leads to the rest
+        }
+        .frame(minHeight: 16)
+    }
+
+    private func folderPathRow(_ steps: [(String, LibraryRoute)], from first: Int) -> some View {
+        HStack(spacing: 4) {
             Image(systemName: "chevron.left").font(.system(size: 9, weight: .semibold)).foregroundStyle(DS.token.accentBlue).accessibilityHidden(true)
-            ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
-                if index > 0 { Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(DS.token.textTertiary) }
-                Button(step.0) { select(step.1) }
+            ForEach(Array(steps.enumerated()).dropFirst(first), id: \.offset) { index, step in
+                if index > first { Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(DS.token.textTertiary) }
+                Button { select(step.1) } label: { Text(step.0).mHitOutset() }
                     .buttonStyle(MPressStyle()).mText(.footnote).foregroundStyle(DS.token.accentBlue).lineLimit(1)
                     .accessibilityLabel(index == steps.count - 1 ? "Back to \(step.0)" : step.0)
                     .accessibilityIdentifier(index == steps.count - 1 ? "folderBackButton" : "folderPath_\(step.0)")
             }
         }
-        .frame(minHeight: 16)
     }
 
     /// Figma Sort menu: sort icon and the order's name on `control/active`.
@@ -634,7 +681,7 @@ extension LibraryView {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "arrow.up.arrow.down").font(.system(size: 13, weight: .medium)).frame(width: 18, height: 18)
-                Text(sortTitle).mText(.footnoteMedium)
+                if !compact { Text(sortTitle).mText(.footnoteMedium) }
             }
             .foregroundStyle(DS.token.textSecondary)
             .padding(.horizontal, 10).frame(height: 32)
@@ -676,10 +723,10 @@ extension LibraryView {
     // MARK: Recents and Favorites
 
     @ViewBuilder var collectionPage: some View {
-        HStack(alignment: .bottom) {
-            WSPageHeader(title: title)
-            Spacer()
-            if selecting { selectionControls() } else if !notebooks.isEmpty { selectToolButton() }
+        pageHeaderRow(stacked: compact && selecting, alignment: .bottom) { WSPageHeader(title: title) } trailing: {
+            if selecting { selectionControls() } else if !notebooks.isEmpty {
+                HStack(spacing: 6) { if compact && location != .recents { sortMenu }; selectToolButton() }
+            }
         }
         if notebooks.isEmpty {
             if location == .recents {

@@ -165,7 +165,7 @@ struct LibraryMatchesView<Documents: View>: View {
                     }
                     if !matches.pages.isEmpty {
                         MSectionTitle(title: "Pages")
-                        ForEach(matches.pages, id: \.pageID) { page in
+                        LazyVStack(spacing: 20) { ForEach(matches.pages, id: \.pageID) { page in
                             Button { session.openFromLibrary(page.notebookID, page: page.pageID) } label: {
                                 HStack(spacing: 14) {
                                     Image(systemName: "doc.text").font(.system(size: 18)).foregroundStyle(DS.token.accentBlue).accessibilityHidden(true)
@@ -176,7 +176,7 @@ struct LibraryMatchesView<Documents: View>: View {
                                     Spacer(); Image(systemName: "chevron.right").foregroundStyle(DS.token.textTertiary).accessibilityHidden(true)
                                 }.padding(16).wsCard(fill: DS.token.surfaceRaised)
                             }.buttonStyle(.plain).accessibilityIdentifier("matchedPage_\(page.pageIndex + 1)")
-                        }
+                        } }
                     }
                 }
             } else { ProgressView("Finding notes…").frame(maxWidth: .infinity) }

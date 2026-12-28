@@ -342,14 +342,13 @@ final class CompactAudioFlashcardsUITests: XCTestCase {
         playerAndReviewScreenshots(app, "compact")
     }
 
-    /// THE-21: crossing the width where the window changes to the iPhone layout rebuilds the editor; the recording goes on.
+    /// THE-21: the recording goes on when the window gets narrow.
     func testRecordingGoesOnWhenTheWindowGetsNarrow() {
         let app = launchApp(Seed.audioCards + ["-MarginUITestToolbarLayout", "+audio,+pen,+recordings"])
         moreTools(app, for: "recordButton")
         app.buttons["recordButton"].tap()
         XCTAssertTrue(app.otherElements["recordingIndicator"].appears(timeout: 8))
         narrowWindow(app)
-        XCTAssertTrue(app.buttons["backToLibraryButton"].appears(timeout: 5), "the iPhone layout")
         XCTAssertTrue(app.otherElements["recordingIndicator"].exists)
         shot("recording compact", app)
         app.buttons["stopRecordingButton"].tap()

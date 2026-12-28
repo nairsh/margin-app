@@ -39,7 +39,9 @@ struct PageNavigator: View {
     /// B11 "Move to Page…" prompt.
     @State private var moveTarget: UUID?
     private var notebook: Notebook { editor.document.notebook }
-    private var outlineKey: String { notebook.pages.map { "\($0.id)-\(String(describing: $0.pdfBacking))" }.joined() }
+    /// What the outline depends on. Compared after every stroke, over all pages, so no text is built for it.
+    private struct OutlinePage: Equatable { let id: UUID, pdf: PDFPageRef? }
+    private var outlineKey: [OutlinePage] { notebook.pages.map { OutlinePage(id: $0.id, pdf: $0.pdfBacking) } }
     /// The Mac sidebar always shows the Outline tab (with its empty state); iOS hides it until the PDF has an outline.
     private var showsOutlineTab: Bool {
         #if os(macOS)

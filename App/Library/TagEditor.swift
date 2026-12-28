@@ -103,6 +103,8 @@ struct MTagColorSwatches: View {
 struct MTagEditorDetail: View {
     @Bindable var model: TagEditorModel
     let close: () -> Void
+    /// Type at once. Not in a narrow window, where the keyboard would cover the list of tags.
+    var autofocus = true
     @State private var confirmDelete = false
     @FocusState private var nameFocused: Bool
     @Environment(\.mMetrics) private var metrics
@@ -121,6 +123,10 @@ struct MTagEditorDetail: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 24).padding(.top, 18)
+        #if os(macOS)
+        // The sheet's own Esc needs the focus inside it. While the question is up, Esc answers that.
+        .background { if !confirmDelete { Button("Close") { close() }.keyboardShortcut(.cancelAction).hidden() } }
+        #endif
     }
 
     private var header: some View {
@@ -154,7 +160,7 @@ struct MTagEditorDetail: View {
             .accessibilityLabel("Tag name")
             .accessibilityIdentifier("tagNameField")
             // Only when the editor opens, not on every tag change: tapping a row should not raise the keyboard over the sheet.
-            .onAppear { DispatchQueue.main.async { nameFocused = true } }
+            .onAppear { if autofocus { DispatchQueue.main.async { nameFocused = true } } }
     }
 
     @ViewBuilder private var deleteRow: some View {
@@ -276,17 +282,22 @@ struct MTagEditorDetail: View {
 /// `MTagEditorDetail` (`surface/raised`).
 struct TagEditorSheet: View {
     @State var model: TagEditorModel
+    /// The list above the tag instead of beside it.
+    let narrow: Bool
     let close: () -> Void
 
     var body: some View {
-        HStack(spacing: 0) {
+        let layout = narrow ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        layout {
             MTagEditorList(model: model)
-                .frame(width: 250)
+                .frame(width: narrow ? nil : 250)
                 .frame(maxHeight: .infinity, alignment: .top)
                 .background(DS.token.surfaceWindow)
-                .overlay(alignment: .trailing) { DS.token.borderSeparator.frame(width: 1) }
+                .overlay(alignment: narrow ? .bottom : .trailing) {
+                    DS.token.borderSeparator.frame(width: narrow ? nil : 1, height: narrow ? 1 : nil)
+                }
             ScrollView {
-                MTagEditorDetail(model: model, close: close)
+                MTagEditorDetail(model: model, close: close, autofocus: !narrow || model.selected == nil && model.rows.isEmpty)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     .padding(.bottom, 16)
             }
@@ -334,7 +345,8 @@ struct TagEditorHost: View {
                 .transition(DS.motion.fade)
             GeometryReader { proxy in
                 let top = min(157, max(16, proxy.size.height - 536))
-                TagEditorSheet(model: TagEditorModel(session: session), close: { session.tagEditor = nil })
+                TagEditorSheet(model: TagEditorModel(session: session), narrow: proxy.size.width < WidthClass.workspaceMinimum,
+                               close: { session.tagEditor = nil })
                     .frame(width: max(0, min(720, proxy.size.width - 32)),
                            height: max(0, min(520, proxy.size.height - top - 16)))
                     .clipShape(RoundedRectangle(cornerRadius: 20))

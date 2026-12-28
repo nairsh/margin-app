@@ -288,10 +288,10 @@ final class TouchCanvas: UIView, UIGestureRecognizerDelegate {
         if prev?.page.paper.backgroundColor != config.page.paper.backgroundColor {
             backgroundColor = UIColor(config.page.paper.backgroundColor.swiftUIColor)
         }
-        if bounds.width > 0 { config.showLift(in: drawing, after: prev, size: bounds.size, displayScale: window?.screen.scale ?? 2) }
+        if bounds.width > 0 { config.showLift(in: drawing, after: prev, size: bounds.size, displayScale: window?.screen.scale ?? drawing.lastDisplayScale) }
         if needsVisualUpdate {
             if bounds.width > 0 {
-                config.draw(in: drawing, size: bounds.size, displayScale: window?.screen.scale ?? 2)
+                config.draw(in: drawing, size: bounds.size, displayScale: window?.screen.scale ?? drawing.lastDisplayScale)
             } else {
                 setNeedsLayout()
             }
@@ -303,7 +303,7 @@ final class TouchCanvas: UIView, UIGestureRecognizerDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         if let config, bounds.width > 0 {
-            config.draw(in: drawing, size: bounds.size, displayScale: window?.screen.scale ?? 2)
+            config.draw(in: drawing, size: bounds.size, displayScale: window?.screen.scale ?? drawing.lastDisplayScale)
         }
         updateScrollPolicy()
     }
@@ -494,10 +494,10 @@ final class MouseCanvas: NSView {
         if prev?.page.paper.backgroundColor != config.page.paper.backgroundColor {
             layer?.backgroundColor = config.page.paper.backgroundColor.cgColor
         }
-        if bounds.width > 0 { config.showLift(in: drawing, after: prev, size: bounds.size, displayScale: window?.backingScaleFactor ?? 2) }
+        if bounds.width > 0 { config.showLift(in: drawing, after: prev, size: bounds.size, displayScale: window?.backingScaleFactor ?? drawing.lastDisplayScale) }
         if needsVisualUpdate {
             if bounds.width > 0 {
-                config.draw(in: drawing, size: bounds.size, displayScale: window?.backingScaleFactor ?? 2)
+                config.draw(in: drawing, size: bounds.size, displayScale: window?.backingScaleFactor ?? drawing.lastDisplayScale)
             } else {
                 needsLayout = true
             }
@@ -506,8 +506,13 @@ final class MouseCanvas: NSView {
     override func layout() {
         super.layout()
         if let config, bounds.width > 0 {
-            config.draw(in: drawing, size: bounds.size, displayScale: window?.backingScaleFactor ?? 2)
+            config.draw(in: drawing, size: bounds.size, displayScale: window?.backingScaleFactor ?? drawing.lastDisplayScale)
         }
+    }
+    /// The window went to a screen with another scale.
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
     }
     func releasePDF() { drawing.releasePDF() }
     override func accessibilityValue() -> Any? { config?.accessibilityValue }

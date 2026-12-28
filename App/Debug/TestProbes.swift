@@ -122,6 +122,24 @@ extension AppSession {
     }
 }
 
+/// UI tests only (`-MarginTestWidth`, `-MarginTestWidthSwitch`): the app at a chosen width inside its window.
+struct TestWidth: ViewModifier {
+    private static let switched = Notification.Name("MarginTestWidthSwitched")
+    @Binding var isSwitched: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: isSwitched ? TestHooks.current.switchWidth : TestHooks.current.width)
+            .onReceive(NotificationCenter.default.publisher(for: Self.switched)) { _ in isSwitched.toggle() }
+            .onAppear {
+                guard TestHooks.current.switchWidth != nil else { return }
+                CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil, { _, _, _, _, _ in
+                    DispatchQueue.main.async { NotificationCenter.default.post(name: TestWidth.switched, object: nil) }
+                }, "com.nairsh.margin.test.switchWidth" as CFString, nil, .deliverImmediately)
+            }
+    }
+}
+
 extension View {
     /// UI tests only (`-MarginMemoryWarningTest`): shows how many editors are in memory, counted again every second,
     /// and passes on a memory warning sent by the test.

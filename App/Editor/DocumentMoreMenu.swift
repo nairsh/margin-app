@@ -12,7 +12,7 @@ extension EditorView {
         moreHeader
         Divider()
         // Narrow bars have no room for these buttons.
-        if !inWorkspace || workspaceSize == .compact {
+        if workspaceSize == .compact {
             narrowItems(commands)
             Divider()
         }
@@ -30,11 +30,11 @@ extension EditorView {
                      note: "\(currentPageNumber) of \(document.notebook.pages.count)") { pageGroup(id, commands) }
                 .accessibilityIdentifier("morePageGroup")
         }
-        MSubmenu("Notebook", systemImage: "book.closed", detail: inWorkspace ? "Rename, move, tags, info, delete" : "Rename, bookmarks, deleted pages") { notebookGroup(commands) }
+        MSubmenu("Notebook", systemImage: "book.closed", detail: "Rename, move, tags, info, delete") { notebookGroup(commands) }
             .accessibilityIdentifier("moreNotebookGroup")
         MSubmenu("Study & AI", systemImage: "graduationcap", detail: session.library.showsAI ? "Flashcards, Ask AI, recordings" : "Flashcards, recordings") { studyGroup }
             .accessibilityIdentifier("moreStudyGroup")
-        MSubmenu("View & Toolbar", systemImage: "slider.horizontal.3", detail: inWorkspace ? "Zoom, direction, finger, focus" : "Zoom, direction, finger") { viewGroup }
+        MSubmenu("View & Toolbar", systemImage: "slider.horizontal.3", detail: "Zoom, direction, finger, focus") { viewGroup }
             .accessibilityIdentifier("moreViewGroup")
     }
 
@@ -59,22 +59,14 @@ extension EditorView {
     }
 
     @ViewBuilder private func narrowItems(_ commands: CommandHandlers) -> some View {
-        // The phone layout has Redo in its own bar.
-        if inWorkspace {
+        if !toolbarShowsRedo {
             Button("Redo", systemImage: "arrow.uturn.forward") { editor.redo() }.disabled(!document.canRedo)
                 .accessibilityIdentifier("redoButton")
         }
-        Button("Pages", systemImage: "square.grid.2x2") { if inWorkspace { pagesShown.wrappedValue.toggle() } else { showPagesSheet = true } }
+        Button("Pages", systemImage: "square.grid.2x2") { pagesShown.wrappedValue.toggle() }
             .accessibilityIdentifier("pageSidebarButton")
         MSubmenu("Share", systemImage: "square.and.arrow.up") { shareMenu(commands) }
             .accessibilityIdentifier("moreShareGroup")
-        // The phone layout has no tab bar.
-        let others: [NotebookSummary] = inWorkspace ? [] : session.openTabs.compactMap { id in (id == document.notebook.id ? nil : session.library.summary(id)) }
-        if !others.isEmpty {
-            MSubmenu("Switch Document", systemImage: "doc.on.doc") {
-                ForEach(others) { notebook in Button(notebook.title) { session.open(notebook.id) } }
-            }.accessibilityIdentifier("switchNotebookMenu")
-        }
     }
 
     // MARK: Groups
@@ -106,15 +98,13 @@ extension EditorView {
         Button("Link to…", systemImage: "link") { editor.panel = .link(id, CGRect(x: 48, y: 48, width: 150, height: 36)) }
         Button("Backlinks", systemImage: "arrowshape.turn.up.backward") { editor.panel = .backlinks(id) }
         Button("Version History", systemImage: "clock.arrow.circlepath") { editor.panel = .history(id) }
+            .accessibilityIdentifier("pageHistoryItem")
         Divider()
         Button("Delete Page", systemImage: "trash", role: .destructive) { pendingDeletePage = id }.disabled(document.notebook.pages.count <= 1)
     }
 
     @ViewBuilder private func notebookGroup(_ commands: CommandHandlers) -> some View {
         let bookmarks = document.notebook.pages.filter { $0.bookmark != nil }.count
-        if commands[.rename] == nil {   // the phone layout, which has no library commands here
-            Button("Rename", systemImage: "pencil") { startRenaming() }
-        }
         CommandMenuContent(layout: [CommandMenus.documentMore[0]], handlers: commands)
         Divider()
         Button { openBookmarks() } label: {
@@ -156,16 +146,12 @@ extension EditorView {
         Divider()
         Toggle(isOn: $editor.drawWithFinger) { Label("Draw with Finger", systemImage: "hand.draw") }
             .accessibilityIdentifier("fingerDrawingButton")
-        if inWorkspace {
-            Button(session.focusMode ? "Exit Focus Mode" : "Enter Focus Mode", systemImage: "arrow.up.left.and.arrow.down.right") {
-                session.setFocusMode(!session.focusMode)
-            }.accessibilityIdentifier("focusModeButton")
-        }
-        if inWorkspace {
-            Divider()
-            Button("Customize Toolbar…", systemImage: "slider.horizontal.3") { customizeToolbar = true }
-                .accessibilityIdentifier("customizeToolbarMenuItem")
-        }
+        Button(session.focusMode ? "Exit Focus Mode" : "Enter Focus Mode", systemImage: "arrow.up.left.and.arrow.down.right") {
+            session.setFocusMode(!session.focusMode)
+        }.accessibilityIdentifier("focusModeButton")
+        Divider()
+        Button("Customize Toolbar…", systemImage: "slider.horizontal.3") { customizeToolbar = true }
+            .accessibilityIdentifier("customizeToolbarMenuItem")
     }
 
     // MARK: Header

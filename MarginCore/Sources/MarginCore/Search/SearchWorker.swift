@@ -57,6 +57,9 @@ public actor SearchWorker {
     private let openIndex = Mutex<SearchIndex?>(nil)
     /// The notebooks as the last finished pass saw them; nil until one has finished (every notebook is checked then).
     private var indexed: [UUID: NotebookSummary]?
+    /// Notebooks read to the end by a first pass that hasn't finished: the next one goes on after them. A save cancels the
+    /// running pass, so without this someone writing kept a large library at its start.
+    private var checked: [UUID: NotebookSummary] = [:]
     /// Notebooks to go over again although nothing in them changed: a page couldn't be read or waits (`inkSpacing`), or
     /// a pass was cancelled while it wrote their rows.
     private var retry: Set<UUID> = []
@@ -82,6 +85,7 @@ public actor SearchWorker {
             searchLog.error("Search index is damaged, rebuilding it: \(error.description, privacy: .public)")
             rebuiltFile = true
             indexed = nil // as after a launch: the empty file holds none of these
+            checked = [:]
             retry = []
             do { try damaged.rebuild() } catch {
                 indexer = nil // closed; the next pass opens the file again
@@ -115,10 +119,11 @@ public actor SearchWorker {
             try Task.checkCancellation()
             try index.remove(notebookID: id)
             retry.remove(id)
+            checked[id] = nil
             indexed?[id] = nil // if this pass is cancelled and the notebook restored, it must be read again
         }
         let changed = next.filter { s in
-            guard let old = indexed?[s.id], !retry.contains(s.id) else { return true }
+            guard let old = indexed?[s.id] ?? checked[s.id], !retry.contains(s.id) else { return true }
             // Not the other fields: opening a notebook (`lastOpenedAt`) never re-parses it.
             return old.modifiedAt != s.modifiedAt || old.title != s.title || old.pageCount != s.pageCount
                 || old.deletedAt != s.deletedAt || old.annotatedPages != s.annotatedPages
@@ -184,9 +189,13 @@ public actor SearchWorker {
                 done += 1
                 progress(done, total)
             }
-            if complete { retry.remove(notebook.id) }
+            if complete {
+                retry.remove(notebook.id)
+                if indexed == nil { checked[notebook.id] = summary }
+            }
         }
         indexed = Dictionary(uniqueKeysWithValues: next.map { ($0.id, $0) })
+        checked = [:]
         skippingPasses = skipped ? skippingPasses + 1 : 0
         rebuiltFile = false
         return indexedSomething
@@ -208,7 +217,7 @@ public actor SearchWorker {
                       inkSpacing: Duration) async throws -> SearchIndexer.PageResult {
         let content = try NotebookDocument.readContent(at: Layout.pageFile(package, page.id), pageID: page.id)
         let pdfURL = page.pdfBacking.map { Layout.assetsDir(package).appending(path: $0.assetID) }
-        guard indexed != nil else { // the first pass
+        guard indexed != nil || checked[notebookID] != nil else { // the first pass
             return try await indexer.indexPage(notebookID: notebookID, page: page, content: content, pdfURL: pdfURL)
         }
         let ink = SearchIndexer.inkStrokes(content)

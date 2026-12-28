@@ -38,7 +38,7 @@ extension LibraryView {
     /// The same on every page, so nothing shifts when a folder opens (Figma R2, R3: 32 pt).
     var homePageInsets: EdgeInsets? {
         #if os(iOS)
-        let horizontal: CGFloat = usesAccessibleHome || workspaceSize == .compact ? 28 : 32
+        let horizontal: CGFloat = compact ? 16 : usesAccessibleHome || workspaceSize == .compact ? 28 : 32
         return EdgeInsets(top: usesAccessibleHome ? 20 : 28, leading: horizontal, bottom: 28, trailing: horizontal)
         #else
         return nil
@@ -202,11 +202,11 @@ extension LibraryView {
     }
 
     @ViewBuilder private var pinnedActions: some View {
-        if sidebarCollapsed(workspaceSize) {
+        if sidebarCollapsed(workspaceSize) && !compact {   // the bar above has Search and New in a narrow window
             MToolButton(symbol: "magnifyingglass", label: "Search") { startSearch() }.accessibilityIdentifier("pinnedSearchButton")
         }
         if !selectableDocs.isEmpty { selectToolButton() }
-        NewButton(iconOnly: true, filled: true, press: pressNew).accessibilityIdentifier(shownFolder == nil ? "homeNewButton" : "folderNewButton")
+        if !compact { NewButton(iconOnly: true, filled: true, press: pressNew).accessibilityIdentifier(shownFolder == nil ? "homeNewButton" : "folderNewButton") }
     }
     #else
     var headerPinned: Bool { false }
@@ -259,6 +259,10 @@ extension LibraryView {
                 homeTitle
                 homeHeaderActions
             }
+            VStack(alignment: .leading, spacing: 8) {   // large text in a narrow window
+                homeTitle
+                ScrollView(.horizontal, showsIndicators: false) { homeHeaderActions }
+            }
         }
         .frame(minHeight: 44)
     }
@@ -273,7 +277,7 @@ extension LibraryView {
                 if !session.library.notebooks.isEmpty {
                     selectToolButton()
                 }
-                NewButton(press: pressNew).accessibilityIdentifier("homeNewButton").padding(.leading, 4)
+                if !compact { NewButton(press: pressNew).accessibilityIdentifier("homeNewButton").padding(.leading, 4) }
             }
         }
         .accessibilityHidden(headerPinned)
@@ -368,8 +372,8 @@ extension LibraryView {
             .popover(isPresented: $customizingHome, arrowEdge: .top) { customizeHome }
     }
 
-    private var accessibleHomeNew: some View {
-        NewButton(iconOnly: true, filled: true, press: pressNew).accessibilityIdentifier("homeNewButton")
+    @ViewBuilder private var accessibleHomeNew: some View {
+        if !compact { NewButton(iconOnly: true, filled: true, press: pressNew).accessibilityIdentifier("homeNewButton") }
     }
 
     private func accessibleHomeDocuments(_ docs: [NotebookSummary]) -> some View {
@@ -382,8 +386,10 @@ extension LibraryView {
                 documentItem(notebook) {
                     HStack(spacing: 18) {
                         if selecting { MSelectBadge(selected: selectedDocs.contains(notebook.id)) }
-                        MPageThumbnail(summary: notebook, session: session, paperInset: 5)
-                            .frame(width: 110, height: 84)
+                        if !compact {
+                            MPageThumbnail(summary: notebook, session: session, paperInset: 5)
+                                .frame(width: 110, height: 84)
+                        }
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 12) {
                                 MDocIcon(pdf: notebook.hasPDF, size: largest ? 30 : 26)
@@ -614,8 +620,9 @@ struct MTourCard: View {
         .accessibilityHint("Opens a short tour notebook")
         .task {
             let page = PageInfo(size: .a4)
-            image = await ThumbnailCache.shared.image(page: page, content: PageContent(pageID: page.id, elements: TourNotebook.elements(onPage: 0)),
-                                                      pdfURL: nil, key: "tour").image
+            let drawn = await ThumbnailCache.shared.image(page: page, content: PageContent(pageID: page.id, elements: TourNotebook.elements(onPage: 0)),
+                                                          pdfURL: nil, key: "tour").image
+            if !Task.isCancelled { image = drawn }
         }
     }
 }

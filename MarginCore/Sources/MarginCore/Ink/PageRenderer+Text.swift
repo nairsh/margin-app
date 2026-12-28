@@ -20,7 +20,8 @@ struct FontKey: Hashable {
 
 extension PageRenderer {
     static let fontCache = BoundedCache<FontKey, CTFont>(limit: 128)
-    static let textLayoutCache = BoundedCache<TextElement, TextLayout>(limit: 512)
+    /// By letters too: each key typed in a long box lays out all of its text anew.
+    static let textLayoutCache = BoundedCache<TextElement, TextLayout>(limit: 512, costLimit: 400_000) { $0.text.utf16.count }
     /// Letters may reach this far outside their box.
     static let textPadding: CGFloat = 4
 

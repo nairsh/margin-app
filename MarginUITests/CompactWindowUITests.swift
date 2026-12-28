@@ -1,15 +1,15 @@
 import XCTest
 
-/// A narrow iPad window (compact width) uses the iPhone layout: the editor's buttons fit, page thumbnails come as a
-/// sheet, and the library's Sort, layout and Settings share one More menu. Its own class keeps the window size out of
-/// others; teardown restores it.
+/// A narrow iPad window: the editor's buttons fit, page thumbnails come as a sheet, and the library keeps New and search
+/// on the page and the rest, with Settings, in its sidebar. Its own class keeps the window size out of others; teardown
+/// restores it.
 @MainActor
 final class CompactWindowUITests: XCTestCase {
     func testCompactWidth() {
         let app = launchApp(Seed.ai())
         narrowWindow(app)
 
-        for id in ["backToLibraryButton", "toolPen", "undoButton", "redoButton", "editorMoreButton"] {
+        for id in ["libraryHomeButton", "toolPen", "undoButton", "redoButton", "editorMoreButton"] {
             XCTAssertTrue(app.buttons[id].isHittable, "\(id) fits a narrow window")
         }
         shot("editor compact")
@@ -28,16 +28,20 @@ final class CompactWindowUITests: XCTestCase {
         thumbnail.tap()
         XCTAssertTrue(wait("exists == false", thumbnail, timeout: 5))
 
-        app.buttons["backToLibraryButton"].tap()   // a narrow window uses the iPhone layout
-        let more = app.buttons["libraryMoreButton"]
-        XCTAssertTrue(more.appears(timeout: 8), "Sort, layout and Settings share one More menu")
+        app.buttons["libraryHomeButton"].tap()
+        let options = app.buttons["sortButton"]
+        XCTAssertTrue(options.appears(timeout: 8))
         XCTAssertTrue(app.buttons["newButton"].isHittable)
+        XCTAssertTrue(app.buttons["librarySearchButton"].isHittable)
         shot("library compact")
-        more.tap()
-        XCTAssertTrue(app.buttons["settingsButton"].appears(timeout: 5))
-        XCTAssertTrue(app.buttons["libraryLayoutButton"].exists)
+        options.tap()
+        XCTAssertTrue(app.buttons["Name"].appears(timeout: 5))
         shot("library menu compact")
-        app.buttons["settingsButton"].tap()
+        app.buttons["Name"].tap()
+        app.buttons["listViewButton"].waitAndTap()
+        XCTAssertTrue(wait("isSelected == true", app.buttons["listViewButton"]))
+        app.buttons["toggleSidebarButton"].waitAndTap()
+        app.buttons["settingsButton"].waitAndTap()
         // Every section of the wide sheet is here too, one under the other.
         XCTAssertTrue(app.switches["aiToggle"].appears(timeout: 5))
         for id in ["settingsStartScreen", "settingsDefaultPaper", "settingsItemCounts", "settingsNewTab",

@@ -271,8 +271,8 @@ def run_all(box, base, names, root):
                 found[missing[0]] = Result("crashed", 0, why[0] if why else "no result. Last output:\n" + output[-1500:])
             with lock:
                 results.update(found)
-                if SETTINGS:   # what the seeded tests say they ran
-                    for l in re.findall(r"^\[(?:undo|sync)\] .*", output, re.M):
+                if SETTINGS:   # what the seeded tests say they ran, and benchmark results
+                    for l in re.findall(r"^\[(?:undo|sync|bench)\] .*", output, re.M):
                         say(l)
 
     while not work.empty():   # re-queued tests can arrive after a worker has left

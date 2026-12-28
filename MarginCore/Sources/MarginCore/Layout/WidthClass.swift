@@ -9,7 +9,7 @@
 public enum WidthClass: Int, Sendable, Comparable, CaseIterable {
     case compact, regular, expanded
 
-    /// An iPad window below this width gets the iPhone layout instead of the workspace.
+    /// An iPad window below this width gets the iPhone's narrow layouts.
     public static let workspaceMinimum: Double = 600
     /// Below this width the layout is compact.
     static let regularMinimum: Double = 900

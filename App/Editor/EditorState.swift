@@ -394,7 +394,11 @@ final class EditorState {
     var clipboardChangeCount: Int?
     /// The menu a finger held on the page opened (`CanvasMenu`); the next touch closes it.
     var canvasMenu: CanvasPlace?
-    var textDraft: TextElement?
+    var textDraft: TextElement? {
+        // Typing is a later edit too, as in `change`: closing the box makes an undo step, and the notice's Undo would
+        // take back the words instead of what it says.
+        didSet { if oldValue == nil, textDraft != nil, notice?.kind == .undoable { notice = nil } }
+    }
     var textPageID: UUID?
     var textOriginal: TextElement?
     /// The width handle is dragged, or was a moment ago: the end of that touch may still come to the page.
@@ -409,7 +413,7 @@ final class EditorState {
     /// The pages on screen, and which page views show each. When a split closes, the same page moves to a new view, and
     /// the old one can report that it went after the new one came: counted per view, the page stays visible.
     private var pageViews: [UUID: Set<UUID>] = [:]
-    private var visiblePages: Set<UUID> { Set(pageViews.keys) }
+    var visiblePages: Set<UUID> { Set(pageViews.keys) }
 
     /// Recording and playback for this notebook (docs/study-ai.md).
     let audio: AudioController
@@ -983,13 +987,15 @@ final class EditorState {
         if tilePages != keeping { tilePages = keeping }
     }
 
-    func gestureActivity(_ active: Bool) {
-        if active { canvasMenu = nil }
+    func gestureActivity(_ active: Bool, on pageID: UUID) {
+        if active { canvasMenu = nil; drawnPageID = pageID }
         saver.gestureActivity(active)
         if isDrawing != saver.isGestureActive { isDrawing = saver.isGestureActive }
     }
     /// A stroke is being drawn. Observable, unlike the saver's.
     private(set) var isDrawing = false
+    /// The page under the pen while `isDrawing`; then the last one written on.
+    @ObservationIgnored private(set) var drawnPageID: UUID?
     /// The user's hand is on it: a stroke or a recording that something from outside must not cut off.
     var isBusy: Bool { isDrawing || audio.recordingSince != nil }
 

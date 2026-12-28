@@ -54,6 +54,15 @@ struct CommandHandlers {
         return result
     }
 
+    /// Every command added so far runs only while it is `allowed`.
+    mutating func guardEach(_ allowed: @escaping (CommandID) -> Bool) {
+        for (id, handler) in table {
+            var guarded = handler
+            guarded.run = { if allowed(id) { handler.run() } }
+            table[id] = guarded
+        }
+    }
+
     /// Runs the command if it is registered and enabled. Returns whether it ran.
     @discardableResult func run(_ id: CommandID) -> Bool {
         guard let handler = table[id], handler.isEnabled else { return false }

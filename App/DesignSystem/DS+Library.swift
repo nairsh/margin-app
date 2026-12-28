@@ -15,6 +15,7 @@ extension DS.metric {
     static let folderDot: CGFloat = 15              // palette dot inside its 29 pt cell (ref 101)
     static let folderScreenArt = CGSize(width: 138, height: 115)
     static let folderScreenArtTop: CGFloat = 220    // header bottom to art top (art top y≈284)
+    static let folderScreenRest: CGFloat = 385      // the header, art, name, tabs and palette without that gap
     static let folderScreenFieldGap: CGFloat = 33   // art bottom to name field
     static let folderScreenSegmentGap: CGFloat = 14 // field to segmented control
     static let folderScreenGridGap: CGFloat = 6     // segmented control to first palette row

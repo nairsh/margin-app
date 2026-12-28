@@ -41,7 +41,6 @@ import Testing
         func titles(_ routes: [LibraryRoute]) -> [String] { routes.map { $0.title(in: store) } }
 
         #expect(titles([.home, .recents, .favorites, .trash]) == ["Home", "Recents", "Favorites", "Recently Deleted"])
-        #expect(LibraryRoute.home.title(in: store, home: "Documents") == "Documents")
         let own: [LibraryRoute] = [.folder(folder.id), .tag(tag.id), .smart(smart.id)]
         #expect(titles(own) == ["Math", "Exam", "Due"])
         // An id is only looked up among its own kind.
@@ -53,7 +52,6 @@ import Testing
         try store.deleteTag(tag.id)
         try store.deleteSmartFolder(smart.id)
         #expect(titles(own) == ["Home", "Home", "Home"])
-        #expect(own.map { $0.title(in: store, home: "Documents") } == ["Documents", "Documents", "Documents"])
     }
 
     @Test func folderPathAndTree() throws {

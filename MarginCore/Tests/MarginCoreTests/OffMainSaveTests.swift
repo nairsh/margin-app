@@ -203,13 +203,21 @@ import Testing
 
     /// Two pages were written on and scrolled away. Leaving reads them again, and a stroke drawn meanwhile is kept.
     @Test func leavingRecordsAVersionOfPagesNoLongerInMemory() async throws {
+        // On a busy machine leaving can be done before the stroke's turn comes. That proves nothing: try again.
+        for _ in 0..<20 { if try await leavesWhileDrawing() { return } }
+        Issue.record("the stroke was never drawn in time")
+    }
+    /// False, checking nothing, when the stroke came too late.
+    private func leavesWhileDrawing() async throws -> Bool {
         let f = try await Fixture()
         let second = try f.doc.addPage().id
         for page in [f.page, second] { for _ in 0..<3 { try f.draw(on: page) } }
         #expect(await f.saver.save())
         f.doc.trimCache(keeping: [])
-        let leaving = Task { await f.doc.checkpointInBackground(); return await f.saver.save() }
+        var left = false
+        let leaving = Task { await f.doc.checkpointInBackground(); left = true; return await f.saver.save() }
         await Task.yield()
+        guard !left else { _ = await leaving.value; return false }
         try f.draw(on: second)
         f.saver.edited()
         #expect(await leaving.value)
@@ -217,6 +225,7 @@ import Testing
         #expect(try versions(f, f.page).contains { $0.reason == .close && $0.count == 3 })
         #expect(try versions(f, second).contains { $0.reason == .close && $0.count == 4 })
         #expect(try f.doc.content(for: second).elements.count == 4)
+        return true
     }
 
     /// The five-minute version of a page that was scrolled away. It can't be read: the save goes on without it.

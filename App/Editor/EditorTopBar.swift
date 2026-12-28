@@ -2,15 +2,28 @@ import MarginCore
 import SwiftUI
 
 #if os(iOS)
+/// What the first of a narrow window's two toolbar rows has room for. `room`: its width, less the window's buttons.
+enum NarrowToolbar {
+    /// The bar's width without the window's buttons and, when there is one, the sync error button.
+    static func room(width: CGFloat, corner: CGFloat, syncError: Bool) -> CGFloat { width - corner - (syncError ? 44 : 0) }
+    // Sidebar, Home, divider, title menu without the name, Undo, Redo, "…" and the ends: 44 + 44 + 9 + 50 + 3 × 44 + 20 = 299.
+    static func showsHome(room: CGFloat) -> Bool { room >= 300 }
+    /// Redo comes before Home, and Home before the title's name.
+    static func showsRedo(room: CGFloat) -> Bool { room >= 256 }
+    static func showsTitle(room: CGFloat) -> Bool { room >= 344 }
+}
+
 /// The iPad workspace's toolbar: title menu, the tools of the person's saved layout, then undo, redo, pages, share and
 /// more. Share and More are slots so their popovers can change on their own.
 ///
 /// Figma: V3.5/EditorToolbar `117:1017`, material Flat. Leading (sidebar, Home | title menu) stays put; the tools
 /// scroll when the window is narrow; trailing (undo, redo | pages, share, more) stays pinned. Finger drawing and
 /// Add Page moved to "…"; sync status shows in the sidebar footer. Focus is the last regular-width action.
+/// Under 600 pt (B1, the narrowest frame, has 660) one row has no room for the tools: they get their own.
 struct iPadEditorTopBar<Share: View, More: View>: View {
     @Environment(\.mWidthClass) private var workspaceSize
     @Environment(\.mWindowButtons) private var windowButtons
+    @Environment(\.mPhoneLayout) private var phoneLayout
     let editor: EditorState
     let session: AppSession
     @Binding var showPages: Bool
@@ -29,44 +42,67 @@ struct iPadEditorTopBar<Share: View, More: View>: View {
     @Environment(\.workspaceChrome) private var chrome
 
     var body: some View {
-        HStack(spacing: 0) {
-            leading
-                // With two or more documents the tab row is in the window's corner instead.
-                .padding(.leading, chrome?.showsTabs == true ? 0 : windowButtons)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 0) {
-                    Spacer(minLength: 4)
-                    // Its Add page button: a new page after the current one, in that page's template.
-                    iPadCustomizableTools(editor: editor, layout: ToolbarLayout(toolbarLayout.wrappedValue),
-                                          toolsWidth: toolsWidth, optionsTool: $optionsTool, insertImage: insertImage,
-                                          addPage: { editor.addPage(after: editor.currentPageID, templates: session.shared.templates) })
-                    Spacer(minLength: 4)
+        // With two or more documents the tab row is in the window's corner instead.
+        let corner = chrome?.showsTabs == true ? 0 : windowButtons
+        Group {
+            if phoneLayout && barWidth < WidthClass.workspaceMinimum {
+                VStack(spacing: 0) {
+                    let room = NarrowToolbar.room(width: barWidth == 0 ? 375 : barWidth, corner: corner, syncError: showsSyncError)   // 0: not measured yet
+                    HStack(spacing: 0) {
+                        leading(room: room)
+                            .padding(.leading, corner)
+                        Spacer(minLength: 0)
+                        trailing(showsRedo: NarrowToolbar.showsRedo(room: room))
+                    }
+                    .frame(height: 48)
+                    tools.frame(height: 48)
                 }
-                .frame(minWidth: toolsWidth)
+            } else {
+                HStack(spacing: 0) {
+                    leading(room: .infinity).fixedSize().padding(.leading, corner)
+                    tools
+                    trailing(showsRedo: workspaceSize != .compact)
+                }
+                .frame(height: 56)
             }
-            .contextMenu {
-                // N9 entry beside N10's "Customize Toolbar…": right-click / long-press on the tools.
-                Button("Customize Toolbar…", systemImage: "slider.horizontal.3") { customizeToolbar = true }
-                    .accessibilityIdentifier("customizeToolbarMenuItem").contextMenuIcon()
-            }
-            .sheet(isPresented: $customizeToolbar) { CustomizeToolbarSheet(presentingWidth: barWidth).environment(\.toolbarLayout, toolbarLayout).windowSheet() }
-            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { toolsWidth = $0 }
-            trailing
         }
         .padding(.horizontal, 10)
-        .frame(height: 56).frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth = $0 }
         .editorToolbarSurface()
+        .sheet(isPresented: $customizeToolbar) { CustomizeToolbarSheet(presentingWidth: barWidth).environment(\.toolbarLayout, toolbarLayout).windowSheet() }
         .editorToolbarElement(editor)
         .showsRequestedToolOptions(editor, in: $optionsTool)
     }
 
-    private var leading: some View {
+    private var tools: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 0) {
+                Spacer(minLength: 4)
+                // Its Add page button: a new page after the current one, in that page's template.
+                iPadCustomizableTools(editor: editor, layout: ToolbarLayout(toolbarLayout.wrappedValue),
+                                      toolsWidth: toolsWidth, optionsTool: $optionsTool, insertImage: insertImage,
+                                      addPage: { editor.addPage(after: editor.currentPageID, templates: session.shared.templates) })
+                Spacer(minLength: 4)
+            }
+            .frame(minWidth: toolsWidth)
+        }
+        .contextMenu {
+            // N9 entry beside N10's "Customize Toolbar…": right-click / long-press on the tools.
+            Button("Customize Toolbar…", systemImage: "slider.horizontal.3") { customizeToolbar = true }
+                .accessibilityIdentifier("customizeToolbarMenuItem").contextMenuIcon()
+        }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { toolsWidth = $0 }
+    }
+
+    /// `room`: the bar's own width, less the window's buttons. In the narrowest windows the title's name (the menu's
+    /// header has it) and then Home (the sidebar has it) make room for the rest.
+    private func leading(room: CGFloat) -> some View {
         HStack(spacing: 0) {
             // With the sidebar showing, its own hide button and All Documents do these jobs (and the tools need the room).
             if let chrome, chrome.sidebarHidden {
-                SidebarAndHomeButtons(chrome: chrome)
+                SidebarAndHomeButtons(chrome: chrome, showsHome: NarrowToolbar.showsHome(room: room))
                 MToolbarDivider()
             }
             // R1: with the tab row showing, the tabs carry the title and the active tab's chevron opens this menu. In split
@@ -76,23 +112,25 @@ struct iPadEditorTopBar<Share: View, More: View>: View {
                 DocumentTitleMenu(title: editor.document.notebook.title, subtitle: chrome?.location ?? "",
                                   pdf: editor.document.notebook.pages.contains { $0.pdfBacking != nil },
                                   handlers: commands, compact: workspaceSize == .compact || barWidth < 1100 || selecting,
-                                  showsTitle: !(selecting && barWidth < 1100))
+                                  showsTitle: NarrowToolbar.showsTitle(room: room) && (room < .infinity || !(selecting && barWidth < 1100)))
             }
         }
-        .fixedSize()
     }
 
-    private var trailing: some View {
-        let status = session.shared.syncStatus(notebook: editor.document.notebook.id)
-        return HStack(spacing: 0) {
+    private var showsSyncError: Bool {
+        chrome?.sidebarHidden == true && session.shared.syncStatus(notebook: editor.document.notebook.id).isError
+    }
+
+    private func trailing(showsRedo: Bool) -> some View {
+        HStack(spacing: 0) {
             // B6: with the sidebar folded away the sync footer is hidden; a sync error keeps its status button
             // here, opening the same sync menu (Sync Now, Restore from Backup…, recovered notebooks). The workspace draws
             // the menu (LibraryWorkspace) so it sits above the pages and its scrim covers the whole window.
-            if status.isError, let chrome, chrome.sidebarHidden {
+            if showsSyncError, let chrome {
                 ToolbarSyncStatusButton(shared: session.shared, notebookID: editor.document.notebook.id, openMenu: chrome.openSyncMenu)
             }
             UndoButton(editor: editor)
-            RedoButton(editor: editor, showsButton: workspaceSize != .compact)
+            RedoButton(editor: editor, showsButton: showsRedo)
             if workspaceSize != .compact {
                 MToolbarDivider()
                 PagesButton(showPages: $showPages)
@@ -341,7 +379,7 @@ struct MacEditorTopBar<Add: View, Share: View, More: View>: View {
             // Frame M1 shows no sync state while all is well; offline, iCloud full and other problems keep the indicator
             // (and banners) so sync trouble is never silent.
             if status != .synced && status != .off {
-                SyncIndicator(shared: session.shared, notebookID: editor.document.notebook.id, onChrome: true)
+                SyncIndicator(shared: session.shared, notebookID: editor.document.notebook.id)
                     .frame(width: 28, height: 28)
                     .buttonStyle(MToolButtonStyle(size: .compact))
             }
@@ -359,10 +397,13 @@ struct MacEditorTopBar<Add: View, Share: View, More: View>: View {
 /// Shown while the sidebar is hidden.
 private struct SidebarAndHomeButtons: View {
     let chrome: WorkspaceChrome
+    var showsHome = true
     var body: some View {
         MToolButton(symbol: "sidebar.left", label: "Show sidebar", action: chrome.toggleSidebar)
             .accessibilityIdentifier("toggleSidebarButton")
-        MToolButton(symbol: chrome.homeTitle == "Home" ? "house" : "chevron.left", label: chrome.homeTitle == "Home" ? "Home" : "Back to \(chrome.homeTitle)", action: chrome.home).accessibilityIdentifier("libraryHomeButton")
+        if showsHome {
+            MToolButton(symbol: chrome.homeTitle == "Home" ? "house" : "chevron.left", label: chrome.homeTitle == "Home" ? "Home" : "Back to \(chrome.homeTitle)", action: chrome.home).accessibilityIdentifier("libraryHomeButton")
+        }
     }
 }
 
@@ -370,7 +411,7 @@ private struct UndoButton: View {
     let editor: EditorState
     var body: some View {
         MToolButton(symbol: "arrow.uturn.backward", label: "Undo", shortcut: "⌘Z") { editor.undo() }
-            .disabled(!editor.document.canUndo).paneShortcut("z", modifiers: .command).accessibilityIdentifier("undoButton")
+            .disabled(!editor.document.canUndo).undoShortcut().accessibilityIdentifier("undoButton")
     }
 }
 
@@ -381,9 +422,9 @@ private struct RedoButton: View {
     var body: some View {
         if showsButton {
             MToolButton(symbol: "arrow.uturn.forward", label: "Redo", shortcut: "⇧⌘Z") { editor.redo() }
-                .disabled(!editor.document.canRedo).paneShortcut("z", modifiers: [.command, .shift]).accessibilityIdentifier("redoButton")
+                .disabled(!editor.document.canRedo).undoShortcut(redo: true).accessibilityIdentifier("redoButton")
         } else {
-            Button("Redo") { editor.redo() }.paneShortcut("z", modifiers: [.command, .shift]).hidden().frame(width: 0)
+            Button("Redo") { editor.redo() }.undoShortcut(redo: true).hidden().frame(width: 0)
         }
     }
 }
@@ -453,10 +494,11 @@ struct ToolOptionsPopover: ViewModifier {
     let editor: EditorState
     let tool: EditorTool
     @Binding var shown: EditorTool?
+    @Environment(\.mPhoneLayout) private var phoneLayout
     func body(content: Content) -> some View {
         #if os(iOS)
         content.popover(isPresented: Binding(get: { shown == tool }, set: { if !$0 { shown = nil } })) {
-            ToolPopover(editor: editor, tool: tool).presentationCompactAdaptation(horizontal: .sheet, vertical: .popover)
+            if phoneLayout { popupSheet } else { ToolPopover(editor: editor, tool: tool).presentationCompactAdaptation(horizontal: .sheet, vertical: .popover) }
         }
         // One tap switches to another tool while options are open. Without this the tap only closed them.
         .overlay {
@@ -468,6 +510,20 @@ struct ToolOptionsPopover: ViewModifier {
         #else
         content
         #endif
+    }
+    /// A phone or narrow window: a sheet with a way out. Half high, so the page stays in view; in landscape it scrolls.
+    private var popupSheet: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                Button("Done") { shown = nil }.buttonStyle(.mPlain).accessibilityIdentifier("toolOptionsDone")
+            }
+            .padding(.horizontal, 16).padding(.top, 14)
+            ScrollView { AnyToolPopup(editor: editor, tool: tool).frame(maxWidth: 360) }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationBackground(DS.token.surfaceRaised)
+        .presentationCompactAdaptation(.sheet)
     }
 }
 

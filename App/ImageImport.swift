@@ -97,15 +97,20 @@ extension EditorState {
         // In the middle of the page, or where the page's menu was opened, all of it on the page.
         let middle = middle ?? CGPoint(x: page.size.width / 2, y: page.size.height / 2)
         let origin = CGPoint(x: min(max(0, middle.x - size.width / 2), page.size.width - size.width), y: min(max(0, middle.y - size.height / 2), page.size.height - size.height))
+        let leftPage = isOnScreen && !visiblePages.contains(pageID)
         let inserted = change {
             let asset = try document.addAsset(staged)
             // Already decoded above: cached before the edit, the page shows it at once instead of a grey box.
             ImageAssetCache.shared.store(image, for: document.assetURL(asset.id))
             let element = CanvasElement.image(ImageElement(frame: CGRect(origin: origin, size: size), assetID: asset.id))
             try document.apply(.add([element]), to: pageID)
+            // A large photo takes a moment. Someone who writes or has gone to another page by now is left alone: no jump
+            // away from there, and no lasso in the hand that holds the pen.
+            guard !isDrawing, !leftPage else { return }
             place(element, on: pageID)
             scrollRequest = pageID
         }
+        if inserted, leftPage { notice = EditorNotice(text: "The image was added to page \(pageNumber(of: pageID)).") }
         // A picker can finish after its editor closes. Keep this state alive until
         // the imported element is saved, rather than relying on a weak autosave task.
         if inserted { _ = await saveNow() }

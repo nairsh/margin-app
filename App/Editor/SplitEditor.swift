@@ -57,9 +57,9 @@ struct SplitEditorView: View {
                 .background {
                     // ⌘⌥← / ⌘⌥→ moves between panes (coverage report, split accessibility spec).
                     Button("Activate left pane") { session.activateSplitPane(.left) }
-                        .keyboardShortcut(.leftArrow, modifiers: [.command, .option]).hidden()
+                        .paneShortcut(.leftArrow, modifiers: [.command, .option]).hidden()
                     Button("Activate right pane") { session.activateSplitPane(.right) }
-                        .keyboardShortcut(.rightArrow, modifiers: [.command, .option]).hidden()
+                        .paneShortcut(.rightArrow, modifiers: [.command, .option]).hidden()
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("splitEditor")

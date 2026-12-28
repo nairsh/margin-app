@@ -75,9 +75,12 @@ extension LibraryView {
         }
     }
 
+    /// The sidebar isn't there, or only as a drawer over the page.
+    var searchFieldOnPage: Bool { sidebarHidden || workspaceSize == .compact }
+
     @ViewBuilder var searchPage: some View {
         let trimmed = search.trimmedQuery
-        if sidebarHidden {
+        if searchFieldOnPage {
             HStack(spacing: 8) {
                 librarySearchField.frame(maxWidth: 420)
                 Button("Done") { search.close() }.buttonStyle(.mSecondary).accessibilityIdentifier("searchCancelButton")

@@ -18,7 +18,7 @@ final class FindInDocumentUITests: XCTestCase {
         XCTAssertTrue(bar.exists, "find bar")
 
         // Page 1 (handwriting) comes first in document order.
-        XCTAssertTrue(wait("label == '1 of 2'", app.staticTexts["findCount"]), "count after typing")
+        XCTAssertTrue(wait("label == '1 of 2'", app.staticTexts["findCount"], timeout: 30), "count after typing: \(app.staticTexts["findCount"].label)")   // page 1 is read first (OCR), slow on a cold machine
         XCTAssertTrue(app.otherElements["searchHighlight"].firstMatch.appears(timeout: 15), "current match")
         XCTAssertTrue(app.otherElements["searchMatch"].firstMatch.exists || app.otherElements["searchHighlight"].exists)
         XCTAssertTrue(wait("label == 'Also on page 2 (1 match)'", app.staticTexts["findHint"]), "hint names page 2")
@@ -56,7 +56,7 @@ final class FindInDocumentUITests: XCTestCase {
     func testReopenRestoresMatchesAndRepeatedFindRefocuses() {
         let app = launchApp(Seed.ai())
         let field = openFind(app, typing: "the")
-        XCTAssertTrue(wait("label == '1 of 2'", app.staticTexts["findCount"]), "count after typing")
+        XCTAssertTrue(wait("label == '1 of 2'", app.staticTexts["findCount"], timeout: 30), "count after typing: \(app.staticTexts["findCount"].label)")   // page 1 is read first (OCR), slow on a cold machine
         XCTAssertTrue(app.otherElements["searchHighlight"].firstMatch.appears(timeout: 15))
 
         app.buttons["findDone"].tap()

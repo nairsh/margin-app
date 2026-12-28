@@ -1,25 +1,21 @@
 import MarginCore
 import SwiftUI
 
-/// Shared by new notebooks, page insertion and changes to selected pages.
+/// The papers for a new page and for changing chosen pages, on iOS.
 struct TemplateGrid: View {
     @Environment(\.mStroke) private var stroke
     @Binding var paper: PaperStyle
     @Binding var size: PageSize
-    var allowsSize = true
+    let allowsSize: Bool
     /// A paper of the user's own is chosen instead (`OwnTemplatesRow`).
-    var own: Binding<PaperTemplate?> = .constant(nil)
-    /// False where the caller shows the colour row itself (the Mac new-notebook form).
-    var showsColour = true
+    let own: Binding<PaperTemplate?>
     var body: some View {
         VStack(alignment: .leading, spacing: DS.space.lg) {
-            if showsColour {
-                DSGroupedCard {
-                    ViewThatFits(in: .horizontal) {
-                        HStack { Text("Paper color"); Spacer(); PaperColourSwatches(paper: $paper) }
-                        VStack(alignment: .leading) { Text("Paper color"); PaperColourSwatches(paper: $paper) }
-                    }.mText(.callout).padding(.horizontal, DS.space.md).frame(minHeight: DS.metric.popoverRow)
-                }
+            DSGroupedCard {
+                ViewThatFits(in: .horizontal) {
+                    HStack { Text("Paper color"); Spacer(); PaperColourSwatches(paper: $paper) }
+                    VStack(alignment: .leading) { Text("Paper color"); PaperColourSwatches(paper: $paper) }
+                }.mText(.callout).padding(.horizontal, DS.space.md).frame(minHeight: DS.metric.popoverRow)
             }
             if allowsSize {
                 Picker("Page size", selection: $size.upright) { Text("A4").tag(PageSize.a4); Text("Letter").tag(PageSize.letter) }
@@ -122,7 +118,7 @@ struct PaperPreview: View {
 
 #if os(macOS)
 /// Mac template sheet content (ref 086): a preview with its name beside the Size and Color rows, then the template shelf.
-/// Same bindings and identifiers as `TemplateGrid`, which the new-notebook sheet and iOS keep.
+/// Same bindings and identifiers as iOS's `TemplateGrid`.
 private struct TemplateSheetBody: View {
     @Environment(\.mStroke) private var stroke
     @Binding var paper: PaperStyle

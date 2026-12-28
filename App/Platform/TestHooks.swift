@@ -20,6 +20,12 @@ struct TestHooks {
     /// Stored into the test settings domain at launch: `-MarginUITestToolbarLayout "+pen,-lasso"`, `-MarginUITestHomeSections`.
     var toolbarLayout: String?
     var homeSections: String?
+    /// `-MarginTestWidth 320`: the app in the middle of its window at this width. An iPad window can't get under 375 pt,
+    /// an iPhone with Display Zoom has 320. Sheets keep the window's width.
+    var width: CGFloat?
+    /// `-MarginTestWidthSwitch 430`: this width too, on and off each time the test posts `com.nairsh.margin.test.switchWidth`.
+    /// With the keyboard up, the corner that resizes the window is behind it.
+    var switchWidth: CGFloat?
     /// Accessibility values carry geometry and state for the tests (`-MarginSpokenValues YES` keeps the spoken ones).
     var debugValues = false
 
@@ -93,6 +99,7 @@ struct TestHooks {
     var scribble = false             // -MarginScribbleTest: a pen drag becomes a scribble 60 pt high along it (ScribbleFixture)
     var secondWindow = false         // -MarginSecondWindowTest: the test can open a window and close the others (SecondWindowTest)
     var memoryWarning = false        // -MarginMemoryWarningTest: the test can send a memory warning
+    var tileLayout = false           // -MarginTileLayoutTest: a tile thread's commit asks for a view's layout (TileLayoutTest)
 
     #if DEBUG
     static let current = TestHooks(arguments: .standard, environment: ProcessInfo.processInfo.environment)
@@ -124,6 +131,8 @@ extension TestHooks {
         toolbarLayout = d.string(forKey: "MarginUITestToolbarLayout")
         homeSections = d.string(forKey: "MarginUITestHomeSections")
         debugValues = !on("MarginSpokenValues")
+        width = d.object(forKey: "MarginTestWidth") == nil ? nil : d.double(forKey: "MarginTestWidth")
+        switchWidth = d.object(forKey: "MarginTestWidthSwitch") == nil ? nil : d.double(forKey: "MarginTestWidthSwitch")
         demo = on("MarginDemo")
         tabs = on("MarginTabsFixture"); outline = on("MarginOutlineTest")
         audioCards = on("MarginAudioCardsFixture"); followPage = on("MarginFollowPageTest")
@@ -153,7 +162,7 @@ extension TestHooks {
         selectionKeys = on("MarginSelectionKeysTest"); sheetError = on("MarginSheetErrorTest")
         damagedFiles = on("MarginDamagedFiles")
         laserFade = d.double(forKey: "MarginLaserFade")
-        memoryWarning = on("MarginMemoryWarningTest")
+        memoryWarning = on("MarginMemoryWarningTest"); tileLayout = on("MarginTileLayoutTest")
         pencilGestures = on("MarginPencilGesturesTest")
         scribble = on("MarginScribbleTest")
         interruptRecording = on("MarginInterruptRecordingTest")

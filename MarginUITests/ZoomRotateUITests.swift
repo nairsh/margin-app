@@ -24,9 +24,9 @@ final class ZoomRotateUITests: XCTestCase {
         XCTAssertGreaterThan(canvas.frame.width, fitFrame.width * 6, "the page is 8 times as wide: \(canvas.frame) vs \(fitFrame)")
         shot("Zoom 800 percent", app)
 
-        step("Zoom In", app)
+        zoomStep("Zoom In", app)
         XCTAssertEqual(label.value as? String, "800%", "800% is the most")
-        step("Zoom Out", app)
+        zoomStep("Zoom Out", app)
         XCTAssertTrue(wait("value == '700%'", label))
         label.tap()
         XCTAssertTrue(wait("exists == false", label), "back at 100%")
@@ -78,12 +78,6 @@ final class ZoomRotateUITests: XCTestCase {
         XCTAssertEqual(still, app.windows.firstMatch.frame.midY, accuracy: 80, "\(fit) \(zoomed)")
     }
 
-    /// One zoom step: the iPhone strip's button, or the More menu's Zoom submenu in the workspace.
-    private func step(_ label: String, _ app: XCUIApplication) {
-        if app.buttons[label].isHittable { app.buttons[label].tap(); return }
-        zoomStep(label, app)
-    }
-
     /// Rotate from the page's More menu, undo; then rotate pages 1 and 2 from the sidebar's Select mode, undo once.
     /// Each undo gives back page 1 exactly as it was (same size, same stroke bounds).
     func testRotateFromThePageMenuAndFromTheSidebarSelectionThenUndo() {
@@ -128,15 +122,9 @@ final class ZoomRotateUITests: XCTestCase {
         XCTAssertTrue(app.pageCanvas(where: "value CONTAINS 'size=841.89x595.28'").exists == false, "no page is left turned")
     }
 
-    /// An item of a submenu (Zoom, Rotate Page) inside the More menu. iOS 27 drops the identifiers of a nested menu's
-    /// items (seen on the iOS 27.2 simulator; 26.5 keeps them), so the item is found by identifier or by its title.
     func testZoomThenDrawUsesPageCoordinates() {
         let app = launchApp(Seed.demoNoPages, canvasTimeout: 10)
-        // Two steps in from the More menu's Zoom submenu (the iPhone strip's buttons when compact).
-        for _ in 0..<2 {
-            if app.buttons["Zoom In"].isHittable { app.buttons["Zoom In"].tap(); continue }
-            zoomStep("Zoom In", app)
-        }
+        for _ in 0..<2 { zoomStep("Zoom In", app) }
         let canvas = app.pageCanvas
         let frame = canvas.frame
         let start = app.point(0.4, 0.4)
@@ -293,6 +281,8 @@ final class ZoomRotateUITests: XCTestCase {
         XCTAssertEqual(app.staticTexts["currentPageLabel"].label, "Page 3 of 3")
     }
 
+    /// An item of a submenu (Zoom, Rotate Page) inside the More menu. iOS 27 drops the identifiers of a nested menu's
+    /// items (seen on the iOS 27.2 simulator; 26.5 keeps them), so the item is found by identifier or by its title.
     private func menuItem(_ app: XCUIApplication, _ identifier: String, label: String) -> XCUIElement {
         app.button(where: "identifier == %@ OR label == %@", identifier, label)
     }

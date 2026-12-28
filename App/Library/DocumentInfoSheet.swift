@@ -14,10 +14,11 @@ struct DocumentInfoSheet: View {
             if let summary = session.library.summary(notebookID) {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(rows(summary).enumerated()), id: \.offset) { index, item in
-                        LabeledContent {
-                            Text(item.value).mText(.body).foregroundStyle(DS.token.textPrimary).multilineTextAlignment(.trailing)
-                        } label: {
+                        // Not LabeledContent: outside a form the Mac makes it only as wide as its words.
+                        HStack(spacing: 16) {
                             Text(item.name).mText(.body).foregroundStyle(DS.token.textSecondary)
+                            Spacer(minLength: 0)
+                            Text(item.value).mText(.body).foregroundStyle(DS.token.textPrimary).multilineTextAlignment(.trailing)
                         }
                         .padding(.vertical, 12)
                         .overlay(alignment: .top) { if index > 0 { DS.token.borderSeparator.frame(height: 1) } }

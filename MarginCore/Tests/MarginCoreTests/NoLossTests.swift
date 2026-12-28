@@ -13,6 +13,31 @@ import Testing
         TextElement(id: id, frame: CGRect(x: 10, y: 10, width: 200, height: 30), text: text)
     }
 
+    // MARK: A page read while it is being written on
+
+    /// A page is read off the main actor. Ink written, saved and scrolled away before that read returns is newer than
+    /// what it read: the old content must not take its place, or the next save would write the page without the ink.
+    @Test func aSlowPageReadDoesNotBringBackAnOlderPage() async throws {
+        let store = try freshStore()
+        let (made, page) = try store.newNotebook()
+        let first = inkStroke(), second = inkStroke(20), third = inkStroke(40)
+        try made.apply(.add([first]), to: page)
+        try made.save()
+        let doc = try freshStore(store.rootURL).openNotebook(made.notebook.id)
+
+        let slow = Task { try await doc.loadContent(for: page) }
+        await Task.yield()                    // the read starts
+        keepBusy(0.3)                         // and ends, but its answer waits for the main actor
+        try doc.apply(.add([second]), to: page)
+        try doc.save()
+        doc.trimCache(keeping: [])
+
+        #expect(try await slow.value.elements == [first, second])
+        try doc.apply(.add([third]), to: page)
+        try doc.save()
+        #expect(try onDisk(doc) == [first, second, third])
+    }
+
     // MARK: Text that is still being typed
 
     @Test func anAppKilledWhileTypingKeepsTheText() throws {
