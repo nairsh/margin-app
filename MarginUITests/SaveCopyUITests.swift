@@ -10,20 +10,25 @@ final class SaveCopyUITests: XCTestCase {
         let tile = app.buttons["notebookTile_Welcome to Margin"].firstMatch
         XCTAssertTrue(tile.appears(timeout: 10))
         tile.press(forDuration: 1)
-        XCTAssertTrue(app.buttons["Share…"].appears(timeout: 5))
+        let delete = app.buttons["Move to Recently Deleted"]
+        XCTAssertTrue(delete.appears(timeout: 5) && delete.isHittable, "Delete shows without scrolling")
         shot("library long-press menu")
+        tapMenuItem("More Actions", app)
+        shot("library long-press menu, more actions")
         tapMenuItem("Page Template…", app)
         app.buttons["template_grid"].waitAndTap()
         app.buttons["applyTemplateButton"].tap()
         XCTAssertTrue(app.buttons["applyTemplateButton"].waitForNonExistence(timeout: 5))
 
         tile.press(forDuration: 1)
-        tapMenuItem("Share…", app)
+        tapMenuItem("Share & Export", app)
+        tapMenuItem("Share or Export…", app)
         XCTAssertTrue(app.element("exportSheet").appears(timeout: 5))
         app.buttons["exportDismiss"].tap()
         XCTAssertTrue(app.element("exportSheet").waitForNonExistence(timeout: 5))
 
         tile.press(forDuration: 1)
+        tapMenuItem("Share & Export", app)
         tapMenuItem("Save a Copy…", app)
         XCTAssertTrue(app.element("saveCopySheet").appears(timeout: 5))
         XCTAssertTrue(app.buttons["saveCopyPDF"].isSelected)
@@ -47,12 +52,12 @@ final class SaveCopyUITests: XCTestCase {
         XCTAssertTrue(app.pageCanvas(showing: "paper=grid").appears(timeout: 10))
     }
 
-    func testEditorMenuOffersSaveACopy() {
+    func testShareMenuOffersSaveACopy() {
         let app = launchApp(Seed.demoNoPages)
-        app.buttons["editorMoreButton"].firstMatch.tap()
-        let item = app.button(where: "label == 'Save a Copy…'")
-        revealDocumentItem(item, app)
-        shot("save a copy in the menu")
+        openMoreMenu(at: "command.document.saveCopy", app)
+        let item = app.buttons["command.document.saveCopy"]
+        XCTAssertTrue(item.appears(timeout: 5))
+        shot("share menu")
         item.tap()
         XCTAssertTrue(app.element("saveCopySheet").appears(timeout: 5))
     }

@@ -269,13 +269,26 @@ struct WSEmpty: View {
 }
 
 extension View {
-    /// The app's type, background and accent for a system List, Form or page in a sheet with a navigation bar.
-    func mSheetPage() -> some View {
+    /// A system List, Form or page in a sheet: the app's type, background and accent under the same header as `MSheet`.
+    /// The buttons sit where every other sheet has them: Cancel at the left, the one blue button at the right. Return
+    /// doesn't press the blue button here, because these pages have fields where Return ends the typing. Inside a
+    /// `NavigationStack` a pushed page calls it too, with "Back" as its `cancelTitle`.
+    func mSheetPage(_ title: String, cancelTitle: String = "Cancel", cancel: (() -> Void)? = nil,
+                    confirmTitle: String = "Done", confirmDisabled: Bool = false, confirm: (() -> Void)? = nil,
+                    cancelIdentifier: String = "", confirmIdentifier: String = "") -> some View {
         font(MTextStyle.body.font)
             .scrollContentBackground(.hidden).background(DS.token.surfaceWindow)
+            .contentMargins(.top, 4, for: .scrollContent)   // a form leaves room for a large title otherwise
+            .safeAreaInset(edge: .top, spacing: 0) {
+                MSheetHeader(title: title, cancelTitle: cancelTitle, cancel: cancel, confirmTitle: confirmTitle,
+                             confirmDisabled: confirmDisabled, confirm: confirm, cancelIdentifier: cancelIdentifier,
+                             confirmIdentifier: confirmIdentifier, confirmOnReturn: false)
+                    .padding(.top, 16).padding(.horizontal, 24).padding(.bottom, 10)
+                    .background(DS.token.surfaceWindow)
+            }
             .tint(DS.token.accentBlue)
             #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .navigationBar)
             #endif
     }
 }

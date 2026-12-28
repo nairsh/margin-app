@@ -180,14 +180,8 @@ private struct EraserPopup: View {
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
-            MSettingsGroup {
-                MSwitchRow(title: "Erase highlighter only",
-                           isOn: $editor[options: .eraser].eraseHighlighterOnly,
-                           identifier: "eraserHighlighterOnly")
-                MSwitchRow(title: "Switch back to the pen after erasing",
-                           isOn: $editor[options: .eraser].switchBackToPen,
-                           identifier: "eraserSwitchBack")
-            }
+            PopupSwitch(title: "Erase highlighter only", isOn: $editor[options: .eraser].eraseHighlighterOnly, identifier: "eraserHighlighterOnly")
+            PopupSwitch(title: "Switch back to the pen after erasing", isOn: $editor[options: .eraser].switchBackToPen, identifier: "eraserSwitchBack")
             if let page = currentPage {
                 Button {
                     confirmClear = true
@@ -355,7 +349,7 @@ struct ToolPopover: View {
     let editor: EditorState
     let tool: EditorTool
     private var width: CGFloat {
-        switch tool { case .highlighter: 320; case .eraser, .lasso: 300; case .shapes: 356; default: 328 }
+        switch tool { case .shapes: 356; default: 328 }
     }
 
     var body: some View {
@@ -423,7 +417,7 @@ private struct ColourGrid<Chips: View>: View {
     @ViewBuilder let chips: () -> Chips
 
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 6), count: 8), alignment: .leading, spacing: 6, content: chips)
+        EvenGrid(columns: 8, cell: 30, spacing: 6) { chips() }
     }
 }
 
@@ -537,7 +531,7 @@ private struct InkWidthSlider: View {
             HStack {
                 MSectionLabel(title: "Width")
                 Spacer(minLength: 8)
-                Text(String(format: "%.1f mm", Double(editor.width) * 25.4 / 72))
+                Text(inkWidthText(editor.width))
                     .mText(.footnoteMedium).foregroundStyle(DS.token.textSecondary)
                     .monospacedDigit().accessibilityIdentifier("penWidthValue")
                     .accessibilityHidden(true)   // read by the slider as its value
@@ -552,6 +546,9 @@ private struct InkWidthSlider: View {
         }
     }
 }
+
+/// A line's width as the app shows it: "2.1 mm".
+func inkWidthText(_ points: Float) -> String { String(format: "%.1f mm", Double(points) * 25.4 / 72) }
 
 // MARK: - Shared colour chip
 

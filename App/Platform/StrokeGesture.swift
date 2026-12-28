@@ -56,7 +56,7 @@ final class StrokeGesture {
         stalled = false
         #endif
         holdPoint = point; holdSince = time
-        drawing.begin(canvas.input)
+        drawing.begin(canvas.input, textHighlight: canvas.textHighlight)
         armHold()
     }
 

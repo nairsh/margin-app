@@ -100,10 +100,7 @@ extension EditorState {
             ImageAssetCache.shared.store(image, for: document.assetURL(asset.id))
             let element = CanvasElement.image(ImageElement(frame: CGRect(x: (page.size.width - size.width) / 2, y: (page.size.height - size.height) / 2, width: size.width, height: size.height), assetID: asset.id))
             try document.apply(.add([element]), to: pageID)
-            clearSelection()
-            tool = .lasso
-            selection = [element]
-            selectionPageID = pageID
+            place(element, on: pageID)
             scrollRequest = pageID
         }
         // A picker can finish after its editor closes. Keep this state alive until

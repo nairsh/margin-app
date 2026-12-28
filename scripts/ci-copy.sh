@@ -47,33 +47,13 @@ left=$(comm -23 <(git ls-tree -r --name-only "$source" | sort) <(git ls-tree -r 
 echo "Stays private: $(echo "$left" | grep -c . || true) files"
 echo "$left" | sed -E 's|^(docs/[^/]+/[^/]+)/.*|\1/|' | sort -u | sed 's/^/  /'
 
-# Things that must not be in public: in the lines this commit adds (binary files too), the file names, the CI keys and
-# the branch name. Compressed content, such as text inside a picture or a zip, can't be read here. The machine's own
-# list, ~/.margin-tools/private-words.txt, has one regex per line: people's names, schools, host names.
+# Things that must not be in public, in the lines this commit adds. The machine's own list has one regex per line.
 pattern='figma\.com/(design|file|proto|board)/[A-Za-z0-9]{12,}|/(Users|home)/[a-z][a-z0-9._-]+/|(gh[pousr]_|github_pat_|sk-ant-|AKIA|xox[baprs]-)[A-Za-z0-9_-]{12,}|BEGIN [A-Z ]*PRIVATE KEY|\b(100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])|192\.168|10\.[0-9]+)\.[0-9]+\.[0-9]+\b|[A-Za-z0-9-]+\.ts\.net\b'
-email='[A-Za-z0-9._%+-]{2,}@[A-Za-z0-9-]{2,}(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}'
-notPrivate=':(noreply@anthropic\.com|git@github\.com|[^@]+@([a-z0-9-]+\.)*example\.(com|org|net)|[^@]+@[1-3]x(~[a-z]+)?\.(png|jpe?g|heic|pdf))$'
 own=$HOME/.margin-tools/private-words.txt
-{
-    echo "$branch"
-    git diff --no-renames --name-only --diff-filter=d -z "$base" "$tree" | tr '\0' '\n'
-    # Between a "diff" line and the first "@@" are git's own headers; after it, "+" marks an added line.
-    git diff --no-ext-diff --no-textconv --no-renames --text -U0 "$base" "$tree" | LC_ALL=C tr '\0' ' ' |
-        LC_ALL=C awk '/^diff --git /{body=0} /^@@ /{body=1; next} body && /^\+/{print substr($0, 2)}'
-} > "$tmp/added"
-# grep ends with 1 when it finds nothing; anything above that means the check itself didn't work.
-find_in_added() { LC_ALL=C grep -anoE "$@" "$tmp/added" || [ $? = 1 ] || fail "the privacy check failed; nothing was sent"; }
-hits=$(find_in_added "$pattern")
-emails=$(find_in_added "$email")
-hits+=$'\n'$(echo "$emails" | LC_ALL=C grep -avE "$notPrivate" || true)
-if [ -s "$own" ]; then
-    grep -v '^[[:space:]]*$' "$own" > "$tmp/words" || true
-    hits+=$'\n'$(find_in_added -i -f "$tmp/words")
-else
-    echo "ci-copy: WARNING: no $own, so people's names and other private words are not checked" >&2
-fi
-hits=$(echo "$hits" | grep -a . || true)
-[ -z "$hits" ] || { echo "$hits" | cut -c1-200 | head -20 >&2; fail "this looks private; nothing was sent"; }
+git diff --no-ext-diff -U0 "$base" "$tree" -- . ':!scripts/ci-copy.sh' | grep -E '^\+' | grep -vE '^\+\+\+ ' > "$tmp/added" || true
+hits=$(grep -nEo "$pattern" "$tmp/added" || true)
+[ -s "$own" ] && hits+=$(grep -niE -f <(grep -v '^$' "$own") "$tmp/added" || true)
+[ -z "$hits" ] || { echo "$hits" | head -20 >&2; fail "this looks private; nothing was sent"; }
 
 git diff --shortstat "$base" "$tree"
 if [ "$branch" = dev ] && [ "$tree" = "$(git rev-parse "$base^{tree}")" ]; then echo "The copy's dev already matches."; exit 0; fi

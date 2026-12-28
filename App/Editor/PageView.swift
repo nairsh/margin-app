@@ -58,6 +58,7 @@ struct PageView: View {
                                    pdfURL: page.pdfBacking.map { editor.document.assetURL($0.assetID) }, pdfRenderer: editor.pdfRenderer,
                                    input: editor.strokeInput, drawWithFinger: editor.drawWithFinger,
                                    activity: { editor.gestureActivity($0) }, fitWidth: fitWidth,
+                                   textHighlight: editor.highlightsText(on: page) ? { editor.textHighlight($0, on: page.id) } : nil,
                                    // The canvas keeps the closures of the touch-down, so these know whether a box was open then.
                                    finish: { [boxWasOpen = editor.textPageID != nil] stroke in
                                        // Closing a sticky note, by its tick or beside it, doesn't start another (THE-116).
@@ -111,26 +112,20 @@ struct PageView: View {
                 PageLinkOverlay(page: page, editor: editor, session: session, scale: scale)
                 // Ink a turn left beyond the page's edge (ADR-028): say so, and offer to turn it back on.
                 if active, let choices = offPageTurns { OffPageInkBanner(page: page, choices: choices, editor: editor) }
-                // Find bar (V3.5 phase 5d, T4): every match on this page, the current one orange, the others lighter yellow.
+                // Find bar (V3.5 phase 5d, T4): every match on this page, the current one orange, the others blue: yellow is
+                // what most people highlight with.
                 // Only this page's matches, grouped once per result in `DocumentFind.matchesByPage`.
                 ForEach(Array(editor.find.matches(onPage: page.id).enumerated()), id: \.offset) { _, hit in
                     if let rect = hit.matchRects.first {
                         let current = hit == editor.searchHit
-                        Rectangle().fill(current ? Color.orange.opacity(0.4) : Color.yellow.opacity(0.3))
-                            .border(current ? Color.orange.opacity(0.8) : Color.clear, width: 1)
-                            .frame(width: rect.width * scale, height: rect.height * scale)
-                            .offset(x: rect.minX * scale, y: rect.minY * scale)
-                            .allowsHitTesting(false).accessibilityElement().accessibilityLabel("Search match")
+                        MatchMark(rect: rect, scale: scale, current: current)
                             .accessibilityIdentifier(current ? "searchHighlight" : "searchMatch")
                     }
                 }
                 // Compact width keeps the single-match highlight from the top search bar.
                 if editor.find.matches.isEmpty, let hit = editor.searchHit, hit.pageID == page.id {
                     ForEach(Array(hit.matchRects.enumerated()), id: \.offset) { _, rect in
-                        Rectangle().fill(.yellow.opacity(0.4)).border(.orange.opacity(0.7))
-                            .frame(width: rect.width * scale, height: rect.height * scale)
-                            .offset(x: rect.minX * scale, y: rect.minY * scale)
-                            .allowsHitTesting(false).accessibilityElement().accessibilityLabel("Search match").accessibilityIdentifier("searchHighlight")
+                        MatchMark(rect: rect, scale: scale, current: true).accessibilityIdentifier("searchHighlight")
                     }
                 }
                 if editor.selectionPageID == page.id, !editor.selection.isEmpty {
@@ -198,6 +193,7 @@ struct PageView: View {
             }
         }
         .onChange(of: editor.tool) { _, _ in editor.commitText() }
+        .task(id: active && editor.highlightsText(on: page)) { if active { await editor.prepareTextHighlight(on: page) } }
         .onChange(of: editor.selection.map(\.id)) { _, ids in if reflow?.ids != ids { reflow = nil } }
         // An edit on this page (a drag of the selection, an undo, a merge) leaves the OCR boxes and preview out of date.
         .onChange(of: pageRevision) { _, _ in if reflow != nil { reflow = nil } }
@@ -354,5 +350,23 @@ private struct TextBoxEditor: View {
                 .buttonStyle(.plain).offset(x: 38, y: -38).dsTooltip("Done")
                 .accessibilityLabel("Done").accessibilityIdentifier("finishTextButton")
             }
+    }
+}
+
+/// A found or cited passage. An outline as well as a tint, and a little wider than the words, so it stands out over ink,
+/// highlighter and dark paper and cuts no letter off.
+private struct MatchMark: View {
+    let rect: CGRect
+    let scale: CGFloat
+    let current: Bool
+
+    var body: some View {
+        let tint: Color = current ? .orange : DS.token.accentBlue
+        let shape = RoundedRectangle(cornerRadius: DS.radius.row / 2)
+        shape.fill(tint.opacity(current ? 0.35 : 0.16))
+            .overlay(shape.strokeBorder(tint, lineWidth: current ? 2 : 1))
+            .frame(width: (rect.width + 8) * scale, height: (rect.height + 2) * scale)
+            .offset(x: (rect.minX - 4) * scale, y: (rect.minY - 1) * scale)
+            .allowsHitTesting(false).accessibilityElement().accessibilityLabel("Search match")
     }
 }

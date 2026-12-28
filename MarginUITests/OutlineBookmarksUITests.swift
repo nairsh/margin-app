@@ -94,7 +94,7 @@ final class OutlineBookmarksUITests: XCTestCase {
         XCTAssertTrue(wait("exists == false", result))
         // The save re-runs the search before the delayed re-index; the stale row must not come back meanwhile.
         XCTAssertFalse(result.waitForExistence(timeout: 3), "the removed bookmark's result came back")
-        XCTAssertTrue(app.staticTexts["No results for “glossary”"].exists)
+        XCTAssertTrue(app.staticTexts["No results for “glossary”"].appears(timeout: 10))   // "No results yet…" while pages are being read
     }
 
     func testOutlineSegmentHiddenWithoutPDFOutline() {

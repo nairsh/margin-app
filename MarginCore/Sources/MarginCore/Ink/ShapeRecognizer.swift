@@ -74,6 +74,17 @@ public enum ShapeRecognizer {
         return closed ? closedShape(pts, diag: diag, tol: tol) : openShape(pts, diag: diag, tol: tol)
     }
 
+    /// What holding still makes of a highlight: a straight one from its first point to its last, however it was drawn, or
+    /// the box or ring drawn around something. nil when it is too short.
+    public static func recognizeHighlight(_ points: [StrokePoint]) -> RecognizedShape? {
+        switch recognize(points) {
+        case .rectangle?, .ellipse?, .polygon?: return recognize(points)
+        default:
+            guard let first = points.first, let last = points.last else { return nil }
+            return recognize([first, last])
+        }
+    }
+
     /// `stroke` redrawn as `shape`: same id, tool, colour, width and pen style; evenly spaced samples (corners kept),
     /// constant pressure (the stroke's mean), the first sample's tilt, and the original duration.
     public static func cleanStroke(_ stroke: Stroke, as shape: RecognizedShape) -> Stroke {

@@ -22,7 +22,7 @@ final class ShapesUITests: XCTestCase {
         app.buttons["undoButton"].tap()
         XCTAssertTrue(wait("value BEGINSWITH '4 elements'", canvas))
         // Shape tool: every stroke snaps without holding.
-        if !app.buttons["shapeToolButton"].isHittable { moreTools(app) }
+        moreTools(app, for: "shapeToolButton")
         app.buttons["shapeToolButton"].tap()
         start.press(forDuration: 0.05, thenDragTo: end)
         XCTAssertTrue(wait("value BEGINSWITH '5 elements'", canvas))

@@ -199,6 +199,10 @@ final class SharedLibrary {
     #if DEBUG
     /// For the UI tests' `liveEditorCount`.
     var liveEditorCount: Int { openEditors.count }
+    /// Why each one is still there: what it holds (`EditorHolds`), or 0 when only the interface or a task keeps it.
+    var liveEditorHolds: String {
+        openEditors.map { "\($0.document.notebook.title): \($0.holds.rawValue)" }.sorted().joined(separator: ", ")
+    }
     #endif
 
     /// Export from a library window must also include a text draft in another

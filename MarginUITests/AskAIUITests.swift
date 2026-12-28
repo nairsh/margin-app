@@ -8,7 +8,7 @@ final class AskAIUITests: XCTestCase {
     func testAIOffShowsNoAIAnywhere() {
         let app = launchApp(Seed.ai(on: false))
         XCTAssertFalse(app.buttons["askAIButton"].exists, "toolbar")
-        app.buttons["editorMoreButton"].tap()
+        openMoreMenu(at: "flashcardsButton", app)
         XCTAssertTrue(app.buttons["flashcardsButton"].appears(timeout: 5))
         XCTAssertFalse(app.buttons["askAIPageMenuButton"].exists, "editor menu")
         XCTAssertFalse(app.buttons["askAINotebookButton"].exists, "editor menu")
@@ -19,6 +19,7 @@ final class AskAIUITests: XCTestCase {
         XCTAssertFalse(app.buttons["askAISelectionButton"].exists, "lasso menu")
         dismissMenu(app)
         openTileMenu(app)
+        tapMenuItem("More Actions", app)
         XCTAssertTrue(app.buttons["Flashcards…"].appears(timeout: 5))
         XCTAssertFalse(app.buttons["Ask AI…"].exists, "notebook tile menu")
     }
@@ -36,6 +37,7 @@ final class AskAIUITests: XCTestCase {
         shot("settings AI on", app)
         closeSettings(app)
         openTileMenu(app)
+        tapMenuItem("More Actions", app)
         app.buttons["Ask AI…"].waitAndTap()
         XCTAssertTrue(app.textFields["askAIQuestionField"].appears(timeout: 8))
         XCTAssertTrue(wait("label CONTAINS 'Welcome to Margin'", app.element("askAIScope")))
@@ -58,9 +60,27 @@ final class AskAIUITests: XCTestCase {
         XCTAssertTrue(chip.appears(timeout: 15))
         XCTAssertEqual(chip.label, "Source: page 1")
         XCTAssertEqual(app.staticTexts["askAIAnswer"].label, "Your notes say this.", "markers are replaced by chips")
+        XCTAssertEqual(field.value as? String, "Ask about your notes", "the question has gone")
+        XCTAssertFalse((chip.value as? String ?? "").isEmpty, "the chip says what it cites")
+        // Beside the panel every tool is there: in the row, or in More tools.
+        moreTools(app, for: "toolEraser")
+        XCTAssertTrue(app.buttons["toolEraser"].isHittable)
+        app.buttons["toolEraser"].tap()
         shot("Ask AI page answer", app)
         chip.tap()
         XCTAssertTrue(app.otherElements["searchHighlight"].firstMatch.appears(timeout: 8))
+        XCTAssertTrue(chip.isSelected)
+        // The answer goes on the page in a text box, and the panel starts again.
+        let before = Int((app.pageCanvas.value as? String ?? "").prefix { $0.isNumber }) ?? 0
+        app.buttons["askAIInsertButton"].tap()
+        XCTAssertTrue(waitCount(before + 1, app.pageCanvas), "\(app.pageCanvas.value ?? "")")
+        shot("Ask AI answer on the page", app)
+        app.buttons["askAIClearButton"].tap()
+        XCTAssertTrue(app.staticTexts["askAIAnswer"].waitForNonExistence(timeout: 5))
+        app.buttons["askAIScope_notebook"].tap()
+        XCTAssertTrue(wait("label CONTAINS 'Welcome to Margin'", app.element("askAIScope")))
+        app.buttons["askAIScope_page"].tap()
+        XCTAssertTrue(wait("label == 'Page 1'", app.element("askAIScope")))
     }
 
     func testNotebookQuestionJumpsToTheCitedPage() {
@@ -85,12 +105,22 @@ final class AskAIUITests: XCTestCase {
         XCTAssertTrue(wait("label == 'Page 2 of 3'", app.staticTexts["currentPageLabel"]))
         XCTAssertTrue(app.otherElements["searchHighlight"].firstMatch.appears(timeout: 8))
         shot("Ask AI jumped to page 2", app)
+        // Closing Ask AI widens the page: the passage stays in view, still marked.
+        let mark = app.otherElements["searchHighlight"].firstMatch
+        waitStill(mark)
+        app.buttons["askAICloseButton"].firstMatch.tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(mark.exists)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(mark.frame) && mark.frame.minY > 60, "\(mark.frame)")
+        XCTAssertEqual(app.staticTexts["currentPageLabel"].label, "Page 2 of 3")
+        shot("Ask AI closed after a citation", app)
     }
 
     func testSummarizeNotebookFromTile() {
         let app = launchApp(Seed.ai())
         openTileMenu(app)
-        app.buttons["Ask AI…"].tap()
+        tapMenuItem("More Actions", app)
+        app.buttons["Ask AI…"].waitAndTap()
         app.buttons["askAISummarizeButton"].waitAndTap(timeout: 8)
         let answer = app.staticTexts["askAIAnswer"]
         XCTAssertTrue(answer.appears(timeout: 15))
@@ -113,6 +143,22 @@ final class AskAIUITests: XCTestCase {
         XCTAssertFalse(cancel.exists)
         XCTAssertTrue(outline.isEnabled, "a new request can start")
         XCTAssertFalse(app.staticTexts["askAIAnswer"].appears(timeout: 2))
+    }
+
+    /// Closing the panel before the answer keeps the question for the next time.
+    func testClosingBeforeTheAnswerKeepsTheQuestion() {
+        let app = launchApp(Seed.ai() + ["-MarginFakeAIDelay", "30"])
+        tapMoreItem("askAIPageMenuButton", app)
+        let field = app.textFields["askAIQuestionField"]
+        XCTAssertTrue(field.appears(timeout: 8))
+        field.enter("What is this?")
+        app.buttons["askAISendButton"].tap()
+        XCTAssertTrue(app.buttons["askAICancelButton"].appears(timeout: 8))
+        app.buttons["askAICloseButton"].tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        tapMoreItem("askAIPageMenuButton", app)
+        XCTAssertTrue(field.appears(timeout: 8))
+        XCTAssertTrue(wait("value == 'What is this?'", field), "\(field.value ?? "")")
     }
 
     /// The on-device model's window overflows once: Ask AI retries with less text and still answers.

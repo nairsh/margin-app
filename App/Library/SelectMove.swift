@@ -23,14 +23,7 @@ extension LibraryView {
         selectedDocs = []
     }
 
-    /// Figma T3a header: "Select" (secondary) until selecting.
-    var selectButton: some View {
-        Button("Select") { selecting = true }
-            .buttonStyle(.mSecondary)
-            .accessibilityIdentifier("selectButton")
-    }
-
-    /// The same on the headers that have tool buttons (Home, a folder, the Mac's title bar).
+    /// Starts selecting: the same button on every page's header and in the Mac's title bar.
     func selectToolButton(size: MToolButton.Size? = nil) -> some View {
         MToolButton(symbol: "checkmark.circle", label: "Select", size: size) { selecting = true }
             .accessibilityIdentifier("selectButton")
@@ -119,7 +112,7 @@ extension LibraryView {
             if selecting {
                 selectionControls()
             } else if !docs.isEmpty {
-                selectButton
+                selectToolButton()
             }
         }
         .frame(minHeight: 44)

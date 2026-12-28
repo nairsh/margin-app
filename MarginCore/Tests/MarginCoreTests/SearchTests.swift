@@ -1594,8 +1594,10 @@ func benchmarkHandwritingOCR() async throws {
     #expect(find.matches.count == 40)
     #expect(find.matches.allSatisfy { $0.source == .handwriting })
     find.setScope(.typed)
-    #expect(find.matches.count == 250) // typed and PDF
-    #expect(find.matchesByPage.count == 250)
+    #expect(find.matches.count == 70)
+    find.setScope(.pdf)
+    #expect(find.matches.count == 180)
+    #expect(find.matchesByPage.count == 180)
     #expect(find.matchesByPage.values.allSatisfy { $0.count == 1 })
 }
 
