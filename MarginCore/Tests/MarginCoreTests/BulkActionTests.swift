@@ -103,6 +103,8 @@ private struct SplitMix: RandomNumberGenerator {
     let doc = try store.newNotebook("Biology").doc
     let first = try await changed()
     #expect(first)
+    // The similar words load in the background after the first pass, which counts as a change of its own.
+    worker.currentIndex()?.waitForSimilarTerms()
     let same = try await changed()
     #expect(!same)
     try doc.apply(.add([.text(TextElement(frame: CGRect(x: 0, y: 0, width: 200, height: 40), text: "Osmosis"))]), to: doc.notebook.pages[0].id)

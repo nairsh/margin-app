@@ -132,7 +132,7 @@ You can draw strokes any way you like. To match Margin, follow `MarginCore/Sourc
    |---|---|
    | pen, fountain | `w/2 × (0.35 + 0.65 p)` |
    | pen, ball | `w/2` |
-   | pen, brush | `w/2 × (0.1 + 0.9 p²)` |
+   | pen, brush | `w/2 × (0.28 + 0.72 p²)` |
    | pencil | `w/2 × 0.75 × (0.5 + 0.5 p)` |
    | highlighter | `w/2` |
 

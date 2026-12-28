@@ -21,13 +21,15 @@ struct CustomizeToolbarSheet: View {
     var presentingWidth: CGFloat = 0
     @State private var dropTarget: MarginCore.ToolbarItem?
     @State private var showsAdditional = false
+    @State private var contentHeight: CGFloat = 420
 
     private var layout: ToolbarLayout { ToolbarLayout(stored.wrappedValue) }
 
     var body: some View {
         #if os(iOS)
         if presentingWidth >= 752 {
-            sheet.frame(width: 720, height: 500)   // Figma's 402 cuts the "Additional tools" row, which the frame doesn't have
+            // As tall as the tiles need, up to where it scrolls; Figma's 402 cuts the "Additional tools" row, which the frame doesn't have.
+            sheet.frame(width: 720, height: min(max(420, contentHeight + 92), 640))
                 .presentationSizing(.fitted)
                 .presentationCornerRadius(20)
         } else {
@@ -51,13 +53,14 @@ struct CustomizeToolbarSheet: View {
                          cancelIdentifier: "customizeToolbarReset", confirmIdentifier: "customizeToolbarDone")
         } content: {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 18) {
                     Text("Drag tools in, out or into another order. Choose the pens in the pen's pop-up.")
                         .mText(.callout).foregroundStyle(DS.token.textSecondary).fixedSize(horizontal: false, vertical: true)
                     MSectionLabel(title: "In the toolbar")
                     tiles(layout.shown, inToolbar: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityElement(children: .contain).accessibilityIdentifier("toolbarRow_inToolbar")
+                    // The pens belong to the toolbar above, not to the tools below.
                     Toggle(isOn: Binding(get: { layout.showsPenPresets }, set: { visible in
                         change { $0.showsPenPresets = visible }
                     })) {
@@ -65,6 +68,7 @@ struct CustomizeToolbarSheet: View {
                     }
                     .toggleStyle(.marginSwitch).padding(.trailing, 2)   // the switch's edge isn't cut by the scroll view
                     .accessibilityIdentifier("toolbarShowPenPresets")
+                    DS.token.borderSubtle.frame(height: 1).accessibilityHidden(true)
                     MSectionLabel(title: "More tools")
                     tiles(suggestions, inToolbar: false)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -77,6 +81,7 @@ struct CustomizeToolbarSheet: View {
                         .accessibilityIdentifier("toolbarAdditionalTools")
                     }
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicatorsFlash(trigger: showsAdditional)
@@ -89,7 +94,7 @@ struct CustomizeToolbarSheet: View {
     }
 
     private func tiles(_ items: [MarginCore.ToolbarItem], inToolbar: Bool) -> some View {
-        FlowLayout(spacing: 8) {
+        FlowLayout(spacing: 16) {
             ForEach(items) { item in tile(item, inToolbar: inToolbar) }
         }
     }
@@ -275,6 +280,13 @@ struct iPadCustomizableTools: View {
     }
 
     private var visiblePresets: [PenPreset] { Array(editor.toolbarPresetOptions.presets.suffix(4)) }
+    /// A full-screen iPad in portrait has room for a few pens but not for all four and the "+".
+    private var fittingPresets: [PenPreset] {
+        guard workspaceSize != .compact else { return [] }
+        let room = toolsWidth - CGFloat(layout.shown.count) * 46 - 25 - 28   // the divider and spacers, then the chevron
+        let used = editor.toolbarPresetOptions
+        return ToolbarLayout.fittingPens(visiblePresets, count: Int(room / 36)) { used.matches($0) }
+    }
 
     var body: some View {
         HStack(spacing: 2) {
@@ -286,7 +298,9 @@ struct iPadCustomizableTools: View {
                     itemButton(item)
                 }
                 if layout.shown.count > limit {
-                    WSToolButton(symbol: "ellipsis.circle", label: "More tools") { showingTools.toggle() }
+                    // Lit while the tool in use is in there, so there is always one.
+                    let hidden = layout.shown.dropFirst(limit).contains { $0 == .shapesSnap ? editor.shapeTool : $0.rawValue == editor.tool.rawValue && !editor.shapeTool }
+                    WSToolButton(symbol: "ellipsis.circle", label: "More tools", selected: hidden) { showingTools.toggle() }
                         .accessibilityIdentifier("accessoriesMenu")
                         .popover(isPresented: $showingTools) {
                             LazyVGrid(columns: Array(repeating: GridItem(.fixed(44)), count: 4)) {
@@ -299,25 +313,33 @@ struct iPadCustomizableTools: View {
             }
             .fixedSize(horizontal: true, vertical: false)
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { toolButtonsWidth = $0 }
-            if editor.tool == .lasso && !editor.selection.isEmpty {
+            if editor.showsSelectionInToolbar {
                 divider
                 // Measured: the tool buttons, the divider and the bar's 4 pt end spacers leave this much room.
                 FittingSelectionToolbarActions(editor: editor, remainingWidth: toolsWidth - toolButtonsWidth - 33)
+            } else if editor.tool == .text || editor.tool == .sticky && editor.rich.isEditing {
+                divider
+                TextFormatBar(editor: editor, room: toolsWidth - toolButtonsWidth - 33)
             } else if layout.showsPenPresets {
                 divider
                 if workspaceSize != .compact && toolsWidth >= CGFloat(layout.shown.count) * 46 + 200 {
                     presetRow(visiblePresets)
                 } else {
+                    let pens = fittingPresets
+                    // The pop-up holds the same pens, so VoiceOver reads them only there while it is open.
+                    if !pens.isEmpty { presetRow(pens, showAdd: false).accessibilityHidden(showingPresets) }
                     Button { showingPresets.toggle() } label: {
-                        // N16a: the pen in use, and a chevron for the others.
+                        // N16a: the pen in use when no other fits, and a chevron for the rest.
                         let options = editor.toolbarPresetOptions
                         HStack(spacing: 0) {
-                            MPenPresetMark(color: options.color, width: options.width, selected: editor.tool == editor.presetTool,
-                                           highlighter: editor.presetTool == .highlighter)
+                            if pens.isEmpty {
+                                MPenPresetMark(color: options.color, width: options.width, selected: editor.tool == editor.presetTool,
+                                               highlighter: editor.presetTool == .highlighter)
+                            }
                             Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(DS.token.textSecondary)
-                                .frame(width: 12)
+                                .frame(width: pens.isEmpty ? 12 : 28, height: 44)
                         }
-                        .contentShape(Rectangle())
+                        .mHitOutset()
                     }
                     .buttonStyle(.plain)
                     .accessibilityShowsLargeContentViewer {
@@ -328,8 +350,8 @@ struct iPadCustomizableTools: View {
                     .popover(isPresented: $showingPresets) {
                         VStack(alignment: .leading, spacing: 6) {
                             let all = editor.toolbarPresetOptions.presets
-                            presetRow(Array(all.prefix(4)), showAdd: all.count <= 4)
-                            if all.count > 4 { presetRow(Array(all.dropFirst(4))) }
+                            presetRow(Array(all.prefix(4)), showAdd: all.count <= 4, spacing: 6)
+                            if all.count > 4 { presetRow(Array(all.dropFirst(4)), spacing: 6) }
                         }
                         .padding()
                         .presentationCompactAdaptation(.popover)
@@ -339,16 +361,16 @@ struct iPadCustomizableTools: View {
         }
     }
 
-    private func presetRow(_ presets: [PenPreset], showAdd: Bool = true) -> some View {
+    private func presetRow(_ presets: [PenPreset], showAdd: Bool = true, spacing: CGFloat = 0) -> some View {
         let all = editor.toolbarPresetOptions.presets
-        return HStack(spacing: showAdd && !showingPresets ? 0 : 6) {
+        return HStack(spacing: spacing) {
             ForEach(presets) { preset in
                 MPenPresetChip(preset: preset, selected: editor.isToolbarPresetSelected(preset),
                                highlighter: editor.presetTool == .highlighter) { editor.applyToolbarPreset(preset) }
                 .contextMenu {
                     Button("Remove from Toolbar", systemImage: "minus.circle", role: .destructive) { editor.removeToolbarPreset(preset) }
                         .disabled(all.count <= 1)
-                        .accessibilityIdentifier("toolbarPresetRemove")
+                        .accessibilityIdentifier("toolbarPresetRemove").contextMenuIcon(destructive: true)
                 }
                 .accessibilityIdentifier("toolbarPenPreset_\(all.firstIndex(of: preset) ?? 0)")
             }
@@ -378,7 +400,7 @@ struct iPadCustomizableTools: View {
         case .image:
             if let insertImageMenu {
                 MMenu {
-                    insertImageMenu.items { action in
+                    insertImageMenu.items(nil) { action in
                         guard inMore else { action(); return }
                         // A picker can't open over the More tools pop-over.
                         showingTools = false
@@ -421,16 +443,16 @@ struct iPadCustomizableTools: View {
     @ViewBuilder private func toolButton(_ tool: EditorTool) -> some View {
         // While the pencil is in use and has no button of its own in the row, the pen button stands in for it.
         let showsPencil = tool == .pen && editor.tool == .pencil && !layout.shown.prefix(visibleToolLimit).contains(.pencil)
-        let selected = editor.tool == tool || showsPencil
+        let chosen = editor.isChosen(tool), selected = chosen || showsPencil
         let iconAsset = showsPencil ? nil : tool.iconAsset
         let button = WSToolButton(symbol: tool.symbol, label: tool.label, selected: selected, width: 36, height: 36,
                                   selectionRing: true, iconAsset: iconAsset, showsOptions: selected, shortcut: String(tool.shortcut).uppercased()) {
-            if editor.tool == tool { optionsTool = optionsTool == tool ? nil : tool }
+            if chosen { optionsTool = optionsTool == tool ? nil : tool }
             else { withAnimation(DS.motion.quick) { editor.selectTool(tool) } }
         }
         .accessibilityIdentifier(tool.identifier)
         .accessibilityValue(editor.chromeToolValue(tool))
-        .accessibilityHint(editor.tool == tool ? "Opens \(tool.label) options" : "")
+        .accessibilityHint(chosen ? "Opens \(tool.label) options" : "")
         .modifier(ToolOptionsPopover(editor: editor, tool: tool, shown: $optionsTool))
         .background { Button(tool.label) { editor.selectTool(tool) }.toolKeyboardShortcut(tool).hidden() }
         button
@@ -440,15 +462,15 @@ struct iPadCustomizableTools: View {
         Button {
             editor.toggleShapeSnap()
         } label: {
-            Image(systemName: "pencil.tip.crop.circle").font(.system(size: DS.workspace.toolGlyph))
+            Image(systemName: MarginCore.ToolbarItem.shapesSnap.symbol).font(.system(size: DS.workspace.toolGlyph))
                 .foregroundStyle(editor.shapeTool ? DS.token.accentBlue : DS.token.textSecondary)
                 .frame(width: DS.workspace.tool.width + DS.workspace.touchExtra, height: DS.workspace.tool.height + DS.workspace.touchExtra)
         }
-        .buttonStyle(WSToolStyle(selected: editor.shapeTool))
+        .buttonStyle(WSToolStyle(selected: editor.shapeTool, selectionRing: true))
         .help("Snap Drawn Shapes")
         .accessibilityLabel("Snap Drawn Shapes").accessibilityValue(editor.shapeTool ? "On" : "Off")
         .accessibilityIdentifier("shapeToolButton")
-        .accessibilityShowsLargeContentViewer { Label("Snap Drawn Shapes", systemImage: "pencil.tip.crop.circle") }
+        .accessibilityShowsLargeContentViewer { Label("Snap Drawn Shapes", systemImage: MarginCore.ToolbarItem.shapesSnap.symbol) }
         .accessibilityAddTraits(editor.shapeTool ? .isSelected : [])
         .mHitOutset()   // 36 pt workspace tool: 44 pt hit region on iPad
     }
@@ -490,7 +512,8 @@ extension EnvironmentValues {
 /// Equal for the same notebook, so a redraw of the editor doesn't redraw the toolbar for it.
 struct InsertImageMenu: Equatable {
     let notebookID: UUID
-    /// Runs a button's action through `run`, so its container can close first.
-    let items: (_ run: @escaping (@escaping () -> Void) -> Void) -> AnyView
+    /// `place`: where the image goes; nil: the middle of the page being read. Runs a button's action through `run`, so its
+    /// container can close first.
+    let items: (_ place: CanvasPlace?, _ run: @escaping (@escaping () -> Void) -> Void) -> AnyView
     static func == (a: Self, b: Self) -> Bool { a.notebookID == b.notebookID }
 }

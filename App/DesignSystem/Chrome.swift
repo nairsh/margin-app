@@ -212,7 +212,8 @@ private struct MSidebarRowStyle: ButtonStyle {
             // At the accessibility sizes a long name takes more lines and the row grows with it (B4b: nothing is cut).
             .frame(minHeight: accessible ? rowHeight : nil)
             .frame(maxWidth: .infinity, maxHeight: accessible ? nil : .infinity, alignment: .leading)
-            .background(selected || configuration.isPressed ? DS.token.controlActive : hovered ? DS.token.controlHover : .clear,
+            // `control/active` can hardly be told from the sidebar behind it: the open place has the accent's tint.
+            .background(selected ? DS.token.controlSelected : configuration.isPressed ? DS.token.controlActive : hovered ? DS.token.controlHover : .clear,
                         in: shape)
             .mFocusRing(shape, inside: true)
             .padding(.vertical, metrics.isMac ? 2 : accessible ? 0 : 5)
@@ -386,10 +387,13 @@ struct MPagePill<Menu: View>: View {
     let showsZoom: Bool
     let fit: () -> Void
     let showPages: () -> Void
+    /// Left to right: turns the page by -1 or 1. nil hides the arrows.
+    var turn: ((Int) -> Void)? = nil
     @ViewBuilder let menu: () -> Menu
 
     var body: some View {
         HStack(spacing: 0) {
+            if let turn { PageTurnButton(delta: -1, enabled: page > 1) { turn(-1) }.padding(.leading, -10).padding(.trailing, 2) }
             Text("\(page) / \(count)").mText(.caption).monospacedDigit().foregroundStyle(DS.token.textPrimary)
                 // A plain text element with the old status strip's identifier (UI tests and VoiceOver read it).
                 .accessibilityRepresentation { Text("Page \(page) of \(count)").accessibilityIdentifier("currentPageLabel") }
@@ -407,6 +411,7 @@ struct MPagePill<Menu: View>: View {
             Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).frame(width: 12, height: 12)
                 .foregroundStyle(DS.token.textSecondary).accessibilityHidden(true).padding(.leading, 6)
                 .mHitOutset().onTapGesture(perform: showPages)   // a 44 pt button so VoiceOver can open the strip
+            if let turn { PageTurnButton(delta: 1, enabled: page < count) { turn(1) }.padding(.leading, 2).padding(.trailing, -8) }
         }
         .mTypeRole(.toolbar)
         .padding(.leading, 12).padding(.trailing, 10).frame(height: 30)
@@ -419,6 +424,24 @@ struct MPagePill<Menu: View>: View {
         // text element for tests; the zoom button is a real button only while it shows).
         .accessibilityAction(named: "Show pages", showPages)
         .animation(DS.motion.quick, value: showsZoom)
+    }
+}
+
+/// The arrows beside the page number while pages go from left to right: they show which way the pages go, and turn them
+/// also when a finger draws.
+struct PageTurnButton: View {
+    let delta: Int
+    let enabled: Bool
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: delta < 0 ? "chevron.left" : "chevron.right").mText(.calloutMedium)
+                .foregroundStyle(DS.token.textPrimary).opacity(enabled ? 1 : 0.35)
+                .frame(width: 36, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).disabled(!enabled)
+        .accessibilityLabel(delta < 0 ? "Previous page" : "Next page")
+        .accessibilityIdentifier(delta < 0 ? "previousPageButton" : "nextPageButton")
     }
 }
 

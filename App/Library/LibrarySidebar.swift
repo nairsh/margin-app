@@ -153,7 +153,7 @@ extension LibraryView {
     @ViewBuilder private func inlineDocuments(_ target: LibraryRoute, _ scope: LibraryScope, name: String, identifier: String) -> some View {
         let documents = lists.notebooks(scope, in: session.library, sort: LibrarySort(stored: sort), newestFirst: newestFirst)
         let open = isOpen(name)
-        MSidebarRow(title: target.title(in: session.library), selected: isCurrent(target), expanded: documents.isEmpty ? nil : open, trailingChevron: true,
+        MSidebarRow(title: target.title(in: session.library), count: target == .favorites ? shownCount(documents.count) : nil, selected: isCurrent(target), expanded: documents.isEmpty ? nil : open, trailingChevron: true,
                     action: { select(target) }) {
             Image(systemName: target.symbol).font(.system(size: sidebarGlyphSize)).foregroundStyle(DS.token.textPrimary)
         }
@@ -194,10 +194,14 @@ extension LibraryView {
     private func isCurrent(_ target: LibraryRoute) -> Bool { location == target && session.editor == nil && !search.active }
 
     private func v35Place(_ target: LibraryRoute) -> some View {
-        MSidebarRow(title: target.title(in: session.library), selected: isCurrent(target), action: { select(target) }) {
+        let count = target == .trash ? shownCount(lists.notebooks(.trash, in: session.library, sort: LibrarySort(stored: sort), newestFirst: newestFirst).count) : nil
+        return MSidebarRow(title: target.title(in: session.library), count: count, selected: isCurrent(target), action: { select(target) }) {
             Image(systemName: target.symbol).font(.system(size: sidebarGlyphSize)).foregroundStyle(DS.token.textPrimary)
         }
     }
+
+    /// A row's number: none for an empty place, or when Settings turns the numbers off.
+    private func shownCount(_ count: Int) -> Int? { showsSidebarCounts && count > 0 ? count : nil }
 
     /// A folder row and, when expanded, its subfolders indented 14 pt per level.
     private func v35FolderTree(_ folder: Folder, level: Int) -> AnyView {
@@ -206,7 +210,7 @@ extension LibraryView {
                                set: { if $0 { expandedFolders.insert(folder.id) } else { expandedFolders.remove(folder.id) } })
         let count = session.library.notebookCount(inFolder: folder.id)
         return AnyView(VStack(spacing: 0) {
-            MSidebarRow(title: folder.name, count: showsSidebarCounts && count > 0 ? count : nil, selected: isCurrent(.folder(folder.id)), level: level,
+            MSidebarRow(title: folder.name, count: shownCount(count), selected: isCurrent(.folder(folder.id)), level: level,
                         expanded: children.isEmpty ? nil : expanded, action: { select(.folder(folder.id)) }) {
                 MFolderGlyph(folder: folder, size: usesAccessibleSidebar ? sidebarGlyphSize : 15)
             }
@@ -257,7 +261,7 @@ extension LibraryView {
     private func v35Tag(_ tag: Tag) -> some View {
         let target = LibraryRoute.tag(tag.id)
         let count = session.library.notebookCount(withTag: tag.id)
-        return MSidebarRow(title: tag.name, count: showsSidebarCounts && count > 0 ? count : nil, selected: isCurrent(target), action: { select(target) }) {
+        return MSidebarRow(title: tag.name, count: shownCount(count), selected: isCurrent(target), action: { select(target) }) {
             MTagBadge(color: TagPalette.color(for: tag).swiftUIColor, content: .letter(tag.name), size: isMac ? 15 : 18)
         }
         .accessibilityIdentifier("sidebarTag_\(tag.name)")

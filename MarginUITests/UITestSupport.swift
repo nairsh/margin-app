@@ -323,3 +323,15 @@ extension XCTestCase {
     let inner = toggle.switches.firstMatch
     if inner.exists { inner.tap() } else { toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5)).tap() }
 }
+
+@MainActor
+extension XCTestCase {
+    func tapMoreSwitch(_ id: String, _ app: XCUIApplication) {
+        openMoreMenu(at: id, app)
+        let toggle = app.switches[id].firstMatch
+        revealDocumentItem(toggle, app)
+        flip(toggle)
+        XCTAssertTrue(wait("value == '0'", toggle))
+        dismissDocumentMenu(app)
+    }
+}

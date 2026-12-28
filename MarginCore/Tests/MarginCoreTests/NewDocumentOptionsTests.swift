@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 @testable import MarginCore
@@ -15,6 +16,34 @@ import Testing
     #expect(options.pageSize == .a4)
     #expect(NewDocumentOptions.templatePatterns == [.blank, .dotted, .lined, .grid, .cornell, .music])
     #expect(NewDocumentPaperSize.allCases.map(\.title) == ["A4", "Letter", "A5", "Slide 16:9"])
+}
+
+@Test func paperColourIsChosenKeptAndRemembered() throws {
+    var options = NewDocumentOptions()
+    #expect(options.paper.colour == .white)
+    options.paper.select(.dark)
+    #expect(options.paper.lineColor == PaperColour.dark.line)
+    options.select(.lined)
+    #expect(options.paper.colour == .dark, "another template keeps the colour")
+    let stored = try JSONDecoder().decode(NewDocumentOptions.self, from: JSONEncoder().encode(options))
+    #expect(stored.paper.colour == .dark)
+    options.paper.backgroundColor = ColorRGBA(r: 1, g: 2, b: 3)
+    #expect(options.paper.colour == nil)
+}
+
+@Test func blackInkShowsLightOnDarkPaperOnly() {
+    var dark = PaperStyle(pattern: .lined)
+    dark.select(.dark)
+    let page = PageInfo(size: .a4, paper: dark), here = CGPoint(x: 50, y: 50)
+    #expect(page.hasDarkPaper)
+    #expect(!page.shownInk(.black, at: here, over: []).vanishes(onDark: true))
+    #expect(page.shownInk(ColorRGBA(r: 0, g: 0, b: 0, a: 90), at: here, over: []).a == 90)
+    let red = ColorRGBA(r: 200, g: 30, b: 30)
+    #expect(page.shownInk(red, at: here, over: []) == red)
+    let note = CanvasElement.text(TextElement(frame: CGRect(x: 40, y: 40, width: 60, height: 60), text: "", fillColor: .highlighterYellow))
+    #expect(page.shownInk(.black, at: here, over: [note]) == .black, "a sticky note is a paper of its own")
+    #expect(page.shownInk(.black, at: CGPoint(x: 10, y: 10), over: [note]) != .black)
+    #expect(PageInfo(size: .a4, paper: PaperStyle(pattern: .lined)).shownInk(.black, at: here, over: []) == .black)
 }
 
 @Test func sizeAndOrientationDecideThePage() {
@@ -197,6 +226,7 @@ private func emptyMemory() -> (memory: NewDocumentMemory, defaults: UserDefaults
 @Test func newDocumentCommandsAreInTheNewMenu() {
     #expect(CommandMenus.new.flatMap { $0 }.contains(.newDocument))
     #expect(CommandMenus.new.flatMap { $0 }.contains(.newNotebook))
-    #expect(CommandMenus.new.flatMap { $0 }.contains(.quickNote), "for people who can't double-click +")
+    #expect(!CommandMenus.new.flatMap { $0 }.contains(.quickNote), "two choices: at once, or with options")
+    #expect(CommandCatalog.standard[.quickNote] != nil, "it stays in the menu bar")
     #expect(CommandMenus.new.first?.first == .newNotebook, "the one-tap Notebook stays the first item")
 }

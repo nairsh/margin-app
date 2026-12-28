@@ -67,7 +67,7 @@ private struct PenPopup: View {
                     .accessibilityIdentifier("penPresetsEdit")
             }
             presetsRow
-            InkWidthSlider(editor: editor, range: 0.5...12)
+            InkWidthSlider(editor: editor, range: 0.5...12, presets: [0.4, 0.8, 1.5])
             PopupSwitch(title: "Pressure sensitivity", isOn: $editor.pressureSensitive, identifier: "penPressure")
             ScribbleToEraseSwitch(editor: editor)
         }
@@ -180,14 +180,8 @@ private struct EraserPopup: View {
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
-            MSettingsGroup {
-                MSwitchRow(title: "Erase highlighter only",
-                           isOn: $editor[options: .eraser].eraseHighlighterOnly,
-                           identifier: "eraserHighlighterOnly")
-                MSwitchRow(title: "Switch back to the pen after erasing",
-                           isOn: $editor[options: .eraser].switchBackToPen,
-                           identifier: "eraserSwitchBack")
-            }
+            PopupSwitch(title: "Erase highlighter only", isOn: $editor[options: .eraser].eraseHighlighterOnly, identifier: "eraserHighlighterOnly")
+            PopupSwitch(title: "Switch back to the pen after erasing", isOn: $editor[options: .eraser].switchBackToPen, identifier: "eraserSwitchBack")
             if let page = currentPage {
                 Button {
                     confirmClear = true
@@ -308,9 +302,17 @@ private struct ToolPopup: View {
                 MSectionLabel(title: tool == .text || tool == .sticky ? "Text color" : "Color")
                 InkColourGrid(editor: editor)
                 SavedColours(editor: editor)
+                if tool == .text {
+                    MSectionLabel(title: editor.rich.isEditing ? "Style" : "New text boxes start with")
+                    TextStartStyleRow(editor: editor)
+                }
                 if tool == .text || tool == .sticky { textSize } else { InkWidthSlider(editor: editor, range: 0.5...48) }
             }
             if tool == .pencil { ScribbleToEraseSwitch(editor: editor) }
+            if tool == .lasso {
+                MSectionLabel(title: "Select")
+                LassoKindSwitches(editor: editor)
+            }
         }
     }
 
@@ -355,7 +357,7 @@ struct ToolPopover: View {
     let editor: EditorState
     let tool: EditorTool
     private var width: CGFloat {
-        switch tool { case .highlighter: 320; case .eraser, .lasso: 300; case .shapes: 356; default: 328 }
+        switch tool { case .shapes: 356; default: 328 }
     }
 
     var body: some View {
@@ -418,12 +420,26 @@ private struct PopupSwitch: View {
     }
 }
 
+/// What the lasso picks up. The last one can't be switched off: a lasso that selects nothing looks broken.
+struct LassoKindSwitches: View {
+    @Bindable var editor: EditorState
+
+    var body: some View {
+        ForEach(LassoKind.allCases, id: \.self) { kind in
+            PopupSwitch(title: kind.title, isOn: Binding(get: { editor.lassoKinds.contains(kind) }, set: { on in
+                if on { editor.lassoKinds.insert(kind) } else if editor.lassoKinds.count > 1 { editor.lassoKinds.remove(kind) }
+            }), identifier: "lassoKind_\(kind.rawValue)")
+            .disabled(editor.lassoKinds == [kind])
+        }
+    }
+}
+
 /// Eight colour chips in a row, in the 36 pt pitch of the frame.
 private struct ColourGrid<Chips: View>: View {
     @ViewBuilder let chips: () -> Chips
 
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.fixed(30), spacing: 6), count: 8), alignment: .leading, spacing: 6, content: chips)
+        EvenGrid(columns: 8, cell: 30, spacing: 6) { chips() }
     }
 }
 
@@ -531,16 +547,21 @@ private struct ScribbleToEraseSwitch: View {
 private struct InkWidthSlider: View {
     @Bindable var editor: EditorState
     let range: ClosedRange<Double>
+    /// One tap each, in mm.
+    var presets: [Double] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 MSectionLabel(title: "Width")
                 Spacer(minLength: 8)
-                Text(String(format: "%.1f mm", Double(editor.width) * 25.4 / 72))
+                Text(inkWidthText(editor.width))
                     .mText(.footnoteMedium).foregroundStyle(DS.token.textSecondary)
                     .monospacedDigit().accessibilityIdentifier("penWidthValue")
                     .accessibilityHidden(true)   // read by the slider as its value
+            }
+            if !presets.isEmpty {
+                HStack(spacing: 8) { ForEach(presets, id: \.self) { preset($0) } }
             }
             Slider(value: Binding(get: { Double(editor.width) }, set: { editor.width = Float($0) }),
                    in: range, step: 0.5)
@@ -552,6 +573,31 @@ private struct InkWidthSlider: View {
         }
     }
 }
+
+private extension InkWidthSlider {
+    func preset(_ mm: Double) -> some View {
+        let width = Float(mm * 72 / 25.4), chosen = inkWidthText(editor.width) == inkWidthText(width)
+        return Button { editor.width = width } label: {
+            HStack(spacing: 8) {
+                Capsule().frame(width: 16, height: CGFloat(width)).accessibilityHidden(true)
+                Text(inkWidthText(width)).mText(.footnoteMedium).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+            }
+            .foregroundStyle(chosen ? DS.token.accentBlue : DS.token.textPrimary)
+            .frame(maxWidth: .infinity, minHeight: 34)
+            .background(chosen ? DS.token.toolSelectedFill : DS.token.controlActive, in: Capsule())
+            .overlay(Capsule().strokeBorder(chosen ? DS.token.toolSelectedRing : .clear))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(MPressStyle())
+        .mHitOutset()
+        .accessibilityLabel("Width \(inkWidthText(width))")
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+        .accessibilityIdentifier("penWidth_\(String(format: "%.1f", mm))")
+    }
+}
+
+/// A line's width as the app shows it: "2.1 mm".
+func inkWidthText(_ points: Float) -> String { String(format: "%.1f mm", Double(points) * 25.4 / 72) }
 
 // MARK: - Shared colour chip
 

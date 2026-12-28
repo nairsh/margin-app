@@ -17,7 +17,7 @@ struct FindBar: View {
     var body: some View {
         HStack(spacing: 10) {
             MSearchField(text: $editor.find.query, prompt: "Find in document", identifier: "findField",
-                         autofocus: true, onSubmit: { step(1) },
+                         autofocus: editor.findTakesFocus, onSubmit: { step(1) },
                          count: countLabel, countIdentifier: "findCount", focusRequest: editor.findFocusRequest,
                          inlineFind: true)
                 .frame(maxWidth: .infinity)
@@ -78,8 +78,8 @@ struct FindBar: View {
     }
 
     /// Debounced search of this notebook: every match, per source, so scope chips and counts are complete
-    /// (`SearchIndex.find`). Results only reset the current match when the matches really change, so indexing
-    /// progress does not move the reader.
+    /// (`SearchIndex.find`). Only a new query or an opened result moves the reader, not an edit or
+    /// indexing progress (`DocumentFind.place`).
     private func run() async {
         let query = editor.find.query
         do {
@@ -88,7 +88,7 @@ struct FindBar: View {
             try Task.checkCancellation()
             error = nil
             if editor.find.update(results, pageOrder: pageOrder) {
-                if let hit = editor.find.current { editor.showFindMatch(hit) } else { editor.searchHit = nil }
+                if let hit = editor.find.current { editor.showFindMatch(hit, scrolls: editor.find.scrollsToCurrent) } else { editor.searchHit = nil }
                 if !query.isEmpty { announce() }
             }
         } catch is CancellationError {} catch { self.error = "Search isn't working right now. Try again." }

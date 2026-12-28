@@ -107,7 +107,7 @@ extension LibraryView {
     private var macNewButton: some View {
         MSplitButton(title: "New", action: newNotebookAction, menu: {
             Button("New Notebook", systemImage: "book.closed", action: newNotebookAction).accessibilityIdentifier("newNotebookMenuItem")
-            CommandButton(id: .quickNote, handlers: commandHandlers)
+            Button("New Notebook with Options…", systemImage: "plus.square.on.square", action: newDocumentAction).accessibilityIdentifier("newDocumentMenuItem")
             Button("New Folder", systemImage: "folder.badge.plus") { newFolderAction(parent: folderID) }.accessibilityIdentifier("newFolderMenuItem")
             Button("New Smart Folder", systemImage: "folder.badge.gearshape") { sheet = .smartFolder(nil) }.accessibilityIdentifier("newSmartFolderMenuItem")
             Divider()

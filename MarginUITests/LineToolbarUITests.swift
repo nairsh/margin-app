@@ -28,7 +28,7 @@ final class LineToolbarUITests: XCTestCase {
         tapMenuItem("Dashed", app)
         XCTAssertTrue(wait("value CONTAINS 'line=dashed'", canvas))
         app.buttons["lineToolbar_thickness"].tap()
-        tapMenuItem("6 pt", app)
+        tapMenuItem("2.1 mm", app)   // 6 pt
         XCTAssertTrue(wait("value CONTAINS 'width=6.0'", canvas))
         XCTAssertTrue(style.exists, "the pill stays open between changes")
         shot("line dashed and thick", app)
@@ -131,14 +131,5 @@ final class LineToolbarUITests: XCTestCase {
         shot("line moved", app)
         app.buttons["undoButton"].tap()
         XCTAssertTrue(waitFor { self.lineBounds(canvas) == before }, "one Undo puts it back")
-    }
-
-    private func tapMoreSwitch(_ id: String, _ app: XCUIApplication) {
-        app.buttons["editorMoreButton"].firstMatch.tap()
-        let toggle = app.switches[id].firstMatch
-        revealDocumentItem(toggle, app)
-        flip(toggle)
-        XCTAssertTrue(wait("value == '0'", toggle))
-        dismissDocumentMenu(app)
     }
 }

@@ -101,8 +101,8 @@ extension LibraryView {
                 if compact || typeSize.isAccessibilitySize && workspaceSize == .compact {
                     // iPhone and narrow windows: no room for the section list, so its pages under each other.
                     NavigationStack {
-                        ScrollView { SettingsStack(shared: session.shared).padding(16) }.background(DS.token.surfaceWindow).navigationTitle("Settings")
-                            .toolbar { Button("Done") { self.sheet = nil }.accessibilityIdentifier("settingsDone") }
+                        ScrollView { SettingsStack(shared: session.shared).padding(16) }
+                            .mSheetPage("Settings", confirm: { self.sheet = nil }, confirmIdentifier: "settingsDone")
                     }
                 } else {
                     SettingsSheet(shared: session.shared) { self.sheet = nil }   // R5

@@ -214,3 +214,20 @@ private func arrowPoints(_ a: (Double, Double), _ b: (Double, Double)) -> [(Doub
     #expect(snapped.points.allSatisfy { abs(hypot(Double($0.x) - 300, Double($0.y) - 300) - 80) < 3 })
     #expect(ShapeRecognizer.snap(Stroke(tool: .pen, color: .black, width: 2, points: [StrokePoint(x: 0, y: 0)])) == nil)
 }
+
+@Test func holdingAHighlightStraightensIt() {
+    // A wavy line, 200 wide, that ends 40 lower: no shape on its own.
+    let wave = (0...50).map { i in
+        StrokePoint(x: Float(i) * 4, y: 40 * Float(i) / 50 + 9 * sin(Float(i) / 3), timeOffset: Float(i) / 60)
+    }
+    guard case .line(let from, let to)? = ShapeRecognizer.recognizeHighlight(wave) else { Issue.record("no line"); return }
+    #expect(abs(from.x) < 1 && abs(to.x - 200) < 1)
+    #expect(abs(to.y - CGFloat(wave[50].y)) < 1)
+    // A ring around a word stays a ring.
+    let ring = (0...60).map { i in
+        let angle = Float(i) / 60 * 2 * Float.pi
+        return StrokePoint(x: 100 + 80 * cos(angle), y: 100 + 30 * sin(angle), timeOffset: Float(i) / 60)
+    }
+    guard case .ellipse? = ShapeRecognizer.recognizeHighlight(ring) else { Issue.record("no ellipse"); return }
+    #expect(ShapeRecognizer.recognizeHighlight(Array(wave.prefix(2))) == nil, "a dot")
+}

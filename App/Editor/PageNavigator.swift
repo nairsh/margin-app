@@ -93,7 +93,7 @@ struct PageNavigator: View {
         Button(selecting ? "Done Selecting" : "Select Pages", systemImage: "checkmark.circle") { toggleSelecting() }
         Button("Add Page", systemImage: "plus") { appendPage() }
         Divider()
-        Button("Deleted Pages", systemImage: "trash") { openPanel(.deleted) }
+        Button("Deleted Pages", systemImage: "trash.slash") { openPanel(.deleted) }
     }
 
     // MARK: Pages
@@ -150,9 +150,9 @@ struct PageNavigator: View {
                 Spacer()
                 if selecting {
                     MMenu {
-                        Button("Rotate Clockwise", systemImage: "rotate.right") { rotateSelected(clockwise: true) }
+                        Button("Rotate Right", systemImage: "rotate.right") { rotateSelected(clockwise: true) }
                             .accessibilityIdentifier("selectedPagesRotateClockwise")
-                        Button("Rotate Counterclockwise", systemImage: "rotate.left") { rotateSelected(clockwise: false) }
+                        Button("Rotate Left", systemImage: "rotate.left") { rotateSelected(clockwise: false) }
                             .accessibilityIdentifier("selectedPagesRotateCounterclockwise")
                     } label: { Text("Rotate").tapTarget() }
                         .disabled(selected.isEmpty).accessibilityIdentifier("selectedPagesRotateMenu")
@@ -276,10 +276,10 @@ struct PageNavigator: View {
         Button("Rename Bookmark…", systemImage: "pencil") {
             bookmarkTitle = page.bookmark ?? ""
             bookmarkPage = page.id
-        }
+        }.contextMenuIcon()
         Button("Remove Bookmark", systemImage: "bookmark.slash", role: .destructive) {
             editor.change { try editor.document.setBookmark(nil, forPage: page.id) }
-        }
+        }.contextMenuIcon(destructive: true)
     }
     private var renamingBookmark: Binding<Bool> {
         Binding(get: { bookmarkPage != nil }, set: { (shown: Bool) in if !shown { bookmarkPage = nil } })

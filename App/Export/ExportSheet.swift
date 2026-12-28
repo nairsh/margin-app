@@ -56,18 +56,12 @@ struct ExportSheet: View {
 
     var body: some View {
         MSheet {
-            #if os(iOS)
-            if runner.running {
-                Text("Exporting “\(title)”").mText(.headline).accessibilityAddTraits(.isHeader)
-            } else { header }
-            #else
             header
-            #endif
         } content: {
             if runner.running {
-                progressCard
+                steady(progressCard)
             } else if let output = runner.output {
-                result(output)
+                steady(result(output))
             } else {
                 // Asks for its content's height (Figma hugs its content) and scrolls when that doesn't fit (large text).
                 // One view tree, so the range field keeps focus when an error line appears.
@@ -88,7 +82,7 @@ struct ExportSheet: View {
         .frame(width: 560)
         .frame(minHeight: 430)
         #else
-        .frame(idealWidth: runner.running ? 460 : 560)
+        .frame(idealWidth: 560)
         .presentationSizing(.form.fitted(horizontal: true, vertical: true))
         #endif
         .onAppear {
@@ -102,6 +96,11 @@ struct ExportSheet: View {
         .onChange(of: kind) { if !kind.allowsPageSubset { scope = .all }; renameForFormat() }
         .onChange(of: scope) { renameForFormat(); if scope == .custom { rangeFocused = true } }
         .onChange(of: rangeText) { renameForFormat() }
+    }
+
+    /// As tall as the options were, so the sheet keeps its size from the first choice to the finished file.
+    private func steady(_ content: some View) -> some View {
+        content.frame(minHeight: min(optionsHeight, 420), alignment: .center)
     }
 
     // MARK: Header
@@ -321,7 +320,7 @@ struct ExportSheet: View {
             }
             HStack(spacing: 10) {
                 #if os(iOS)
-                Button("Share…", systemImage: "square.and.arrow.up") { runner.share(output) }
+                Button("Share or Save…", systemImage: "square.and.arrow.up") { runner.share(output) }
                     .buttonStyle(.mPrimary).disabled(runner.preparingShare).accessibilityIdentifier("shareExportButton")
                 #else
                 Button("Save…", systemImage: "square.and.arrow.down") { runner.share(output) }
