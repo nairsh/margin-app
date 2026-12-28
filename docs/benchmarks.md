@@ -5,6 +5,7 @@ The milestone M1 benchmark harness. Run `scripts/bench.sh` (or `scripts/bench.sh
 | Part | Where | What it measures |
 |---|---|---|
 | Core | `MarginCore/Tests/MarginCoreTests/BenchmarkTests.swift` and the `benchmark*` tests in other files. The heavy ones run only with `MARGIN_BENCH=1`. | Opening a 500-page notebook, first page render, memory per page, search query p95, the launch search re-check, OCR, PDF import and previews |
+| Core, large libraries | `MarginCore/Tests/MarginCoreTests/LargeLibraryBenchmarks.swift`, only with `MARGIN_BENCH=1`; runs on Linux too | Page lists of 100 notebooks with search hits, a stroke on a full page on screen |
 | Core, heavy situations | `MarginCore/Tests/MarginCoreTests/ScenarioBenchmarks.swift`, only with `MARGIN_BENCH=1` | Drawing on a page with 12 photos, 200 text boxes in one tile, a launch and an autosave with a library of 2,000 notebooks, a scanned (picture) 500-page PDF |
 | App | `MarginUITests/BenchmarkUITests.swift`. It skips itself unless the runner gets `TEST_RUNNER_MARGIN_BENCH=1`. | Cold launch (`XCTApplicationLaunchMetric`) and import + open of a 500-page PDF |
 
@@ -49,6 +50,27 @@ Simulator and Mac debug numbers can't settle these:
 
 ## Results
 
+## 2026-12-28: memory and speed review (Linux, 4 cores, debug build of the core)
+
+`LargeLibraryBenchmarks`, three runs each, before and after. A debug build on a server: only the ratios count.
+
+| | Before | After |
+|---|---|---|
+| Search results: read the page list of 100 notebooks with a hit (50 pages each) | 203 to 208 ms | 29 ms |
+| One more stroke on a page of 5,000 that is on screen | 0.61 to 0.65 ms | 0.26 to 0.31 ms |
+
+**Scrolling through a 500-page PDF (iPad simulator, `testFiveHundredPagePDFThumbnailsStayLazyWhenScrolling`).** The growth it reports, once 132 MB with a limit of 100, isn't a leak: in ten past CI runs the end was nearly always 326 to 341 MB, and only the first sample moved (205 to 282 MB). The level itself was too high, because every PDF page also held a full set of see-through tiles for ink it didn't have (about 31 MB a page), and its own 24 MB cache of PDF tiles. Now the ink's tiles exist only where there is ink, and all pages share one cache.
+
+One CI run each, the app's memory in the 500-page PDF:
+
+| | Before | After, shared cache of 48 MB |
+|---|---|---|
+| Just opened | 101 MB | 101 MB |
+| After scrolling (6 pages with tiles) | 264 MB | 220 MB |
+| On the last page (4 pages with tiles) | 206 MB | 228 MB |
+
+The last page went up: the shared cache stays full, where a page's own cache used to go with the page. Because a cached tile is seldom used again (8 % in the run of 2026-12-23), the shared cache is now 24 MB. That size hasn't been measured yet.
+
 ## 2026-12-26: actions on many items at once (MacBook Pro M1 Pro, release build of the core)
 
 `BulkActionBenchmarks`; before and after `next/perf-bulk-actions`, one run each. What was built and what was turned down: `docs/reports/performance-review-2026-12-26.md`.
@@ -86,7 +108,7 @@ Decision: no change. A normal launch spends about 17 ms here, one frame at 60 Hz
 
 Decisions:
 - **Pinch and edits:** worth fixing, by giving scroll and zoom their own view. That waits for the editor rewrite (`next/reduce-editor`), and needs hitch numbers from a real iPad before and after.
-- **Tile cache:** stays. It helps little overall, but does when someone scrolls slowly up and down. The run used a simple vector PDF; a scanned tile takes about 23 ms to draw (first tile of the scanned 500-page PDF in the core benchmark, 22.7 ms), so a hit is worth more there. It costs about 24 MB for each PDF page on screen, less than one whole page at this zoom (31 MB), which may be why it hits so rarely. iOS empties it on a memory warning; the Mac doesn't. Look again if memory on a real iPad is a problem.
+- **Tile cache:** stays. It helps little overall, but does when someone scrolls slowly up and down. The run used a simple vector PDF; a scanned tile takes about 23 ms to draw (first tile of the scanned 500-page PDF in the core benchmark, 22.7 ms), so a hit is worth more there. It costs about 24 MB for each PDF page on screen, less than one whole page at this zoom (31 MB), which may be why it hits so rarely. iOS empties it on a memory warning; the Mac doesn't. Look again if memory on a real iPad is a problem. (Since 2026-12-28 all pages share one cache of 24 MB.)
 
 ## 2026-12-21: UI test durations (MacBook Air, Margin Main iPad 13, `scripts/ui-affected.sh --full`)
 

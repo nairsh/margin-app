@@ -6,13 +6,21 @@ final class AppSession {
     let shared: SharedLibrary
     var library: LibraryStore { shared.library }
     /// No document open (closed, last tab closed, purged) ends focus mode: the next document opens with its chrome.
-    var editor: EditorState? { didSet { if editor == nil { focusMode = false } else { libraryNotice = nil } } }
+    var editor: EditorState? { didSet {
+        if editor == nil { focusMode = false; tabs.forgetSplitInFocus() } else { libraryNotice = nil }
+    } }
     /// The open document: the one in front, or in the active pane.
     var activeID: UUID? { editor?.document.notebook.id }
     /// A calm message for when no document is open to show it in (`EditorState.notice`).
     var libraryNotice: MToastItem?
     /// One that stays until it is dismissed.
     func tellLibrary(_ text: String) { libraryNotice = MToastItem(message: text, stays: true, identifier: "libraryNotice") }
+    /// A sheet, a menu or a question opens: an Undo for what came before it would look like part of it (UX-078). What
+    /// stays until it is dismissed is there to be read, so it stays.
+    func dropPassingNotices() {
+        if libraryNotice?.stays == false { libraryNotice = nil }
+        for editor in panes where editor.notice?.offersUndo == true { editor.notice = nil }
+    }
     /// Open tabs and the paired split view (frames N12/M5). `editor` is the active document's (the active pane's) editor.
     private(set) var tabs = TabsModel()
     var openTabs: [UUID] { tabs.tabs }
@@ -25,7 +33,7 @@ final class AppSession {
     /// The page a tab was on when its editor was let go.
     @ObservationIgnored private var releasedPages: [UUID: UUID] = [:]
     var errorMessage: String?
-    /// T1: the tag editor showing (sidebar's Tags section or a document's Tags… command); nil when closed.
+    /// T1: the tag editor showing; nil when closed.
     var tagEditor: TagEditorRequest?
     /// The window's import queue (PDFs and Margin bundles) and its report sheet.
     @ObservationIgnored private(set) lazy var imports = ImportController(session: self)
@@ -40,8 +48,28 @@ final class AppSession {
             Prefs.focusExpandedDock.save(focusToolbarState.expandedDock.rawValue)
         }
     }
-    /// Focus mode is one page at a time: split view has no focus mode (two panes would each float a toolbar).
-    func setFocusMode(_ on: Bool) { focusMode = on && split == nil }
+    /// Focus Mode shows one page, so from split view it shows the active document alone. Leaving it brings the split back.
+    func setFocusMode(_ on: Bool) {
+        guard on != focusMode else { return }
+        if on {
+            if split != nil {
+                editor?.endFind()   // the new view doesn't see the change of `focusMode`
+                tabs.putSplitAwayForFocus()
+                // Nothing would show that it plays. A recording goes on, with its bar.
+                if let hidden = inactiveSplitEditor, hidden.audio.recordingSince == nil { hidden.audio.closePlayer() }
+            }
+            focusMode = true
+            return
+        }
+        focusMode = false
+        guard let back = tabs.splitAfterFocus(active: activeID) else { return }
+        perform {
+            let id = back.id(for: back.activeSide.other)
+            tabEditors[id] = try editorToShow(id)
+            split = back
+        }
+        if split == nil { tabs.forgetSplitInFocus(); persistTabs() }   // the other document can't be opened any more
+    }
     /// The library page behind the open notebook (see `LibraryView.location`).
     var location: LibraryRoute? = .home
     private var loaded = false
@@ -59,16 +87,19 @@ final class AppSession {
     }
     func load() {
         guard !loaded else { return }
+        do { try shared.load() } catch {
+            // A damaged or newer library.json has its own message above the library, with Repair. An alert would say it twice.
+            if !library.stoppedOnlyAtLibraryFile { errorMessage = error.localizedDescription }
+            return
+        }
         perform {
-            try shared.load()
             loaded = true
             shared.register(self)
             tabs = TabsModel(restoring: Prefs.openTabs.value, live: Set(library.notebooks.map(\.id)))
             let active = UUID(uuidString: Prefs.activeTab.value)
             var restoreActiveTab = true
             #if os(iOS)
-            if UIDevice.current.userInterfaceIdiom == .pad,
-               let start = Prefs.startScreen.stored {
+            if let start = Prefs.startScreen.stored {
                 location = start.location
                 lastLibraryTab = active
                 restoreActiveTab = false
@@ -87,7 +118,7 @@ final class AppSession {
     @discardableResult func openFromLibrary(_ id: UUID, page: UUID? = nil) -> EditorState? {
         var replacement: UUID?
         #if os(iOS)
-        if UIDevice.current.userInterfaceIdiom == .pad, !Prefs.opensInNewTab.value {
+        if !Prefs.opensInNewTab.value {
             replacement = tabs.reusedTab(forOpening: id, current: activeID, lastLibraryTab: lastLibraryTab)
         }
         #endif
@@ -96,10 +127,18 @@ final class AppSession {
         return shown
     }
 
-    func openFromLibrary(_ hit: SearchHit) {
-        guard library.summary(hit.notebookID) != nil else { return }
-        openFromLibrary(hit.notebookID)?.showSearchHit(hit)
+    @discardableResult func openFromLibrary(_ hit: SearchHit) -> EditorState? {
+        guard library.summary(hit.notebookID) != nil else { return nil }
+        let shown = openFromLibrary(hit.notebookID)
+        shown?.showSearchHit(hit)
+        return shown
     }
+
+    /// The tour, or the copy of it that is still in the library.
+    func tourNotebook() throws -> UUID {
+        try (library.notebooks.first { $0.title == TourNotebook.title } ?? TourNotebook.write(to: library)).id
+    }
+    func openTour() { perform { openFromLibrary(try tourNotebook()) } }
 
     @discardableResult func open(_ id: UUID) -> EditorState? { open(id, replacing: nil) }
     func isInAnotherWindow(_ id: UUID) -> Bool { shared.window(showing: id, besides: self) != nil }
@@ -112,6 +151,8 @@ final class AppSession {
     /// comes forward (THE-20). nil when it couldn't be opened.
     private func open(_ id: UUID, replacing replacement: UUID?) -> EditorState? {
         if let other = shared.window(showing: id, besides: self) {
+            // Its Focus Mode shows the other side of a split: bring this one back into view.
+            if other.activeID != id, other.tabs.splitInFocus?.contains(id) == true { other.setFocusMode(false) }
             if let side = other.split?.side(for: id) { other.activateSplitPane(side) }
             other.window.comeForward { [weak self] in
                 self?.errorMessage = "“\(self?.title(id) ?? "")” is open in another window. Switch to that window, or close it first."
@@ -125,7 +166,9 @@ final class AppSession {
         perform {
             let opening = activeID == id ? nil : Signposts.begin("notebook.open")
             let next = try editorToShow(id)
-            if let current = editor, current !== next, !leave(current) { return }
+            // From one side of a split to the other in Focus Mode, a recording goes on as it does in the split.
+            let staysInWindow = tabs.splitInFocus?.contains(id) == true
+            if let current = editor, current !== next, !leave(current, stopAudio: !staysInWindow) { return }
             if let opening { next.opening = opening }
             editor = next
             tabEditors[id] = next
@@ -135,8 +178,8 @@ final class AppSession {
         }
         return pane(showing: id)
     }
-    /// The editor of a tab that is about to be shown. `EditorView` starts on page 1, so an editor that was hidden, or
-    /// let go, is asked for the page it was on.
+    /// The editor of a tab that is about to be shown. `EditorView` starts on the page its editor was on; an editor that was
+    /// let go is built again and has to be told.
     private func editorToShow(_ id: UUID) throws -> EditorState {
         let next = try shared.editor(for: id)
         let page = releasedPages.removeValue(forKey: id) ?? next.currentPageID
@@ -198,8 +241,13 @@ final class AppSession {
         if let side = split?.side(for: editor.document.notebook.id) { activateSplitPane(side) }
     }
 
-    /// The split pane that isn't active: it still holds edits, so backgrounding saves it too.
-    var inactiveSplitEditor: EditorState? { split.flatMap { splitEditor(for: $0.activeSide.other) } }
+    /// The split pane that isn't active, also while Focus Mode hides it: it still holds edits, so backgrounding saves it
+    /// too, and it can be recording.
+    var inactiveSplitEditor: EditorState? {
+        if let split { return splitEditor(for: split.activeSide.other) }
+        guard let pair = tabs.splitAfterFocus(active: activeID) else { return nil }
+        return tabEditors[pair.id(for: pair.activeSide.other)]
+    }
 
     /// The editor for one split pane (retained by its tab before the split is published).
     func splitEditor(for side: SplitSide) -> EditorState? {
@@ -214,7 +262,7 @@ final class AppSession {
     }
 
     /// Closes one side; the other document stays open full width.
-    func closeSplitSide(_ side: SplitSide) {
+    private func closeSplitSide(_ side: SplitSide) {
         guard split != nil else { return }
         if let closing = splitEditor(for: side), !leave(closing, closing: true) { return }
         editor = splitEditor(for: side.other)
@@ -228,18 +276,6 @@ final class AppSession {
         persistTabs()
     }
 
-    /// Closes the paired tab: both documents' tabs close (the documents stay in the library).
-    func closeSplitPair() {
-        guard split != nil else { return }
-        for side in SplitSide.allCases {
-            if let pane = splitEditor(for: side), !leave(pane, closing: true) { return }
-        }
-        editor = nil
-        for id in tabs.closeSplitPair() { tabEditors[id] = nil }
-        if let first = openTabs.first { openTab(first) }
-        persistTabs()
-    }
-
     func open(_ hit: SearchHit) {
         guard library.summary(hit.notebookID) != nil else { return }
         open(hit.notebookID)?.showSearchHit(hit)
@@ -250,15 +286,6 @@ final class AppSession {
         split = nil
         editor = nil
         persistTabs()
-    }
-    /// The editor's back button: saves, and only then goes to the library. The notebook stays open when
-    /// the save fails (the error is shown) or a new stroke has begun. A tab opened during the save stays in front.
-    func returnToLibrary(from editor: EditorState) async {
-        guard editor.commitText() else { return }
-        let asked = navigation
-        await editor.document.checkpointInBackground()
-        guard await editor.saveNow(alertAgain: true), navigation == asked, self.editor === editor else { return }
-        close()
     }
     private func leaveCurrent() -> Bool {
         guard let editor else { return true }
@@ -432,6 +459,7 @@ final class AppSession {
             persistTabs()
             return
         }
+        if let hidden = inactiveSplitEditor, hidden.document.notebook.id == id, !leave(hidden, closing: true) { return }
         if activeID == id {
             guard leaveCurrent() else { return }
             let next = tabs.close(id)
@@ -455,6 +483,28 @@ final class AppSession {
         offerUndo(text, identifier: "undoDeleteButton") { session in
             session.perform { try session.library.restoreNotebooks(gone) }
             if let shown, gone.contains(shown), session.library.summary(shown) != nil { session.open(shown) }
+        }
+    }
+    /// Every Restore: says where the documents went, in place of a message about something before it (UX-036).
+    func restore(_ ids: Set<UUID>) {
+        libraryNotice = nil
+        perform { try library.restoreNotebooks(ids) }
+        let back = ids.compactMap { library.summary($0) }
+        guard !back.isEmpty else { return }
+        let places = Set(back.map { library.primaryFolder(in: $0.folderIDs)?.name })
+        libraryNotice = MToastItem(message: TrashRetention.restoredNotice(titles: back.map(\.title), folders: places), identifier: "libraryNotice")
+    }
+    /// A tag for documents dropped on it, with an Undo that takes it off the ones that didn't have it.
+    func addTag(_ tag: Tag, to ids: Set<UUID>) {
+        let new = ids.filter { library.summary($0)?.tagIDs.contains(tag.id) == false }
+        guard let first = new.first else {
+            if let first = ids.first { libraryNotice = MToastItem(message: "“\(title(first))” already has the tag “\(tag.name)”.", identifier: "libraryNotice") }
+            return
+        }
+        do { try library.setTag(tag.id, on: true, for: new) } catch { errorMessage = error.localizedDescription; return }
+        let what = new.count > 1 ? "\(new.count) documents" : "“\(title(first))”"
+        offerUndo("\(what) tagged “\(tag.name)”.", identifier: "undoTagButton") { session in
+            session.perform { try session.library.setTag(tag.id, on: false, for: new) }
         }
     }
     /// "Move…" (`LibraryStore.moveNotebooks`), with an Undo that puts each document back into the folders it left and
@@ -510,10 +560,7 @@ final class AppSession {
             else if wasRecording, !waiting.contains(gone.document.notebook.id) { (editor ?? gone).notice = EditorNotice(text: "The recording in “\(gone.document.notebook.title)” stopped and was saved, because the notebook left the screen.") }
         }
     }
-    /// Counts every change of tabs or panes, so a wait can tell that the user has gone somewhere else since.
-    @ObservationIgnored private var navigation = 0
     private func persistTabs() {
-        navigation += 1
         stopHiddenAudio()
         releasedPages = releasedPages.filter { openTabs.contains($0.key) }
         // For the next launch: a window at the library doesn't hide what another window has open.

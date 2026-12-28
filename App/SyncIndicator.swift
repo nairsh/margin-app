@@ -39,18 +39,16 @@ extension SharedLibrary {
     }
 }
 
-/// Library toolbar (whole library) or editor toolbar (one notebook). Tap for details.
+/// The Mac editor's toolbar, while sync has something to say. Click for details.
 struct SyncIndicator: View {
     let shared: SharedLibrary
-    var notebookID: UUID? = nil
-    /// On the navy editor chrome the idle glyph is white, not secondary grey.
-    var onChrome = false
+    let notebookID: UUID
     @State private var details = false
     var body: some View {
         let status = shared.syncStatus(notebook: notebookID)
-        Button { details = true } label: { Image(systemName: status.symbol).foregroundStyle(status.isError ? Color.orange : onChrome ? DS.token.textPrimary : Color.secondary) }
+        Button { details = true } label: { Image(systemName: status.symbol).foregroundStyle(status.isError ? Color.orange : DS.token.textPrimary) }
             .accessibilityLabel(status.message).dsTooltip(status.message)
-            .accessibilityIdentifier(notebookID == nil ? "librarySyncIndicator" : "notebookSyncIndicator")
+            .accessibilityIdentifier("notebookSyncIndicator")
             .popover(isPresented: $details) {
                 VStack(alignment: .leading, spacing: 12) {
                     Label(status.message, systemImage: status.symbol).font(.headline)

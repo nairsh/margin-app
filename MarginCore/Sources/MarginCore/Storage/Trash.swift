@@ -15,6 +15,12 @@ public enum TrashRetention {
     public static func movedNotice(title: String, withRecording: Bool) -> String {
         "“\(title)” moved to Recently Deleted." + (withRecording ? recordingNotice : "")
     }
+    /// Documents came back from Recently Deleted. `folders`: the names of the folders they went to, nil for Home.
+    public static func restoredNotice(titles: [String], folders: Set<String?>) -> String {
+        let what = titles.count == 1 ? "“\(titles[0])”" : "\(titles.count) documents"
+        guard folders.count == 1, let folder = folders.first else { return "\(what) restored." }
+        return "\(what) restored to \(folder.map { "“\($0)”" } ?? "Home")."
+    }
     private static var recordingNotice: String {
         " Its recording was saved in it. Both are deleted after \(days) days, unless you restore the notebook."
     }
@@ -227,13 +233,20 @@ extension LibraryStore {
     /// T3a Tag: adds `tagID` to every notebook, or, when every one already has it, takes it off all.
     public func toggleTag(_ tagID: Tag.ID, on ids: Set<UUID>) throws {
         let live = ids.compactMap { summaries[$0] }
-        let add = !live.allSatisfy { $0.tagIDs.contains(tagID) }
+        try setTag(tagID, on: !live.allSatisfy { $0.tagIDs.contains(tagID) }, for: ids)
+    }
+
+    /// Puts a tag on every notebook, or takes it off. Only the notebooks' own tags: a page that has the tag keeps it.
+    public func setTag(_ tagID: Tag.ID, on: Bool, for ids: Set<UUID>) throws {
         try withOneIndexWrite {
-            for summary in live {
-                var tags = summary.tagIDs
-                if add { tags.insert(tagID) } else { tags.remove(tagID) }
-                if tags != summary.tagIDs { try setTags(summary.id, tags) }
+            for summary in ids.compactMap({ summaries[$0] }) where summary.tagIDs.contains(tagID) != on {
+                try setTags(summary.id, on ? summary.tagIDs.union([tagID]) : summary.tagIDs.subtracting([tagID]))
             }
         }
+    }
+
+    /// Deletes notebooks in the trash forever. One that was restored meanwhile, here or on another device, stays.
+    public func purgeTrashed(_ ids: Set<UUID>) throws {
+        try withOneIndexWrite { for id in ids where trashedTitle(id) != nil { try purgeNotebook(id) } }
     }
 }

@@ -48,6 +48,9 @@ import AppKit
 
     func start(_ request: Request) {
         lastRequest = request
+        #if os(macOS)
+        startedIn = NSApp.keyWindow
+        #endif
         running = true; started = .now; message = nil; done = 0; output = nil; announcedQuarter = 0
         announce("Export started.")
         task = Task {
@@ -139,6 +142,16 @@ import AppKit
         }
     }
 
+    #if os(macOS)
+    /// The sheet the export was started from; the one in front if that is gone.
+    @ObservationIgnored private weak var startedIn: NSWindow?
+    private var host: NSWindow? {
+        var window = startedIn?.isVisible == true ? startedIn : NSApp.keyWindow ?? NSApp.mainWindow
+        while let sheet = window?.attachedSheet { window = sheet }
+        return window
+    }
+    #endif
+
     /// iOS: the share sheet (folders are zipped first). Mac: the save panel.
     func share(_ url: URL) {
         #if os(iOS)
@@ -167,7 +180,7 @@ import AppKit
         panel.nameFieldStringValue = url.lastPathComponent
         panel.canCreateDirectories = true
         preparingShare = true
-        panel.begin { [weak self] response in
+        let answered: @MainActor (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard let self else { return }
             guard response == .OK, let destination = panel.url else { preparingShare = false; return }
             task = Task {
@@ -189,6 +202,9 @@ import AppKit
                 } catch { self.message = "The export couldn't be saved. \(error.localizedDescription)" }
             }
         }
+        // On the export's own sheet: as a window of its own it can open behind that sheet, where nobody sees it, and the
+        // sheet waits for it.
+        if let host { panel.beginSheetModal(for: host) { answered($0) } } else { panel.begin { answered($0) } }
         #endif
     }
 

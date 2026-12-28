@@ -44,15 +44,15 @@ private struct PencilGestures: ViewModifier {
         // Not under an open sheet, and not halfway through a stroke: a firm grip can count as a squeeze.
         guard isActive, !editor.isDrawing, windowErrors?.sheets.isEmpty != false else { return }
         switch action {
-        case .switchEraser: select(editor.tool == .eraser ? editor.previousTool : .eraser)
-        case .switchPrevious: select(editor.previousTool)
+        case .switchEraser: if editor.tool == .eraser { goBack() } else { withAnimation(DS.motion.quick) { editor.selectTool(.eraser) } }
+        case .switchPrevious: goBack()
         case .showColorPalette, .showInkAttributes, .showContextualPalette: editor.toolOptionsRequest = UUID()
         default: break   // off, or a shortcut that iPadOS runs itself
         }
     }
 
-    private func select(_ tool: EditorTool) {
-        withAnimation(DS.motion.quick) { editor.selectTool(tool) }
+    private func goBack() {
+        withAnimation(DS.motion.quick) { editor.goBack(to: editor.previousTool) }
     }
 
     #if DEBUG

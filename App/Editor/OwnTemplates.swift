@@ -76,8 +76,8 @@ struct OwnTemplatesRow: View {
         .accessibilityAddTraits(chosen ? .isSelected : [])
         .accessibilityIdentifier("ownTemplate_\(template.name)")
         .contextMenu {
-            Button("Rename", systemImage: "pencil") { name = template.name; renaming = template }
-            Button("Delete…", systemImage: "trash", role: .destructive) { deleting = template }
+            Button("Rename", systemImage: "pencil") { name = template.name; renaming = template }.contextMenuIcon()
+            Button("Delete…", systemImage: "trash", role: .destructive) { deleting = template }.contextMenuIcon(destructive: true)
         }
     }
 
@@ -113,7 +113,8 @@ private struct TemplateThumbnail: View {
         Group { if let image { Image(decorative: image, scale: 1).resizable().scaledToFit() } else { Color.clear } }
             .task(id: template.id) {
                 let page = PageInfo(size: template.size, pdfBacking: PDFPageRef(assetID: template.id, pageIndex: 0))
-                image = await ThumbnailCache.shared.image(page: page, content: PageContent(pageID: page.id), pdfURL: url, key: "template-\(template.id)").image
+                let drawn = await ThumbnailCache.shared.image(page: page, content: PageContent(pageID: page.id), pdfURL: url, key: "template-\(template.id)").image
+                if !Task.isCancelled { image = drawn }
             }
     }
 }

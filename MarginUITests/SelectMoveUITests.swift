@@ -53,8 +53,6 @@ final class SelectMoveUITests: XCTestCase {
         app.buttons["sidebarTrash"].tap()
         let restoreWelcome = app.buttons["restoreButton_Welcome to Margin"]
         XCTAssertTrue(restoreWelcome.appears(timeout: 5))
-        XCTAssertFalse(app.buttons["deleteNowButton_Lecture Notes"].exists)
-        XCTAssertFalse(app.buttons["emptyTrashButton"].exists)
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS '30 days left'")).firstMatch.exists
                       || app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS '30 days left'")).firstMatch.exists)
         shot("w3-l6-n14-recently-deleted", app)
@@ -69,6 +67,34 @@ final class SelectMoveUITests: XCTestCase {
         app.buttons["sidebarFolder_Projects"].tap()
         XCTAssertTrue(welcome.appears(timeout: 5))
         XCTAssertTrue(lecture.exists)
+    }
+
+    /// Recently Deleted: one document deleted forever through Select, the rest with Delete All…. Both ask first.
+    func testDeleteForeverAsksAndDeletes() {
+        useLandscape()
+        let app = launch()
+        tapHome(app)
+        XCTAssertTrue(app.buttons["notebookTile_Lecture Notes"].appears(timeout: 8))
+        app.buttons["selectButton"].tap()
+        app.buttons["selectAllButton"].tap()
+        app.buttons["actionBar_delete"].tap()
+        app.buttons["sidebarTrash"].waitAndTap()
+        let lecture = app.buttons["restoreButton_Lecture Notes"], welcome = app.buttons["restoreButton_Welcome to Margin"]
+        XCTAssertTrue(lecture.appears(timeout: 5) && welcome.exists)
+        app.buttons["selectButton"].tap()
+        app.buttons["notebookTile_Lecture Notes"].tap()
+        app.buttons["actionBar_deleteForever"].tap()
+        XCTAssertTrue(app.alerts.firstMatch.appears(timeout: 5))
+        shot("delete forever asks", app)
+        tapAlertButton("Cancel", app)
+        XCTAssertTrue(app.buttons["notebookTile_Lecture Notes"].exists, "Cancel keeps it")
+        app.buttons["actionBar_deleteForever"].tap()
+        tapAlertButton("confirmDeleteForever", app)
+        XCTAssertTrue(waitFor { !lecture.exists && welcome.exists })
+        app.buttons["deleteAllButton"].waitAndTap()
+        tapAlertButton("confirmDeleteForever", app)
+        XCTAssertTrue(app.staticTexts["Nothing deleted"].appears(timeout: 5))
+        shot("nothing deleted", app)
     }
 
     private func launch() -> XCUIApplication {

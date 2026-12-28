@@ -16,6 +16,12 @@ final class ImageInsertionUITests: XCTestCase {
         let selection = app.otherElements["selectionBox"].firstMatch
         XCTAssertTrue(selection.appears(timeout: 5))
         shot("Inserted image on page", app)
+        // A tap beside the image gives the pen back, and the toolbar kept its place meanwhile.
+        XCTAssertFalse(app.staticTexts["lassoSelectionCount"].exists, "nothing in the toolbar about an image")
+        canvas.point(0.1, 0.1).tap()
+        XCTAssertTrue(wait("exists == false", selection))
+        XCTAssertTrue(wait("isSelected == true", app.buttons["toolPen"].firstMatch))
+        app.buttons["toolLasso"].firstMatch.tap()
         lasso(from: (0.25, 0.38), to: (0.75, 0.62), app)
         let before = selection.value as? String ?? ""
         let start = selection.point(0.4, 0.5), place = selection.frame

@@ -14,6 +14,9 @@ final class PresentationState {
         TestHooks.current.laserFade > 0 ? TestHooks.current.laserFade : LaserTrail.defaultFade
     }()
     private var clearTask: Task<Void, Never>?
+    /// The page shown and the ones beside it, drawn ahead.
+    private var ready: [UUID: (modifiedAt: Date, image: CGImage)] = [:]
+    private var drawing: Set<UUID> = []
     var pages: [PageInfo] { editor?.document.notebook.pages ?? [] }
     var index: Int { pages.firstIndex { $0.id == pageID } ?? 0 }
     var page: PageInfo? { pages.first { $0.id == pageID } ?? pages.first }
@@ -26,7 +29,7 @@ final class PresentationState {
         #endif
     }
     func stop() {
-        clearTask?.cancel(); samples = []; editor = nil; pageID = nil
+        clearTask?.cancel(); samples = []; editor = nil; pageID = nil; ready = [:]; drawing = []
         #if os(iOS)
         ExternalDisplaySceneDelegate.refresh()
         #endif
@@ -35,6 +38,39 @@ final class PresentationState {
         guard !pages.isEmpty else { return }
         pageID = pages[min(max(0, index + delta), pages.count - 1)].id
         samples = []
+        drawAhead()
+    }
+    /// Draws the first page. A page that takes longer than 0.3 s is not waited for.
+    func prepare() async {
+        drawAhead()
+        for _ in 0..<15 {
+            guard let page, picture(of: page) == nil else { return }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+    }
+    /// The page as it is now. Nothing when it was edited since it was drawn: on the Mac the notebook stays open beside this.
+    func picture(of page: PageInfo) -> CGImage? {
+        ready[page.id].flatMap { $0.modifiedAt == page.modifiedAt ? $0.image : nil }
+    }
+    private var near: [PageInfo] { [index, index + 1, index - 1].filter(pages.indices.contains).map { pages[$0] } }
+    /// Changes when one of the pages drawn ahead is edited.
+    var nearEdits: [Date] { near.map(\.modifiedAt) }
+    func drawAhead() {
+        guard let document = editor?.document, !pages.isEmpty else { return }
+        let near = near
+        let ids = Set(near.map(\.id))
+        ready = ready.filter { ids.contains($0.key) }
+        for page in near where picture(of: page) == nil && !drawing.contains(page.id) {
+            drawing.insert(page.id)
+            Task { [weak self] in
+                let image = try? await ReadOnlyPage.draw(page, of: document)
+                guard let self else { return }
+                drawing.remove(page.id)
+                guard let image, editor?.document === document else { return }
+                ready[page.id] = (page.modifiedAt, image)
+                if pages.contains(where: { $0.id == page.id && $0.modifiedAt != page.modifiedAt }) { drawAhead() }   // edited meanwhile
+            }
+        }
     }
     /// Normalised page coordinates let the external display use a different resolution.
     func point(_ location: CGPoint, size: CGSize) {
@@ -89,17 +125,23 @@ struct PresentationView: View {
             if controls {
                 VStack {
                     if showControls {
-                        HStack {
+                        // Away from the top edge, like the page buttons below: there a tap can reach the system instead.
+                        HStack(alignment: .top) {
                             Button { done() } label: { Label("Done", systemImage: "xmark").tapTarget() }.accessibilityIdentifier("endPresentationButton")
+                                .presentationPill()
                             Spacer()
-                            if state.externalConnected {
-                                if compact { Image(systemName: "display.2").accessibilityLabel("Presenting on external display") }
-                                else { Label("Presenting on external display", systemImage: "display.2") }
+                            HStack(spacing: 16) {
+                                if state.externalConnected {
+                                    Label("Presenting on external display", systemImage: "display.2").labelStyle(PresentationLabelStyle(iconOnly: compact))
+                                        .accessibilityElement(children: .ignore).accessibilityLabel("Presenting on external display")
+                                }
+                                Button { state.laser.toggle() } label: { Label("Laser", systemImage: "laser.burst").tapTarget() }
+                                    .accessibilityValue(state.laser ? "On" : "Off").accessibilityIdentifier("presentationLaserButton")
+                                Button { showControls = false } label: { Label("Hide Controls", systemImage: "eye.slash").labelStyle(PresentationLabelStyle(iconOnly: compact)).tapTarget() }
+                                    .accessibilityLabel("Hide presentation controls")
                             }
-                            Button { state.laser.toggle() } label: { Label("Laser", systemImage: "laser.burst").tapTarget() }
-                                .accessibilityValue(state.laser ? "On" : "Off").accessibilityIdentifier("presentationLaserButton")
-                            Button { showControls = false } label: { Image(systemName: "eye.slash").tapTarget() }.accessibilityLabel("Hide presentation controls")
-                        }.padding(.leading, windowButtons).padding(.horizontal, 14).padding(.vertical, 4).background(Color.black.opacity(0.75))
+                            .presentationPill()
+                        }.padding(.leading, windowButtons).padding(16)
                     }
                     Spacer()
                     HStack(spacing: 20) {
@@ -111,7 +153,7 @@ struct PresentationView: View {
                             // Away from the screen edges, where a tap can reach the system instead.
                             Button { showControls = true } label: { Image(systemName: "eye").tapTarget() }.accessibilityLabel("Show presentation controls")
                         }
-                    }.padding(.horizontal, 14).padding(.vertical, 4).background(.black.opacity(showControls ? 0.75 : 0.55), in: Capsule()).padding(16)
+                    }.presentationPill(opacity: showControls ? 0.75 : 0.55).padding(16)
                         .frame(maxWidth: .infinity, alignment: showControls ? .center : .trailing)
                 }.foregroundStyle(.white).buttonStyle(.plain)
                 // Keys (and clickers, which send arrows) keep working with the controls hidden.
@@ -131,6 +173,7 @@ struct PresentationView: View {
         .statusBarHidden().persistentSystemOverlays(.hidden)
         #endif
         .onDisappear { if controls { state.stop() } }
+        .onChange(of: state.nearEdits) { if controls { state.drawAhead() } }
         // Arrow keys, a clicker or the Next button: say which page is showing.
         .onChange(of: state.pageID) { _, id in
             if controls, id != nil { AccessibilityNotification.Announcement("Page \(state.index + 1) of \(state.pages.count)").post() }
@@ -139,7 +182,7 @@ struct PresentationView: View {
     /// Split out of `body`: one expression was too slow for the type checker.
     private func pageWithLaser(_ page: PageInfo, _ editor: EditorState) -> some View {
         ZStack {
-            ReadOnlyPage(page: page, document: editor.document).id(page.id)
+            ReadOnlyPage(page: page, document: editor.document, ready: state.picture(of: page)).id(page.id)
                 .allowsHitTesting(false)
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: state.samples.isEmpty)) { timeline in
                 Canvas { context, canvasSize in
@@ -158,6 +201,21 @@ struct PresentationView: View {
         #if os(macOS)
         state.stop(); dismissWindow(id: "presentation")
         #endif
+    }
+}
+
+private extension View {
+    /// The dark capsule behind a group of presentation controls.
+    func presentationPill(opacity: Double = 0.75) -> some View {
+        padding(.horizontal, 14).padding(.vertical, 4).background(.black.opacity(opacity), in: Capsule())
+    }
+}
+
+/// An iPhone has no room for the words; VoiceOver still says them.
+private struct PresentationLabelStyle: LabelStyle {
+    let iconOnly: Bool
+    func makeBody(configuration: Configuration) -> some View {
+        if iconOnly { configuration.icon } else { HStack(spacing: 6) { configuration.icon; configuration.title } }
     }
 }
 
@@ -203,13 +261,61 @@ final class ExternalDisplaySceneDelegate: UIResponder, UIWindowSceneDelegate {
 import AppKit
 
 struct PresentationFullScreenWindow: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { FullScreenView() }
-    func updateNSView(_ nsView: NSView, context: Context) {}
-    private final class FullScreenView: NSView {
+    /// The window can stay behind a presentation, so the next one starts in the same view.
+    let presenting: Bool
+    func makeNSView(context: Context) -> FullScreenView { FullScreenView() }
+    func updateNSView(_ view: FullScreenView, context: Context) { view.presenting = presenting }
+
+    final class FullScreenView: NSView {
+        var presenting = false {
+            didSet {
+                guard presenting != oldValue else { return }
+                filling?.cancel(); filling = nil
+                filled = false
+                fillScreen()
+            }
+        }
+        /// Once for each presentation: leaving full screen by hand is left alone.
+        private var filled = false
+        private var filling: Task<Void, Never>?
+        private var observers: [any NSObjectProtocol] = []
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            guard let window, !window.styleMask.contains(.fullScreen) else { return }
-            Task { @MainActor [weak window] in window?.toggleFullScreen(nil) }
+            for observer in observers { NotificationCenter.default.removeObserver(observer) }
+            observers = []
+            guard let window else { return }
+            observers = [
+                NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: nil) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.fillScreen() }
+                },
+                NotificationCenter.default.addObserver(forName: NSWindow.willEnterFullScreenNotification, object: window, queue: nil) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.filled = true }
+                }
+            ]
+            fillScreen()
+        }
+        private func fillScreen() {
+            // Next turn, and only once it is on screen. While a window is still opening, macOS can ignore the request without
+            // a word, so ask again until it has begun.
+            // Never twice at once: a second request would turn it off again.
+            guard presenting, !filled, filling == nil else { return }
+            filling = Task { @MainActor [weak self] in
+                for pause in [0, 1, 1.5, 2] {
+                    try? await Task.sleep(for: .seconds(pause))
+                    guard !Task.isCancelled, let self else { return }
+                    guard !filled else { break }
+                    guard let window, window.isVisible else { continue }
+                    if window.styleMask.contains(.fullScreen) { filled = true; break }
+                    // A single window isn't always allowed a full screen of its own.
+                    window.collectionBehavior.subtract([.fullScreenNone, .fullScreenAuxiliary])
+                    window.collectionBehavior.insert(.fullScreenPrimary)
+                    window.toggleFullScreen(nil)
+                }
+                // One second after the last request at the earliest.
+                try? await Task.sleep(for: .seconds(1))
+                if !Task.isCancelled { self?.filling = nil }
+            }
         }
     }
 }

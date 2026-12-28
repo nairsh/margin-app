@@ -101,25 +101,12 @@ final class TransfersUITests: XCTestCase {
 
     /// The top-bar button in wide windows; More → Export… in narrow ones (scrolled to at large text sizes).
     private func openExport(_ app: XCUIApplication) {
-        let toolbar = app.buttons["exportToolbarButton"]
-        if toolbar.exists && toolbar.isHittable { toolbar.tap() } else { tapMoreItem("exportMenuButton", app) }
-        // Regular width: the V3.5 sheet, Export… in its header. Compact width: the form, scrolled to Export.
-        let sheet = app.buttons["exportConfirm"], formStart = app.buttons["startExportButton"]
-        XCTAssertTrue(waitFor { sheet.exists || formStart.exists })
-        if sheet.exists {
-            XCTAssertTrue(sheet.isHittable)
-            return
-        }
-        let form = app.collectionViews.containing(.any, identifier: "exportFormat").firstMatch
-        XCTAssertTrue(form.appears(timeout: 5))
-        for _ in 0..<6 where !(formStart.exists && formStart.isHittable) { form.swipeUp(velocity: .slow) }
-        XCTAssertTrue(formStart.isHittable)
+        tapMoreItem("exportMenuButton", app)
+        XCTAssertTrue(app.buttons["exportConfirm"].appears(timeout: 10))
+        XCTAssertTrue(app.buttons["exportConfirm"].isHittable)
     }
 
-    /// Export… (V3.5 sheet) or Export (compact form).
-    private func startExport(_ app: XCUIApplication) {
-        app.buttons["exportConfirm"].exists ? app.buttons["exportConfirm"].tap() : app.buttons["startExportButton"].tap()
-    }
+    private func startExport(_ app: XCUIApplication) { app.buttons["exportConfirm"].tap() }
 
     private func export(dark: Bool, unreadable: Bool = false) {
         let app = launchApp(Seed.transfers + (unreadable ? ["-MarginUnreadableExport", "YES"] : []), dark: dark)

@@ -12,7 +12,7 @@ set -euo pipefail
 cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 copy=${MARGIN_CI_REPO:-https://github.com/nairsh/margin-app}
 public=(
-    .github .gitignore AGENTS.md App CLAUDE.md LICENSE MarginCore MarginUITests README.md THIRD_PARTY_NOTICES.md
+    .github .gitignore AGENTS.md App CLAUDE.md LICENSE MarginCore MarginMacUITests MarginUITests README.md THIRD_PARTY_NOTICES.md
     assets project.yml scripts
     docs/UI/figma-tokens.json docs/architecture.png docs/benchmarks.md docs/commands.md docs/design-system.md
     docs/format.md docs/history.md docs/ink-engine.md docs/localisation.md docs/organisation.md docs/pdf-rendering.md

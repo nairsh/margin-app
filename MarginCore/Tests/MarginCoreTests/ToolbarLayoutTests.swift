@@ -135,4 +135,15 @@ import Testing
         #expect(ToolbarItem.defaultShown.isDisjoint(with: ToolbarItem.customizeSuggestions))
         #expect(Set(ToolbarItem.defaultOrder) == Set(ToolbarItem.allCases))
     }
+
+    @Test func aNarrowToolbarShowsThePensThatFitAndAlwaysTheOneInUse() {
+        let pens = ["black", "blue", "red", "green"]
+        func fitting(_ count: Int, _ used: String?) -> [String] { ToolbarLayout.fittingPens(pens, count: count) { $0 == used } }
+        #expect(fitting(3, "blue") == ["black", "blue", "red"])
+        #expect(fitting(3, "green") == ["black", "blue", "green"])
+        #expect(fitting(3, nil) == ["black", "blue", "red"])
+        #expect(fitting(9, "green") == pens)
+        #expect(fitting(1, "black").isEmpty)
+        #expect(fitting(-4, "black").isEmpty)
+    }
 }

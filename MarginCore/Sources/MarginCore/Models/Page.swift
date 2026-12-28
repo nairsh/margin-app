@@ -81,6 +81,17 @@ public struct PageContent: Codable, Hashable, Sendable {
         self.pageID = pageID
         self.elements = elements
     }
+
+    /// Which parts (`PageRenderer.Part`) draw anything over a PDF. A highlight on a photo or sticky note is ink, and
+    /// then that photo or note is there too.
+    public var partsOverPDF: (highlights: Bool, ink: Bool) {
+        var highlights = false, ink = false
+        for element in elements {
+            if case .stroke(let s) = element, s.isHighlighter { highlights = true } else { ink = true }
+            if highlights, ink { break }
+        }
+        return (highlights, ink)
+    }
 }
 
 extension PageInfo {

@@ -8,10 +8,12 @@ public struct SearchHitPages: Sendable {
 
     public init() {}
 
-    /// Reads the files of `notebooks`; one that can't be read has no pages here. Call from a worker.
+    /// Reads the files of `notebooks`; one that can't be read has no pages here. Call from a worker; stops early when its
+    /// task is cancelled.
     public init(rootURL: URL, notebooks: Set<UUID>) {
         for id in notebooks {
-            guard let notebook = try? LibraryStore.savedNotebook(rootURL: rootURL, notebookID: id) else { continue }
+            guard !Task.isCancelled else { return }
+            guard let notebook = try? Layout.readPageList(Layout.package(rootURL, id)) else { continue }
             for (index, page) in notebook.pages.enumerated() {
                 numbers[page.id] = index + 1
                 if page.bookmark != nil { bookmarked.insert(page.id) }

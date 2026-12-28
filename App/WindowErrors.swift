@@ -22,6 +22,7 @@ final class WindowErrors {
 
     func opened(_ sheet: UUID, isMenu: Bool) {
         sheets.opened(sheet)
+        session.dropPassingNotices()
         #if DEBUG
         if !isMenu { session.failWhileSheetIsOpen() }
         #endif

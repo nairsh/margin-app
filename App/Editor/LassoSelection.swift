@@ -26,8 +26,7 @@ struct SelectionOutline {
             touchArea = Self.capsule(line, radius: max(22, radius))
             self.line = line
         } else {
-            // Padded 5 pt (a link made from it uses the same padding, ADR-019).
-            var box = editor.selectionBounds.insetBy(dx: -5, dy: -5).applying(toView)
+            var box = editor.paddedSelectionBounds.applying(toView)
             box.size = CGSize(width: max(20, box.width), height: max(20, box.height))
             path = Path(roundedRect: box, cornerRadius: DS.radius.row)
             touchArea = Path(box)
@@ -42,7 +41,16 @@ struct SelectionOutline {
     }
 }
 
-/// N3's selection chrome on the page (iPad regular width and Mac; compact width keeps the pre-V3.5 overlay):
+extension EditorState {
+    /// The box around the selection, in page points: 5 pt clear of ink and words (a link made from it uses the same padding,
+    /// ADR-019), and on the edges of one image.
+    var paddedSelectionBounds: CGRect {
+        if selection.count == 1, case .image? = selection.first { return selectionBounds }
+        return selectionBounds.insetBy(dx: -5, dy: -5)
+    }
+}
+
+/// N3's selection chrome on the page:
 /// the dashed `accent/blue` box (8 pt radius, 8 % fill), four corner handles (12 pt, raised surface with an
 /// accent ring — drag one to resize around the opposite corner), drag inside to move, and the EditMenu centred
 /// above the box (Copy · Cut · Delete · Convert to text · › More). The rest of the actions live in More and,
@@ -53,6 +61,7 @@ struct LassoSelectionOverlay: View {
     let session: AppSession
     let scale: CGFloat
     @Binding var reflow: ReflowState?
+    @Environment(\.mPhoneLayout) private var phoneLayout
     /// The drag in progress; the canvas draws the selection where it is now (`SelectionDrag`).
     @Binding var lift: SelectionLift?
     /// The EditMenu's measured size and the part of this page the scroll view shows (overlay space).
@@ -84,14 +93,12 @@ struct LassoSelectionOverlay: View {
         }
     }
 
-    /// The selection's bounds in page points, padded 5 pt (a link made from it uses the same padding, ADR-019).
-    private var bounds: CGRect {
-        editor.selectionBounds.insetBy(dx: -5, dy: -5)
-    }
+    private var bounds: CGRect { editor.paddedSelectionBounds }
 
     var body: some View {
         // Moved or resized with the finger. Let go, the selection already has the change.
         let moved = lift.flatMap { $0.landsAt == nil ? $0.transform : nil } ?? .identity
+        let dragged = lift.map { $0.landsAt == nil } ?? false
         let outline = SelectionOutline(of: editor, scale: scale, moved: moved)
         ZStack(alignment: .topLeading) {
             // Over a tapped line the pen in hand goes on writing, so this lets it through and the canvas moves the line
@@ -99,11 +106,14 @@ struct LassoSelectionOverlay: View {
             let movable = !editor.showsLineToolbar || editor.tool == .lasso
             box(outline).allowsHitTesting(movable)
             let handles = movable ? handles(outline) : []
-            ForEach(handles, id: \.id) { handle($0) }
+            let size = handles.isEmpty ? .zero : bounds.size
+            ForEach(handles, id: \.id) { handle($0, size: size) }
             // A line's handles reach past its ends: the menu keeps off them too.
             menu(outline.line == nil ? outline.path.boundingRect : handles.reduce(outline.path.boundingRect) {
                 $0.union(CGRect(x: $1.centre.x - 22, y: $1.centre.y - 22, width: 44, height: 44))
             })
+                // It would run along under the finger, over what is being placed.
+                .opacity(dragged ? 0 : 1).allowsHitTesting(!dragged)
         }
         .frame(width: page.size.width * scale, height: page.size.height * scale, alignment: .topLeading)
         .onGeometryChange(for: CGRect?.self) { $0.bounds(of: .scrollView) } action: { visibleCanvas = $0 }
@@ -164,6 +174,7 @@ struct LassoSelectionOverlay: View {
     private func handles(_ outline: SelectionOutline) -> [Handle] {
         guard let line = outline.line, case .stroke(let stroke)? = editor.selection.first, let ends = LineTap.ends(of: stroke, minLength: 0) else {
             let moved = lift.flatMap { $0.landsAt == nil ? $0.transform : nil } ?? .identity
+            let bounds = bounds   // walks all of the selection
             return Corner.allCases.map {
                 let point = $0.point(in: bounds)
                 return Handle(id: $0.rawValue, label: "Resize selection from \($0.label) corner", point: point, anchor: $0.opposite.point(in: bounds),
@@ -183,7 +194,8 @@ struct LassoSelectionOverlay: View {
                 handle("end", at: line.end, from: line.start, point: ends.end, anchor: ends.start)]
     }
 
-    private func handle(_ handle: Handle) -> some View {
+    /// `size`: the selection's, in page points.
+    private func handle(_ handle: Handle, size: CGSize) -> some View {
         let start = handle.point, anchor = handle.anchor
         return Circle()
             .fill(DS.token.surfaceRaised)
@@ -200,7 +212,7 @@ struct LassoSelectionOverlay: View {
             .accessibilityElement(children: .ignore)
             .accessibilityIdentifier("selectionHandle_\(handle.id)")
             .accessibilityLabel(handle.label)
-            .accessibilityValue("\(Int((bounds.width * scale).rounded())) by \(Int((bounds.height * scale).rounded())) points")
+            .accessibilityValue("\(Int((size.width * scale).rounded())) by \(Int((size.height * scale).rounded())) points")
             .accessibilityHint("Swipe up or down to resize")
             .accessibilityAdjustableAction { direction in
                 // VoiceOver: the same resize in fixed steps, anchored like the drag.
@@ -217,7 +229,10 @@ struct LassoSelectionOverlay: View {
             MEditMenu.Item(id: "cut", title: "Cut") { [editor] in editor.cutSelection() },
             MEditMenu.Item(id: "delete", title: "Delete", destructive: true) { [editor] in editor.deleteSelection() },
         ]
-        if editor.selection.hasConvertibleInk {
+        let pageRect = CGRect(origin: .zero, size: CGSize(width: page.size.width * scale, height: page.size.height * scale))
+        let visible = visibleCanvas.map { $0.intersection(pageRect) }.flatMap { $0.isNull || $0.isEmpty ? nil : $0 } ?? pageRect
+        let narrow = phoneLayout && visible.width < 400   // no room for Convert (it is under "›" too), nor for large text
+        if editor.selection.hasConvertibleInk, !narrow {
             items.append(MEditMenu.Item(id: "convert", title: "Convert to text") { [editor, selection = editor.selection, id = page.id] in
                 editor.panel = .convertText(id, selection)
             })
@@ -225,12 +240,10 @@ struct LassoSelectionOverlay: View {
         items.append(MEditMenu.Item(id: "more", title: "More selection actions", menu: { AnyView(selectionCommands) }))
         // Measured menu, placed by MenuPlacement: above the box with an 8 pt gap (N3), else below, else inside the
         // visible part of the page, centred and clamped horizontally, so neither the page's clip nor zoom hides it.
-        let pageRect = CGRect(origin: .zero, size: CGSize(width: page.size.width * scale, height: page.size.height * scale))
-        let visible = visibleCanvas.map { $0.intersection(pageRect) }.flatMap { $0.isNull || $0.isEmpty ? nil : $0 } ?? pageRect
         let origin = MenuPlacement.place(menu: menuSize, selection: selection, visible: visible).origin
         return Group {
             if editor.showsLineToolbar, case .stroke(let line)? = editor.selection.first { LineToolbar(editor: editor, stroke: line) }
-            else { MEditMenu(items: items, identifierPrefix: "lassoAction") }
+            else { MEditMenu(items: items, identifierPrefix: "lassoAction").dynamicTypeSize(...(narrow ? DynamicTypeSize.large : .accessibility5)) }
         }
             .fixedSize()
             .onGeometryChange(for: CGSize.self) { $0.size } action: { menuSize = $0 }
@@ -307,7 +320,7 @@ private extension [CanvasElement] {
     var hasConvertibleInk: Bool { strokes.contains { $0.tool != .highlighter } }
 }
 
-/// Margin's own actions for a selection, in the workspace's "›" menu and the iPhone's "…" menu.
+/// Margin's own actions for a selection, in the "›" menu.
 struct SelectionActionItems: View {
     let page: PageInfo
     let editor: EditorState
@@ -340,7 +353,7 @@ struct SelectionActionItems: View {
 struct SelectionColourAndResize: View {
     let editor: EditorState
     var body: some View {
-        MSubmenu("Color") { SelectionColourItems(editor: editor) }
+        if editor.selectionTakesColor { MSubmenu("Color") { SelectionColourItems(editor: editor) } }
         MSubmenu("Resize") {
             Button("Smaller (80%)") { editor.resizeSelection(by: 0.8) }
             Button("Larger (125%)") { editor.resizeSelection(by: 1.25) }

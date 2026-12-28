@@ -1,11 +1,10 @@
 import MarginCore
 import SwiftUI
 
-/// The library's search: what is asked, where, and what was found. The Mac and iPad show it as the R4 page
-/// (`LibrarySearchPage`), the iPhone in its list.
+/// The library's search: what is asked, where, and what was found. Shown as the R4 page (`LibrarySearchPage`).
 @MainActor @Observable final class LibrarySearch {
     var query = ""
-    /// The R4 page is showing. The iPhone has no such page: it searches while there is a query.
+    /// The R4 page is showing.
     private(set) var active = false
     var scope = LibrarySearchScope.everywhere
     /// Only this kind of match; nil for all.
@@ -14,7 +13,14 @@ import SwiftUI
     private(set) var startFolder: UUID?
     private(set) var startNotebook: UUID?
 
+    /// The document a result opened. Home from there comes back to the results.
+    var openedNotebook: UUID?
+    /// The documents that show all their matches.
+    var expanded: Set<UUID> = []
+
     private(set) var hits: [SearchHit] = []
+    /// The search stopped at its limit: there may be more matches than `hits`.
+    private(set) var hasMore = false
     private var pages = SearchHitPages()
     private(set) var failed = false
     /// What `hits` answers. While it isn't the search in the field, an empty list means "not yet", not "no results".
@@ -38,9 +44,12 @@ import SwiftUI
         active = false
         query = ""
         source = nil
+        openedNotebook = nil
+        expanded = []
     }
 
-    func pageNumber(of hit: SearchHit) -> Int? { hit.pageID.flatMap { pages.numbers[$0] } }
+    func pageNumber(of hit: SearchHit) -> Int? { hit.pageID.flatMap(pageNumber(ofPage:)) }
+    func pageNumber(ofPage id: UUID) -> Int? { pages.numbers[id] }
 
     /// The bookmark was just removed: the index catches up after its usual delay, the row goes now.
     func dropBookmarkHit(notebookID: UUID, pageID: UUID) {
@@ -60,12 +69,15 @@ import SwiftUI
             let found = try await shared.search.search(query, notebookID: notebookID)
             let live = Set(shared.library.notebooks.map(\.id))
             let root = shared.library.rootURL
-            let pages = await Task.detached(priority: .utility) {
+            let reading = Task.detached(priority: .userInitiated) {
                 SearchHitPages(rootURL: root, notebooks: Set(found.map(\.notebookID)))
-            }.value
+            }
+            // The next letter was typed: these files needn't be read to the end.
+            let pages = await withTaskCancellationHandler { await reading.value } onCancel: { reading.cancel() }
             try Task.checkCancellation()
             self.pages = pages
             hits = pages.confirmed(found, live: live)
+            hasMore = found.count >= SearchWorker.searchLimit
             finish(query, notebookID, failed: false)
         } catch is CancellationError {} catch {
             if !Task.isCancelled { finish(query, notebookID, failed: true) }
@@ -73,6 +85,7 @@ import SwiftUI
     }
 
     private func finish(_ query: String, _ notebookID: UUID?, failed: Bool) {
+        if answeredQuery != query { expanded = [] }
         answeredQuery = query
         answeredScope = notebookID
         self.failed = failed

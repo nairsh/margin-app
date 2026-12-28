@@ -25,10 +25,13 @@ struct EditorView: View {
     }
     @State var renaming = false
     @State var insertPDF = false
+    @State private var lockedPDF: LockedPDF?
     @State var scanning = false
     @State var imageMenu = false
     @State private var imageFile = false
     @State var imageTarget: UUID?
+    /// Where on that page, when the page's own menu asked; set with every request, so a picker that was cancelled leaves nothing behind.
+    @State private var imagePoint: CGPoint?
     #if os(iOS)
     @State private var photoPicker = false
     @State private var photo: PhotosPickerItem?
@@ -47,21 +50,25 @@ struct EditorView: View {
     /// The pages that have views in `pageStackView`: those near the screen. Empty before the first layout: the first three.
     @State private var builtPages: Set<UUID> = []
     @State private var pull = PagePull()
+    @State private var fastScroll = PageFastScroll()
     #else
     @State private var pinchStart: CGFloat?
     @State private var pinchAnchor: ZoomAnchor?
     #endif
-    @State private var zoomCapsuleShown = false
     /// V3.5 banners the person closed this session ("icloud", "offline").
     @State private var dismissedBanners: Set<String> = []
     @State private var deviceStorageFull = false
     @Environment(\.openURL) private var openURL
-    @State private var zoomCapsuleTask: Task<Void, Never>?
     #if os(macOS)
     /// Top-bar popovers: Add Page, Share and Export, More (ref 085, 087, 088).
     @State var popover: EditorPopover?
     #endif
     @State var currentPageID: UUID?
+    /// The page to start on, until the view has gone there; nil for page 1. Its own, not `editor.scrollRequest`: when a split
+    /// or Focus Mode builds this view again, the view it replaces can still be there and take the request.
+    @State private var startPage: UUID?
+    /// Where the pages are asked to go next.
+    private var requestedPage: UUID? { editor.scrollRequest ?? startPage }
     @State var pendingDeletePage: UUID?
     @State private var deferredDeletePage: UUID?
     @State private var deferredPanel: EditorPanel?
@@ -75,6 +82,9 @@ struct EditorView: View {
     // one at launch) and resolves it against the scroll target stack inside the 24 pt padding, scrolling the
     // page flush to the top-left corner.
     @State private var scrollPosition = ScrollPosition(idType: UUID.self)
+    /// The recording and find bars between the toolbar and the pages.
+    /// Nil until they are first measured: a bar that is there from the start moved nothing.
+    @State private var barsHeight: CGFloat?
     private struct ZoomAnchor { let pageID: UUID; let fraction: CGPoint; let location: CGPoint }
     /// The Pages sheet, for windows and split panes without room for the sidebar. `showPages` (saved) is the regular-width sidebar only, so a window that turns
     /// narrow never opens the sheet by itself.
@@ -95,9 +105,15 @@ struct EditorView: View {
     /// Set in the iPad and Mac workspace: sidebar, Home and the library's commands for this document.
     @Environment(\.workspaceChrome) var chrome
     @Environment(\.mPhoneLayout) private var phoneLayout
-    /// The V3.5 workspace (always on the Mac): toolbar, tabs, banners, page pill and toasts. The phone layout, also
-    /// used by the narrowest iPad windows, keeps its navigation bar and tool row.
-    var inWorkspace: Bool { !phoneLayout }
+    @Environment(\.mWindowButtons) private var windowButtons
+    #if os(iOS)
+    /// Whether Redo has its own button in the toolbar; else it is in the "…" menu.
+    var toolbarShowsRedo: Bool {
+        guard phoneLayout, windowWidth < WidthClass.workspaceMinimum else { return workspaceSize != .compact }   // a phone on its side has one row
+        let syncError = chrome?.sidebarHidden == true && session.shared.syncStatus(notebook: editor.document.notebook.id).isError
+        return NarrowToolbar.showsRedo(room: NarrowToolbar.room(width: windowWidth, corner: chrome?.showsTabs == true ? 0 : windowButtons, syncError: syncError))
+    }
+    #endif
     /// No room for a page sidebar or strip beside the page: the phone layout, or a small workspace window. A full-screen
     /// iPad mini in portrait (744 pt) keeps them.
     /// The Mac toolbar moves extra buttons into its own overflow menu.
@@ -127,13 +143,15 @@ struct EditorView: View {
     }
     /// Find's visibility lives in the editor's find model, so it survives resizing and tab switches.
     var searching: Bool { editor.find.isOpen }
-    /// Focus mode (phase 6): only the page, the page pill and the floating toolbar. Regular-width
-    /// workspace screens only; compact keeps its current chrome.
-    private var showsFocus: Bool { session.focusMode && inWorkspace && session.split == nil }
+    /// Focus mode (phase 6): only the page, the page pill and the floating toolbar.
+    private var showsFocus: Bool { session.focusMode && session.split == nil }
     /// Opens the page sidebar on Bookmarks. Focus mode hides that sidebar, so it ends focus first (the PDF page pill
     /// still opens Go to page in focus mode).
     func openBookmarks() {
-        if showsFocus { session.focusMode = false }
+        if showsFocus {
+            if sidebarFits { Prefs.showPages.save(true) }   // a split that comes back builds a new view, which reads this
+            session.setFocusMode(false)
+        }
         editor.pageSidebarSegment = .bookmarks
         if sidebarFits { showPages = true } else { showPagesSheet = true }
     }
@@ -152,7 +170,10 @@ struct EditorView: View {
         self.publishesCommands = publishesCommands
         self.showsToolTray = showsToolTray
         self.splitToolbar = splitToolbar
-        _currentPageID = State(initialValue: editor.document.notebook.pages.first?.id)
+        // The page this document was on, also in the view that this one replaces.
+        let first = editor.document.notebook.pages.first?.id, last = editor.page(editor.pageToStartOn)?.id ?? first
+        _currentPageID = State(initialValue: last)
+        _startPage = State(initialValue: last == first ? nil : last)
     }
 
     /// iPad starts with "Draw with Finger" off. Said once per device, so a finger that only scrolls doesn't look broken.
@@ -169,7 +190,7 @@ struct EditorView: View {
         VStack(spacing: 0) {
             #if os(iOS)
             // Outside the navigation stack, which would clip it to this pane.
-            if let splitToolbar, inWorkspace { sharedToolbar(splitToolbar).zIndex(1) }
+            if let splitToolbar { sharedToolbar(splitToolbar).zIndex(1) }
             #endif
             navigation
         }
@@ -187,17 +208,18 @@ struct EditorView: View {
     #endif
 
     private var navigation: some View {
-        NavigationStack {
+        MacNavigationStack {
             editorWithSheets
                 .onAppear { explainFingerOnce() }
             .confirmationDialog("Insert Image", isPresented: $imageMenu, titleVisibility: .visible) { imageSources { $0() } }
             .fileImporter(isPresented: $imageFile, allowedContentTypes: [.image], allowsMultipleSelection: false) { result in
                 guard let target = imageTarget else { return }
+                let point = imagePoint
                 Task {
                     defer { session.showError(of: editor) }
                     do {
                         guard let url = try result.get().first else { return }
-                        await editor.insertImage(try await PickedFile.read(url), on: target, in: session)
+                        await editor.insertImage(try await PickedFile.read(url), on: target, at: point, in: session)
                     } catch { editor.errorMessage = error.localizedDescription }
                 }
             }
@@ -205,11 +227,12 @@ struct EditorView: View {
             .photosPicker(isPresented: $photoPicker, selection: $photo, matching: .images)
             .onChange(of: photo) { _, item in
                 guard let item, let target = imageTarget else { return }
+                let point = imagePoint
                 Task {
                     defer { session.showError(of: editor) }
                     do {
                         guard let data = try await item.loadTransferable(type: Data.self) else { throw CocoaError(.fileReadCorruptFile) }
-                        await editor.insertImage(data, on: target, in: session)
+                        await editor.insertImage(data, on: target, at: point, in: session)
                     } catch { editor.errorMessage = error.localizedDescription }
                     photo = nil
                 }
@@ -227,11 +250,15 @@ struct EditorView: View {
                 }.accessibilityIdentifier("confirmDeletePageButton")
                 Button("Cancel", role: .cancel) { pendingDeletePage = nil }
             } message: { Text("Undo restores this page, even after you reopen the notebook.") }
+            .onChange(of: pendingDeletePage != nil) { _, asks in if asks { session.dropPassingNotices() } }
             .onChange(of: document.notebook.pages.map(\.id)) { _, pages in
                 editor.reconcilePages()
                 if !pages.contains(where: { $0 == currentPageID }) { currentPageID = pages.first }
             }
-            .onChange(of: showPages) { _, value in Prefs.showPages.save(value) }
+            .onChange(of: showPages) { _, value in if sidebarFits { Prefs.showPages.save(value) } }
+            // A split pane that lost its page sidebar to a rotation doesn't open it again by itself, beside another active pane.
+            .onChange(of: sidebarFits) { _, fits in if !fits, session.split != nil { showsPages = false } }
+            .onChange(of: showAllPages) { _, shown in if !shown { editor.placeToKeep = nil } }
             .onChange(of: session.focusMode) { _, on in
                 if on { editor.endFind(); showStrip = false }
             }
@@ -258,6 +285,7 @@ struct EditorView: View {
                 if editor.commitText() { document.checkpoint() }
                 editor.pdfRenderer.removeAll()
                 // Keep ThumbnailCache warm across editor close (thumbnails are keyed by modifiedAt).
+                Task { await ThumbnailCache.shared.closePDFs() }
                 Task { await editor.saveNow() }
             }
         }
@@ -270,44 +298,42 @@ struct EditorView: View {
                 #if os(macOS)
                 macTopBar
                 #else
-                if inWorkspace {
-                    iPadTopBar.zIndex(1).transition(DS.motion.bar(.top))   // over the page
-                } else {
-                    EditorToolbar(editor: editor) { imageTarget = currentPageID; imageMenu = true }
-                    Rectangle().fill(DS.token.borderSeparator).frame(height: DS.line.hairline).accessibilityHidden(true)
-                }
+                iPadTopBar.zIndex(1).transition(DS.motion.bar)   // over the page
                 #endif
             }
-            if let since = editor.audio.recordingSince { RecordingBar(audio: editor.audio, since: since).zIndex(1) }
-            else if !inWorkspace, let other = session.inactiveSplitEditor, let since = other.audio.recordingSince {
-                // A narrow window hides the other split pane; its recording goes on and can still be stopped.
-                RecordingBar(audio: other.audio, since: since, title: other.document.notebook.title).zIndex(1)
+            VStack(spacing: 0) {
+                if let since = editor.audio.recordingSince { RecordingBar(audio: editor.audio, since: since) }
+                else if phoneLayout || session.focusMode, let other = session.inactiveSplitEditor, let since = other.audio.recordingSince {
+                    // A narrow window and Focus Mode hide the other split pane; its recording goes on and can still be stopped.
+                    RecordingBar(audio: other.audio, since: since, title: other.document.notebook.title)
+                }
+                if searching && !searchInSidebar && !showsFocus {
+                    FindBar(editor: editor, session: session, dismiss: { editor.endFind() })
+                }
             }
-            if searching && !searchInSidebar && !showsFocus {
-                // Regular width: the find bar (T4). Compact width keeps the old top bar (owner decision 5).
-                if compact { NotebookSearch(editor: editor, session: session) { editor.endFind() } }
-                else { FindBar(editor: editor, session: session, dismiss: { editor.endFind() }).zIndex(1) }
-            }
+            .zIndex(1)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barsHeight = $0 }
             GeometryReader { geometry in
                 Group {
                     pagesArea(geometry).background { if publishesCommands { zoomShortcuts(geometry.size) } }
-                    .overlay(alignment: .top) { findHintOverlay }
                     .overlay {
-                        ZStack { if showsFocus { FocusModeOverlay(editor: editor, session: session).transition(DS.motion.fade) } }
+                        ZStack { if showsFocus { FocusModeOverlay(editor: editor, session: session).transition(DS.motion.givesWay) } }
                             .animation(DS.motion.panel, value: showsFocus)
                     }
                 }
                 #if os(macOS)
                 .overlay(alignment: .top) { if showsToolTray && !showsFocus { macToolTray(geometry.size) } }
                 #endif
+                #if os(iOS)
+                .onChange(of: barsHeight) { old, new in if let old, let new { barsResized(by: new - old, size: geometry.size) } }
+                #endif
                 .onChange(of: editor.audio.followPageID) { _, id in followWriting(to: id, size: geometry.size) }
                 .onGeometryChange(for: CGSize.self) { proxy in proxy.size } action: { size in pageAreaSize = size }
             }
             if let recording = editor.audio.current { PlayerBar(audio: editor.audio, recording: recording, editor: editor) }
             #if os(iOS) && DEBUG
-            if inWorkspace { BenchmarkMemory(editor: editor).font(.caption) }
+            BenchmarkMemory(editor: editor).font(.caption)
             #endif
-            if !inWorkspace { compactNoticeArea }
         }
         #if os(macOS)
         // Frame M1: the toolbar is the title bar (the traffic lights sit in the sidebar, or in the toolbar's leading space).
@@ -315,39 +341,29 @@ struct EditorView: View {
         #endif
     }
 
+    private func ask(_ place: CanvasPlace?) {
+        imageTarget = place?.pageID ?? currentPageID
+        imagePoint = place?.point
+    }
+
     /// Where an image can come from: the toolbar button's menu on iPad, a dialog elsewhere.
     /// `run` first closes what the buttons are in, if that has to go before a picker can open.
-    @ViewBuilder func imageSources(_ run: @escaping (@escaping () -> Void) -> Void) -> some View {
+    @ViewBuilder func imageSources(at place: CanvasPlace? = nil, _ run: @escaping (@escaping () -> Void) -> Void) -> some View {
         #if os(iOS)
-        Button("Photos", systemImage: "photo.on.rectangle") { run { imageTarget = currentPageID; photoPicker = true } }.accessibilityIdentifier("imagePhotosButton")
+        Button("Photos", systemImage: "photo.on.rectangle") { run { ask(place); photoPicker = true } }.accessibilityIdentifier("imagePhotosButton")
         #endif
-        Button("Choose File", systemImage: "folder") { run { imageTarget = currentPageID; imageFile = true } }.accessibilityIdentifier("imageFileButton")
-        Button("Paste Image", systemImage: "doc.on.clipboard") { run { if let id = currentPageID { editor.pasteImage(on: id, in: session) } } }
+        Button("Choose File", systemImage: "folder") { run { ask(place); imageFile = true } }.accessibilityIdentifier("imageFileButton")
+        Button("Paste Image", systemImage: "doc.on.clipboard") { run { if let id = place?.pageID ?? currentPageID { editor.pasteImage(on: id, at: place?.point, in: session) } } }
         #if DEBUG
         if TestHooks.current.testImage {
             Button("Insert image fixture") {
-                if let id = currentPageID {
-                    do { let data = try ImageImport.fixture(); Task { await editor.insertImage(data, on: id, in: session) } }
+                if let id = place?.pageID ?? currentPageID {
+                    do { let data = try ImageImport.fixture(); Task { await editor.insertImage(data, on: id, at: place?.point, in: session) } }
                     catch { editor.errorMessage = error.localizedDescription }
                 }
             }.accessibilityIdentifier("insertImageFixture")
         }
         #endif
-    }
-
-    @ViewBuilder private var compactNoticeArea: some View {
-        if let notice = editor.notice {
-            ViewThatFits(in: .horizontal) {
-                HStack { noticeText(notice); Spacer(); noticeButtons }
-                VStack(alignment: .leading, spacing: 4) { noticeText(notice); HStack { Spacer(); noticeButtons } }
-            }.padding(.horizontal, 10).background(.bar).accessibilityElement(children: .contain).accessibilityIdentifier("editorNotice")
-        }
-        if !editor.syncTrashNotices.isEmpty {
-            ViewThatFits(in: .horizontal) {
-                HStack { syncTrashText; Spacer(); syncTrashButtons }
-                VStack(alignment: .leading, spacing: 4) { syncTrashText; HStack { Spacer(); syncTrashButtons } }
-            }.padding(.horizontal, 12).padding(.vertical, 2).background(.bar)
-        }
     }
 
     /// Commands only the editor can run; the library adds the document commands (CommandRouting.swift).
@@ -356,8 +372,7 @@ struct EditorView: View {
         h.add(.zoomIn) { commandZoom(EditorZoom.zoomIn(zoom)) }
         h.add(.zoomOut) { commandZoom(EditorZoom.zoomOut(zoom)) }
         h.add(.fitWidth) { commandZoom(1) }
-        // Focus mode (⇧⌘F): the command exists in the catalog; only the workspace editor can run it.
-        if inWorkspace { h.add(.focusMode, active: session.focusMode) { session.setFocusMode(!session.focusMode) } }
+        h.add(.focusMode, active: session.focusMode) { session.setFocusMode(!session.focusMode) }   // ⇧⌘F
         h.add(.undo, enabled: document.canUndo) { editor.undo() }
         h.add(.redo, enabled: document.canRedo) { editor.redo() }
         for tool in EditorTool.allCases {
@@ -380,10 +395,8 @@ struct EditorView: View {
             .onChange(of: editor.renameRequested) { _, requested in
                 if requested { startRenaming(); editor.renameRequested = false }
             }
-            #else
-            .toolbar { editorToolbar }
-            .toolbar(inWorkspace ? .hidden : .automatic, for: .navigationBar)
             #endif
+            .selectsAlertText(while: renaming)
             .alert("Rename Notebook", isPresented: $renaming) {
                 TextField("Title", text: $title)
                 Button("Cancel", role: .cancel) {}
@@ -414,10 +427,25 @@ struct EditorView: View {
             .sheet(isPresented: $customizeToolbar) { CustomizeToolbarSheet(presentingWidth: splitToolbar?.width ?? windowWidth).environment(\.toolbarLayout, $toolbarLayout).windowSheet() }
             .environment(\.toolbarLayout, $toolbarLayout)
             .microphoneDeniedAlert(editor.audio)
-            .fileImporter(isPresented: $insertPDF, allowedContentTypes: [.pdf], allowsMultipleSelection: false) { result in
-                insertPages {
-                    guard let url = try result.get().first else { return nil }
-                    return try await PickedFile.withAccess(to: url) { try await document.preparePDF(at: url) }
+            .fileImporter(isPresented: $insertPDF, allowedContentTypes: [.pdf], allowsMultipleSelection: false) { insertPDFPages($0.map(\.first)) }
+            #if DEBUG
+            // No test can use the Files picker: it closes again, and the generated PDF is what was picked.
+            .onChange(of: insertPDF) { _, picking in
+                guard picking, TestHooks.current.lockedPDF else { return }
+                insertPDF = false
+                insertPDFPages(Result { try PDFFixture.make() })
+            }
+            #endif
+            .pdfPasswordAlert($lockedPDF) { file, password in
+                insertPages(after: file.after) {
+                    do {
+                        let copy = try await UnlockedPDF.write(file.url, password: password)
+                        defer { try? FileManager.default.removeItem(at: copy) }
+                        return try await document.preparePDF(at: copy)
+                    } catch PDFError.passwordProtected {
+                        editor.errorMessage = "That password didn’t open “\(file.name)”. Insert it again to try another one."
+                        return nil
+                    }
                 }
             }
             .documentScanner(isPresented: $scanning, failed: { editor.errorMessage = $0 }) { scan in
@@ -427,6 +455,15 @@ struct EditorView: View {
                     return try await document.preparePDF(at: url)
                 } failed: { session.imports.open(scan, into: nil) }   // as its own document: the pages exist nowhere else
             }
+    }
+
+    private func insertPDFPages(_ picked: Result<URL?, any Error>) {
+        let after = currentPageID
+        insertPages(after: after) {
+            guard let url = try picked.get() else { return nil }
+            do { return try await PickedFile.withAccess(to: url) { try await document.preparePDF(at: url) } }
+            catch PDFError.passwordProtected { lockedPDF = LockedPDF(url: url, after: after); return nil }
+        }
     }
 
     /// A PDF's or a scan's pages go in after the page on screen when it was asked for.
@@ -444,7 +481,8 @@ struct EditorView: View {
                 guard let pdf = try await prepare(), !editor.dropsImport(in: session) else { return }
                 inserted = editor.commitAndChange {
                     let first = try document.insertPDFPages(pdf, after: after)[0].id
-                    if after == nil || currentPageID == after { editor.scrollRequest = first }   // still there: show what was added
+                    // Still there: show what was added. Not to someone who is writing: the next letter would land there.
+                    if !editor.isDrawing, after == nil || currentPageID == after { editor.scrollRequest = first }
                 }
                 // The notebook may have been closed meanwhile: save now rather than rely on its autosave.
                 if inserted { _ = await editor.saveNow() }
@@ -468,16 +506,17 @@ struct EditorView: View {
         case .template(let ids):
             ChangeTemplateView(editor: editor, pageIDs: ids)
         case .newPage(let after):
-            TemplatePicker(title: "New Page", allowsSize: true, apply: { paper, size in
-                editor.addPage(at: editor.pageIndex(of: after).map { $0 + 1 }, paper: paper, size: size)
-            }, templates: session.shared.templates, applyOwn: { template in
-                insertPages(after: after) { try await document.preparePDF(at: session.shared.templates.url(for: template.id)) }
-            }, paper: document.notebook.defaultPaper, size: document.notebook.defaultPageSize)
+            let index = editor.pageIndex(of: after)
+            TemplatePicker(title: "New Page", confirmTitle: "Add", allowsSize: true, apply: { paper, size, atEnd in
+                editor.addPage(at: atEnd ? nil : editor.pageIndex(of: after).map { $0 + 1 }, paper: paper, size: size)
+            }, templates: session.shared.templates, applyOwn: { template, atEnd in
+                insertPages(after: atEnd ? document.notebook.pages.last?.id : after) { try await document.preparePDF(at: session.shared.templates.url(for: template.id)) }
+            }, afterPage: index.flatMap { $0 + 1 < document.notebook.pages.count ? $0 + 1 : nil }, paper: document.notebook.defaultPaper, size: document.notebook.defaultPageSize)
         case .sendPages(let ids, let moving): SendPagesSheet(editor: editor, session: session, pageIDs: ids, moving: moving)
         case .makeCards(let id, let strokes): MakeCardsSheet(session: session, document: document, pageID: id, strokeIDs: strokes)
         case .convertText(let id, let elements): ConvertTextSheet(editor: editor, pageID: id, selection: elements)
         case .flashcards:
-            StudyDeckView(session: session, notebookID: document.notebook.id) { source in
+            StudyDeckView(session: session, notebookID: document.notebook.id, page: currentPageID.map { (document, $0) }) { source in
                 editor.panel = nil
                 session.open(SearchHit(notebookID: document.notebook.id, pageID: source.pageID, source: .typed, matchRects: source.rect.map { [$0] } ?? []))
             }
@@ -498,7 +537,7 @@ struct EditorView: View {
     @ViewBuilder var statusBanners: some View {
         let status = session.shared.syncStatus(notebook: document.notebook.id)
         #if os(iOS)
-        let device = "iPad"
+        let device = UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad"
         let storage = { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }
         let iCloud = storage
         #else
@@ -530,7 +569,7 @@ struct EditorView: View {
         }
     }
 
-    /// Debug: the benchmark UI test's jump to the last page (the V3.5 popover draws it above its header).
+    /// Debug: the benchmark UI test's jump to the last page (the first row of the "…" menu, so a test never scrolls for it).
     @ViewBuilder var benchmarkItems: some View {
         #if DEBUG
         if TestHooks.current.pdfPages == 500 {
@@ -539,98 +578,18 @@ struct EditorView: View {
         #endif
     }
 
-    /// `inPopover`: the V3.5 "…" popover, which shows `benchmarkItems` at its top instead.
-    @ViewBuilder func moreMenuItems(inPopover: Bool = false) -> some View {
-        // First, so a longer menu never pushes it below the screen in the benchmark UI test.
-        if !inPopover { benchmarkItems }
-        if !inWorkspace {
-            Button("Pages", systemImage: "sidebar.left") { showPagesSheet = true }.accessibilityIdentifier("pageSidebarButton")
-            Button("Find in Document", systemImage: "magnifyingglass") { editor.openFind() }
-                .accessibilityIdentifier("notebookSearchButton")
-            Button("Redo", systemImage: "arrow.uturn.forward") { editor.redo() }.disabled(!document.canRedo)
-                .accessibilityIdentifier("redoButton")
-            Button("Rename", systemImage: "pencil") { startRenaming() }
-            // Narrow windows have no tab bar.
-            let others = session.openTabs.compactMap { id in (id == document.notebook.id ? nil : session.library.summary(id)) }
-            if !others.isEmpty {
-                MSubmenu("Switch Document", systemImage: "doc.on.doc") {
-                    ForEach(others) { notebook in Button(notebook.title) { session.open(notebook.id) } }
-                }.accessibilityIdentifier("switchNotebookMenu")
-            }
-            Divider()
-        }
-        if let id = currentPageID {
-            if !inPopover {
-                Button("Share Page as Image", systemImage: "photo") { editor.open(.shareImage(id)) }
-                    .accessibilityIdentifier("sharePageAsImageButton")
-            }
-            Button(currentBookmarked ? "Remove Bookmark" : "Bookmark Page", systemImage: currentBookmarked ? "bookmark.slash" : "bookmark") { toggleBookmark() }
-                .accessibilityIdentifier("bookmarkPageButton")
-            if let ref = editor.page(id)?.pdfBacking {
-                Button("Save Page as Template", systemImage: "doc.badge.gearshape") { saveAsTemplate(ref) }
-                    .accessibilityIdentifier("saveTemplateButton")
-            }
-            Button("Version History", systemImage: "clock.arrow.circlepath") { editor.panel = .history(id) }
-            Button("Page Tags", systemImage: "tag") { editor.panel = .tags(id) }
-            Button("Link to…", systemImage: "link") { editor.panel = .link(id, CGRect(x: 48, y: 48, width: 150, height: 36)) }
-            Button("Backlinks", systemImage: "arrowshape.turn.up.backward") { editor.panel = .backlinks(id) }
-            rotateMenu(id)
-        }
-        if let id = currentPageID {
-            Button("Make Flashcards", systemImage: "rectangle.on.rectangle.angled") { editor.panel = .makeCards(id, nil) }
-                .accessibilityIdentifier("makeFlashcardsButton")
-        }
-    }
-
-    @ViewBuilder var moreNotebookItems: some View {
-        Button("Flashcards", systemImage: "graduationcap") { editor.panel = .flashcards }.accessibilityIdentifier("flashcardsButton")
-        if session.library.showsAI {
-            Button("Ask AI about This Page", systemImage: "sparkles") { askAboutPage() }.accessibilityIdentifier("askAIPageMenuButton")
-            Button("Ask AI about Notebook", systemImage: "sparkles.rectangle.stack") { askAboutNotebook() }
-                .accessibilityIdentifier("askAINotebookButton")
-        }
-        Button("Recordings", systemImage: "waveform") { editor.audio.showList = true }.accessibilityIdentifier("recordingsMenuButton")
-        Button("Deleted Pages", systemImage: "trash") { editor.panel = .deleted }
-            .accessibilityIdentifier("deletedPagesMenuItem")
-        // In the workspace the "…" menu shows Export, Rename and Page Template from the command map instead.
-        if !inWorkspace {
-            Button("Export…", systemImage: "square.and.arrow.up") { editor.open(.export) }.accessibilityIdentifier("exportMenuButton")
-        }
-        Divider()
-        Button("Add Page", systemImage: "doc.badge.plus") { editor.addPage(after: currentPageID, templates: session.shared.templates) }
-            .accessibilityIdentifier("addPageButton")
-        Toggle(isOn: $editor.drawWithFinger) { Label("Draw with Finger", systemImage: "hand.draw") }
-            .accessibilityIdentifier("fingerDrawingButton")
-        Button("New Page from Template…", systemImage: "doc.badge.plus") { editor.open(.newPage(currentPageID)) }.accessibilityIdentifier("newPageTemplateButton")
-        if !inWorkspace {
-            Button("Change Template…", systemImage: "doc.richtext") { if let id = currentPageID { editor.panel = .template([id]) } }.accessibilityIdentifier("changeTemplateButton")
-        }
-        Button("Present", systemImage: "play.rectangle") { present() }.accessibilityIdentifier("presentButton")
-        if inWorkspace && session.split == nil {
-            Button(session.focusMode ? "Exit Focus Mode" : "Enter Focus Mode", systemImage: "arrow.up.left.and.arrow.down.right") {
-                session.setFocusMode(!session.focusMode)
-            }.accessibilityIdentifier("focusModeButton")
-        }
-        zoomMenu
-        Button("Paste", systemImage: "doc.on.clipboard") { if let id = currentPageID { editor.paste(into: id) } }.disabled(editor.clipboard.isEmpty)
-        // Rarer inserts share a submenu: iOS menus stop at the screen height, so a long list hides its last rows.
-        MSubmenu("Insert", systemImage: "plus.square.on.square") {
-            Button("PDF Pages", systemImage: "doc.badge.plus") { insertPDF = true }.accessibilityIdentifier("insertPDFButton")
-            if DocumentScanner.isAvailable {
-                Button("Scan Pages", systemImage: "doc.viewfinder") { scanning = true }.accessibilityIdentifier("scanPagesMenuButton")
-            }
-            Button("Paste Image", systemImage: "photo.on.rectangle") { if let id = currentPageID { editor.pasteImage(on: id, in: session) } }
-        }.accessibilityIdentifier("insertMenu")
-        Button("Delete Page", systemImage: "trash", role: .destructive) { pendingDeletePage = currentPageID }.disabled(document.notebook.pages.count <= 1)
-    }
-
     func present() {
         guard editor.commitText() else { return }
         document.checkpoint()
         session.shared.presentation.start(editor: editor, pageID: currentPageID)
         #if os(iOS)
-        presenting = true
+        // The page is there from the first moment, not a spinner on black.
+        Task {
+            await session.shared.presentation.prepare()
+            if session.shared.presentation.editor === editor { presenting = true }
+        }
         #else
+        Task { await session.shared.presentation.prepare() }
         openWindow(id: "presentation")
         #endif
     }
@@ -638,41 +597,8 @@ struct EditorView: View {
     /// Straight to a zoom level, up to 800 % (fit width = 100 %).
     var zoomPresetItems: some View {
         ForEach(EditorZoom.presets, id: \.self) { (level: CGFloat) in
-            Button(EditorZoom.label(level)) { zoomTo(level) }.accessibilityIdentifier("zoomPreset\(Int(level * 100))")
+            MMenuChoice(title: EditorZoom.label(level), chosen: abs(zoom - level) < 0.005) { zoomTo(level) }.accessibilityIdentifier("zoomPreset\(Int(level * 100))")
         }
-    }
-    private var zoomMenu: some View {
-        MSubmenu("Zoom", systemImage: "plus.magnifyingglass") {
-            // Not everyone can pinch: fit and step zoom live here too (⌘0 is the View menu's on Mac).
-            Button("Fit Width", systemImage: "arrow.left.and.right") { commandZoom(1) }.accessibilityIdentifier("fitWidthMenuButton")
-            Button("Zoom In", systemImage: "plus.magnifyingglass") { zoomTo(EditorZoom.zoomIn(zoom)) }.accessibilityIdentifier("zoomInMenuButton")
-            Button("Zoom Out", systemImage: "minus.magnifyingglass") { zoomTo(EditorZoom.zoomOut(zoom)) }.accessibilityIdentifier("zoomOutMenuButton")
-            Divider()
-            zoomPresetItems
-        }.accessibilityIdentifier("zoomMenu")
-    }
-
-    /// "Rotate page" for the current page (the sidebar's Select mode turns several at once). One undo step.
-    private func rotateMenu(_ id: UUID) -> some View {
-        MSubmenu("Rotate Page", systemImage: "rotate.right") {
-            RotatePageItems(editor: editor, pageID: id)
-        }.accessibilityIdentifier("rotatePageMenu")
-    }
-
-    private func noticeText(_ notice: EditorNotice) -> some View { Text(notice.text).font(.callout).fixedSize(horizontal: false, vertical: true) }
-    @ViewBuilder private var noticeButtons: some View {
-        if let notice = editor.notice, notice.kind == .undoable || notice.undo != nil {
-            Button { editor.undoNotice() } label: { Text("Undo").tapTarget() }
-                .disabled(notice.undo == nil && !document.canUndo).accessibilityIdentifier("noticeUndoButton")
-        }
-        Button { editor.notice = nil } label: { Image(systemName: "xmark").tapTarget() }.accessibilityLabel("Dismiss message")
-    }
-    private var syncTrashText: some View {
-        Text("Pages with changes were deleted on another device.").font(.callout).fixedSize(horizontal: false, vertical: true)
-    }
-    @ViewBuilder private var syncTrashButtons: some View {
-        Button("Review & Restore") { editor.panel = .deleted }.accessibilityIdentifier("syncTrashRestoreButton")
-        Button { editor.syncTrashNotices = [] } label: { Image(systemName: "xmark").tapTarget() }.accessibilityLabel("Dismiss deleted page notice")
     }
 
     func askAboutPage() {
@@ -710,6 +636,7 @@ struct EditorView: View {
             zoom = 1
             scrollToPage(page.id, size: geometry.size, zoom: 1)
         }, turnPage: turnPage)
+            .environment(\.insertImageMenu, InsertImageMenu(notebookID: document.notebook.id) { place, run in AnyView(imageSources(at: place, run)) })
             .frame(width: width, height: width * page.size.height / page.size.width)
             .dsShadow(DS.shadow.page)
             // The shadow vanishes in dark mode; the hairline keeps the page edge.
@@ -744,22 +671,90 @@ struct EditorView: View {
     }
     private struct PagePlaces: Equatable { let ids: [UUID]; let stack: PageStackGeometry }
     /// Pages were added, deleted, turned or moved (here, by an undo or by another device), or the view changed size.
-    private func pagesMoved(from old: PagePlaces, to new: PagePlaces) {
-        if pinch.engaged { showPinch(size: new.stack.viewport); return }
-        var offset = pinch.scrolled
-        // The page being read stays where it is on screen when pages above it change.
-        if old.ids != new.ids || old.stack.pageSizes != new.stack.pageSizes, old.stack.pageWidth == new.stack.pageWidth,
-           editor.scrollRequest == nil, !jumpPending, let id = currentPageID,
-           let before = old.ids.firstIndex(of: id), let after = new.ids.firstIndex(of: id) {
+    private func pagesMoved(from old: PagePlaces, to new: PagePlaces, size: CGSize) {
+        if old.stack.viewport.width != new.stack.viewport.width { viewResized(from: old, size: size); return }
+        if pinch.engaged { showPinch(size: size); return }
+        var offset = pinch.landing ?? pinch.scrolled
+        let changed = old.ids != new.ids || old.stack.pageSizes != new.stack.pageSizes
+        // A jump to a page that is gone (Undo took it away) goes nowhere, and one that waits for the pen goes later.
+        let jumping = !editor.isDrawing && [requestedPage, pendingJump?.pageID].contains { id in id.map { new.ids.contains($0) } ?? false }
+        guard changed, !jumping, old.stack.pageWidth == new.stack.pageWidth, new.stack.direction == old.stack.direction else {
+            buildPages(at: pinch.scrolled, in: new.stack)
+            return
+        }
+        cancelJumpCheck()
+        // The page being written on, or else read, stays where it is on screen when pages above it change.
+        if let id = editor.isDrawing ? editor.drawnPageID : currentPageID, let before = old.ids.firstIndex(of: id), let after = new.ids.firstIndex(of: id) {
             let to = new.stack.origin(ofPage: after), from = old.stack.origin(ofPage: before)
-            if new.stack.direction == old.stack.direction, hypot(to.x - from.x, to.y - from.y) > 0.5 {
+            if hypot(to.x - from.x, to.y - from.y) > 0.5 {
                 offset = new.stack.clamped(CGPoint(x: offset.x + to.x - from.x, y: offset.y + to.y - from.y))
                 buildPages(at: offset, in: new.stack, landing: true)
                 scrollPosition.scrollTo(point: scrollPoint(offset))
                 return
             }
         }
-        buildPages(at: offset, in: new.stack)
+        // The last page went while it was on screen: the pages before it come back into view, instead of the empty space it left.
+        let end = new.stack.clamped(offset)
+        if offset.x - end.x > 0.5 || offset.y - end.y > 0.5 {
+            buildPages(at: end, in: new.stack, landing: true)
+            withAnimation(DS.motion.panel) { scrollPosition.scrollTo(point: scrollPoint(end)) }
+            return
+        }
+        buildPages(at: pinch.scrolled, in: new.stack)
+    }
+    /// The recording or the find bar came or went above the pages: the pages scroll by as much, so the lines stay under the pen.
+    /// Not left to right, where a page that fits has nowhere to scroll to.
+    private func barsResized(by height: CGFloat, size: CGSize) {
+        #if os(iOS)
+        let stack = pageStack(size, zoom: zoom)
+        guard abs(height) > 0.5, stack.direction == .vertical || stack.scrollsDown, !pinch.engaged, !jumpPending, !jumpDue else { return }
+        let offset = pinch.landing ?? pinch.scrolled
+        let target = stack.clamped(CGPoint(x: offset.x, y: offset.y + height))
+        buildPages(at: target, in: stack, landing: true)
+        withAnimation(nil) { scrollPosition.scrollTo(point: scrollPoint(target)) }
+        #endif
+    }
+    /// The iPad turned, the window changed, or the page sidebar or Ask AI opened or closed: the same place stays in view.
+    /// Worked out from the exact layouts and not from the pages' frames, which can be a step behind while a panel slides.
+    private func viewResized(from old: PagePlaces, size: CGSize) {
+        // What was held belongs to the old size.
+        dropPinch()
+        let stack = pageStack(size, zoom: zoom), offset = pinch.landing ?? pinch.scrolled
+        if let jump = pendingJump, editor.page(jump.pageID) != nil {
+            scrollToPage(jump.pageID, anchor: UnitPoint(x: jump.anchor.x, y: jump.anchor.y), size: size)
+            return
+        }
+        guard !jumpDue, old.ids == document.notebook.pages.map(\.id) else { buildPages(at: offset, in: stack); return }
+        // Left to right a page fills the view, so another width moves them all: the one being read stays.
+        if stack.direction == .horizontal, stack.pageWidth + 2 * stack.padding <= stack.viewport.width + 0.5 {
+            // From the old layout: `currentPageID` may already follow the new one, where the old offset lies on another page.
+            let middle = CGPoint(x: offset.x + old.stack.viewport.width / 2, y: offset.y)
+            let read = old.stack.viewport.width > 0 ? old.stack.page(at: middle).map { old.ids[$0] } : nil
+            if let id = read ?? currentPageID { scrollToPage(id, size: size) }
+            return
+        }
+        let target = old.stack.viewport.width > 0
+            ? pinch.resizes.offset(to: stack, from: old.stack, scrolledTo: offset, keeping: spotInUse,
+                                    used: [editor.revision, editor.searchHit.map(AnyHashable.init), editor.textDraft.map { AnyHashable($0.text) }])
+            : stack.clamped(CGPoint(x: (stack.contentSize.width - stack.viewport.width) / 2, y: offset.y))
+        cancelJumpCheck()
+        buildPages(at: target, in: stack, landing: true)
+        // At once, also when the panel is animated: a pen may land meanwhile.
+        withAnimation(nil) { scrollPosition.scrollTo(point: scrollPoint(target)) }
+    }
+    /// What the person looks at, as a part of its page: a found or cited passage, the open text box, or the last thing written.
+    private var spotInUse: (page: Int, part: CGRect)? {
+        func spot(_ id: UUID?, _ rect: CGRect?) -> (page: Int, part: CGRect)? {
+            guard let rect, let index = editor.pageIndex(of: id) else { return nil }
+            let size = document.notebook.pages[index].size
+            let shown = rect.intersection(CGRect(x: 0, y: 0, width: size.width, height: size.height))
+            guard !shown.isNull, size.width > 0, size.height > 0 else { return nil }
+            return (index, CGRect(x: shown.minX / size.width, y: shown.minY / size.height, width: shown.width / size.width, height: shown.height / size.height))
+        }
+        if let found = spot(editor.searchHit?.pageID, editor.searchHit?.matchRects.first) { return found }
+        if let typing = spot(editor.textPageID, editor.textDraft?.frame) { return typing }
+        guard let id = currentPageID, let content = try? document.content(for: id) else { return nil }
+        return spot(id, content.elements.last?.bounds)
     }
     /// `landing`: about to scroll there. Until the scroll view arrives it may still report the old offset, which with the new
     /// page size belongs to other pages; both sets are kept, or the zoomed page would lose its view for a moment.
@@ -770,6 +765,13 @@ struct EditorView: View {
         }
         let pages = document.notebook.pages, ids = Set(near.filter { $0 < pages.count }.map { pages[$0].id })
         if ids != builtPages { builtPages = ids }
+        // On its way to a place, the page there counts; where a jump ended, the page that was asked for.
+        let place = pinch.landing ?? offset
+        let jump = pinch.arrival.flatMap { arrival in pages.firstIndex { $0.id == arrival.pageID }.map { (page: $0, offset: arrival.offset) } }
+        if let offset = jump?.offset, hypot(offset.x - place.x, offset.y - place.y) >= 2 { pinch.arrival = nil }
+        if let index = stack.currentPage(at: place, jump: jump), pages.indices.contains(index), pages[index].id != currentPageID {
+            currentPageID = pages[index].id
+        }
     }
     #else
     @ViewBuilder private func pageStackView(_ geometry: GeometryProxy, _ stack: PageStackGeometry) -> some View {
@@ -803,20 +805,42 @@ struct EditorView: View {
         .scrollTargetBehavior(RestsOnPages(stack: stack))
         // Left to right, also a document of one page gives way: that is how the next one is pulled in.
         .scrollBounceBehavior(row ? .always : .automatic, axes: row ? .horizontal : .vertical)
-        .onChange(of: pageDirection) { if let id = currentPageID { scrollToPage(id, size: geometry.size) } }
+        #if os(iOS)
+        // Its own handle takes the place of the system's bar.
+        .scrollIndicators(hasFastScroll ? .hidden : .automatic, axes: .vertical)
+        #endif
+        .onChange(of: pageDirection) {
+            if let id = currentPageID { scrollToPage(id, size: geometry.size) }
+            #if os(iOS)
+            if row, publishesCommands, editor.drawWithFinger, document.notebook.pages.count > 1 {
+                editor.notice = EditorNotice(text: "Swipe with two fingers to turn pages while Draw with Finger is on.")
+            }
+            #endif
+        }
         #if os(iOS)
         .modifier(PinchStopsScrolling(pinch: pinch))
         .onScrollGeometryChange(for: CGPoint.self) { $0.contentOffset } action: { _, offset in
             pinch.scrolled = offset
             if pinch.engaged { showPinch(size: geometry.size) } else { buildPages(at: offset, in: stack) }
             pull.scrolled(past: pinch.engaged ? 0 : stack.past(offset))
+            fastScroll.scrolled(to: stack.progress(at: offset))
         }
         // A finger stopped the jump: it won't arrive, so the pages there need no views.
         .onScrollPhaseChange { _, phase in
-            if phase == .interacting { pinch.landing = nil; pull.touched() } else if pull.released(), !pinch.engaged { appendPage() }
+            if phase == .interacting {
+                if pinch.landing != nil {
+                    pinch.landing = nil
+                    if !pinch.engaged { buildPages(at: pinch.scrolled, in: stack) }   // the page number is of here
+                }
+                pull.touched()
+            } else if pull.released(), !pinch.engaged {
+                // Adding takes a moment on the main thread: the hint is off the screen before that.
+                Task { try? await Task.sleep(for: .milliseconds(30)); appendPage() }
+            }
+            if phase == .interacting { fastScroll.moves() } else if phase == .idle { fastScroll.rests() }
         }
         .onChange(of: PagePlaces(ids: document.notebook.pages.map(\.id), stack: stack), initial: true) { old, new in
-            pagesMoved(from: old, to: new)
+            pagesMoved(from: old, to: new, size: geometry.size)
             runScrollRequest(size: geometry.size)
         }
         #endif
@@ -828,22 +852,40 @@ struct EditorView: View {
         }
     }
 
+    #if os(iOS)
+    /// Left to right, the arrows beside the page number and Go to Page do this.
+    private var hasFastScroll: Bool { pageDirection == .vertical && document.notebook.pages.count >= PageScrub.fewestPages }
+    @ViewBuilder private func fastScrollHandle(_ size: CGSize) -> some View {
+        if hasFastScroll {
+            PageFastScrollHandle(scroll: fastScroll, stack: pageStack(size, zoom: zoom), isDrawing: { editor.isDrawing }, go: { progress in
+                guard !editor.isDrawing, editor.commitText() else { return false }
+                dropPinch(); cancelJumpCheck()
+                let stack = pageStack(size, zoom: zoom), offset = stack.offset(atProgress: progress, x: pinch.scrolled.x)
+                buildPages(at: offset, in: stack, landing: true)
+                withAnimation(nil) { scrollPosition.scrollTo(point: scrollPoint(offset)) }
+                return true
+            }, showPage: { showPage(at: $0) })
+            .padding(.top, 8).padding(.bottom, 72)   // above the page pill
+        }
+    }
+    #endif
+
     /// Hidden buttons for the zoom keyboard shortcuts; they zoom about the middle of the page area.
     private func zoomShortcuts(_ size: CGSize) -> some View {
         HStack {
             // Mac: the View menu owns ⌘= and ⌘-. A menu item never matches an unshifted ⌘+ key event, so this alias stays.
             #if os(iOS)
             Button("Zoom In") { zoomAboutCentre(to: EditorZoom.zoomIn(zoom), size: size) }.keyboardShortcut("=", modifiers: .command)
-            Button("Fit Width") { commandZoom(1) }.keyboardShortcut("0", modifiers: .command)
+            Button(EditorZoom.wholeTitle) { commandZoom(1) }.keyboardShortcut("0", modifiers: .command)
             Button("Zoom Out") { zoomAboutCentre(to: EditorZoom.zoomOut(zoom), size: size) }.keyboardShortcut("-", modifiers: .command)
             #endif
-            Button("Zoom In") { zoomAboutCentre(to: EditorZoom.zoomIn(zoom), size: size) }.keyboardShortcut("+", modifiers: .command)
+            Button("Zoom In") { zoomAboutCentre(to: EditorZoom.zoomIn(zoom), size: size) }.paneShortcut("+", modifiers: .command)
         }.hidden()
     }
 
     private func zoomAboutCentre(to value: CGFloat, size: CGSize) {
         let centre = CGPoint(x: viewportWidth(size) / 2, y: size.height / 2)
-        setZoom(value, anchor: anchor(at: centre), size: size)
+        setZoom(value, anchor: anchor(at: centre, size: size), size: size)
     }
 
     /// Menu zoom: about the middle of the page area once it has a size, else plain.
@@ -863,21 +905,11 @@ struct EditorView: View {
 
     private func pagesArea(_ geometry: GeometryProxy) -> some View {
         HStack(spacing: 0) {
-            // As in `workspaceRoot`: the sidebar moves in a stack of its own, the pages take their new place at once.
-            HStack(spacing: 0) {
-                if showsSidebar(geometry.size) {
-                    sidebarColumn.frame(width: sidebarWidth)
-                        .overlay(alignment: .trailing) { DSSeparator(vertical: true) }
-                        .modifier(SlidesIn(width: sidebarWidth, atOnce: pageAreaSize == .zero))
-                }
-            }
-            .frame(maxHeight: .infinity, alignment: .topLeading)
-            .animation(DS.motion.panel, value: showsSidebar(geometry.size))
-            .zIndex(1)   // on its way out it slides over the page, not under it
             pageScroll(geometry)
                 // The sidebar slides; the canvas doesn't re-render at every step of the width change.
                 .transaction(value: showsSidebar(geometry.size)) { $0.animation = nil }
-                // The page size also follows the window height on the Mac (fit to height), so watch both.
+                #if os(macOS)
+                // The page size also follows the window height (fit to height), so watch both. The iPad: `viewResized`.
                 .onChange(of: [viewportWidth(geometry.size), fitWidth(geometry.size)]) { oldValues, newValues in
                     // What was held belongs to the old size.
                     dropPinch()
@@ -895,31 +927,31 @@ struct EditorView: View {
                     // `frames` still holds the old layout here.
                     // The Mac window's height settles over the first frames (the fit size follows it), and the old frames can then
                     // lie outside the new viewport middle; a point off every page isn't a spot to keep.
-                    guard let spot = anchor(at: CGPoint(x: old / 2, y: geometry.size.height / 2)), (0...1).contains(spot.fraction.y) else {
+                    guard let spot = anchor(at: CGPoint(x: old / 2, y: geometry.size.height / 2), size: geometry.size), (0...1).contains(spot.fraction.y) else {
                         // No page frames yet (first layout at launch): centre sideways, keep the vertical spot.
                         // A pending jump to a page (search result) already centres it; don't overwrite it.
                         // The centring offset, as a scroll point (see `scrollPoint`).
                         if !jumpPending, pageDirection == .vertical { scrollPosition.scrollTo(x: scrollPoint(CGPoint(x: max(0, (fitWidth(geometry.size) * zoom + 48 - new) / 2), y: 0)).x) }
                         return
                     }
-                    #if os(iOS)
-                    // While the space above page 1 shows, that stays: a sidebar opened and closed there left the page scrolled down.
-                    let atTop = pageDirection == .vertical && pinch.scrolled.y <= pagesTop
-                    let a = atTop ? ZoomAnchor(pageID: document.notebook.pages.first?.id ?? spot.pageID, fraction: CGPoint(x: spot.fraction.x, y: 0), location: CGPoint(x: spot.location.x, y: pagesTop - pinch.scrolled.y)) : spot
-                    #else
-                    let a = spot
-                    #endif
                     // At once, also when the sidebar is animated: a pen may land meanwhile.
-                    withAnimation(nil) { setZoom(zoom, anchor: ZoomAnchor(pageID: a.pageID, fraction: a.fraction, location: CGPoint(x: new / 2, y: a.location.y)), size: geometry.size) }
+                    withAnimation(nil) { setZoom(zoom, anchor: ZoomAnchor(pageID: spot.pageID, fraction: spot.fraction, location: CGPoint(x: new / 2, y: spot.location.y)), size: geometry.size) }
                 }
+                #endif
+                #if os(iOS)
+                .overlay(alignment: .trailing) { fastScrollHandle(geometry.size) }
+                #endif
                 .onPreferenceChange(PageFrames.self) { values in
                     frames = values
+                    #if os(macOS)
                     let viewport = CGRect(x: 0, y: 0, width: viewportWidth(geometry.size), height: geometry.size.height)
                     if let id = mostVisiblePage(document.notebook.pages.map(\.id), frames: values, viewport: viewport) {
                         currentPageID = id
                     }
+                    #endif
                 }
                 .onChange(of: editor.scrollRequest, initial: true) { runScrollRequest(size: geometry.size) }
+                .background { PenLifted(editor: editor) { runScrollRequest(size: geometry.size) } }
                 .sheet(isPresented: $showPagesSheet, onDismiss: {
                     if let id = deferredDeletePage { pendingDeletePage = id; deferredDeletePage = nil }
                     if let panel = deferredPanel { editor.panel = panel; deferredPanel = nil }
@@ -930,29 +962,49 @@ struct EditorView: View {
                                       segmentRequest: $editor.pageSidebarSegment) { id in
                             showPagesSheet = false
                             scrollToPage(id, size: geometry.size)
-                        }.navigationTitle("Pages").toolbar { Button("Done") { showPagesSheet = false } }
+                        }.mSheetPage("Pages", confirm: { showPagesSheet = false })
                     }.macSheetFrame(minWidth: 340, minHeight: 480).presentationDetents([.medium, .large]).windowSheet()
                 }
-                .background(inWorkspace ? AnyShapeStyle(DS.token.surfaceCanvas) : AnyShapeStyle(.primary.opacity(0.07)))
+                .background(DS.token.surfaceCanvas)
                 .overlay(alignment: .bottom) { pageStripLayer }
                 .overlay(alignment: .bottom) { canvasCapsules }
                 #if os(iOS)
                 .overlay(alignment: pageDirection == .vertical ? .bottom : .trailing) { PagePullHint(pull: pull, direction: pageDirection).padding(20) }
                 #endif
                 // "Page deleted" · Undo, floating above the bottom of the canvas.
-                .mToast(inWorkspace ? editor.noticeToast(undo: "noticeUndoButton", "editorNotice") : nil, bottom: noticeBottom) { editor.notice = nil }
-                .onChange(of: zoom) { _, _ in pulseZoomCapsule() }
+                .mToast(editor.noticeToast(undo: "noticeUndoButton", "editorNotice"), bottom: noticeBottom) { editor.notice = nil }
                 #if os(iOS)
                 .gesture(PagePinch { pinched(spread: $0, at: $1, size: geometry.size) } ended: { endPinch(size: geometry.size) })
                 #else
                 .simultaneousGesture(MagnifyGesture().onChanged { value in
                     if pinchStart == nil {
                         pinchStart = zoom
-                        pinchAnchor = anchor(at: CGPoint(x: value.startAnchor.x * viewportWidth(geometry.size), y: value.startAnchor.y * geometry.size.height))
+                        pinchAnchor = anchor(at: CGPoint(x: value.startAnchor.x * viewportWidth(geometry.size), y: value.startAnchor.y * geometry.size.height), size: geometry.size)
                     }
                     setZoom((pinchStart ?? 1) * value.magnification, anchor: pinchAnchor, size: geometry.size)
-                }.onEnded { _ in pinchStart = nil; pinchAnchor = nil })
+                }.onEnded { _ in
+                    setZoom(EditorZoom.released(zoom), anchor: pinchAnchor, size: geometry.size)
+                    pinchStart = nil; pinchAnchor = nil
+                })
                 #endif
+            Color.clear.frame(width: geometry.size.width - viewportWidth(geometry.size))   // the page sidebar
+        }
+        // On the right, under its button; the library's sidebar is on the left. As in `workspaceRoot` it moves in a stack of its
+        // own, and the pages take their new place at once: on its way out it slides over them.
+        .overlay(alignment: .topTrailing) {
+            // As wide without the sidebar: in a stack that shrinks to nothing it would leave from the wrong place.
+            HStack(spacing: 0) {
+                if showsSidebar(geometry.size) {
+                    sidebarColumn.frame(width: sidebarWidth)
+                        .overlay(alignment: .leading) { DSSeparator(vertical: true) }
+                        .modifier(SlidesIn(width: sidebarWidth, atOnce: pageAreaSize == .zero))
+                }
+            }
+            .frame(width: sidebarWidth, alignment: .topLeading)
+            .frame(maxHeight: .infinity, alignment: .top)
+            // Not over what is beside the pages (Ask AI, the other split pane). Higher than the stack, for backgrounds under the bars.
+            .clipShape(Rectangle().scale(x: 1, y: 3))
+            .animation(DS.motion.panel, value: showsSidebar(geometry.size))
         }
         #if os(iOS)
         .background { GlidesPages(state: [showsSidebar(geometry.size)]) }
@@ -970,78 +1022,76 @@ struct EditorView: View {
         }
     }
 
-    /// "Also on page 3 (3 matches)" over the pages while the find bar's current match has no other matches on its page (T4).
-    @ViewBuilder private var findHintOverlay: some View {
-        if searching, !compact, !searchInSidebar, let text = editor.find.otherPagesHint(pageOrder: editor.document.notebook.pages.map(\.id)) {
-            FindHint(text: text).padding(.top, 14)
-        }
-    }
-
     /// The "n / m" pill under the page (Figma 2004:2), with the zoom beside it while that changes. It stays in the
     /// accessibility tree: UI tests and VoiceOver read the page number there.
     @ViewBuilder private var canvasCapsules: some View {
         let count = document.notebook.pages.count
-        if inWorkspace {
+        #if os(iOS)
+        let canGoToPage = !compact && workspaceSize != .compact && UIDevice.current.userInterfaceIdiom == .pad
+        let pdfNavigation = canGoToPage && document.notebook.pages.contains { $0.pdfBacking != nil }
+        #else
+        let pdfNavigation = false
+        #endif
+        ZoomReader(pinch: pinch, zoom: zoom) { shown in MPagePill(page: currentPageNumber, count: count, zoomLabel: EditorZoom.label(shown),
+                  showsZoom: !EditorZoom.isFitWidth(shown), fit: { zoomTo(1) },
+                  showPages: {
+                      #if os(iOS)
+                      if pdfNavigation { openGoToPage(); return }
+                      #endif
+                      togglePageStrip()
+                  }, pagesLabel: pdfNavigation ? "Go to page" : "Show pages", turn: pageDirection == .horizontal ? { showPage(at: currentPageNumber - 1 + $0) } : nil) {
             #if os(iOS)
-            let canGoToPage = !compact && workspaceSize != .compact && UIDevice.current.userInterfaceIdiom == .pad
-            let pdfNavigation = canGoToPage && document.notebook.pages.contains { $0.pdfBacking != nil }
-            #endif
-            ZoomReader(pinch: pinch, zoom: zoom) { shown in MPagePill(page: currentPageNumber, count: count, zoomLabel: EditorZoom.label(shown),
-                      showsZoom: zoomCapsuleShown || abs(shown - 1) > 0.001, fit: { zoomTo(1) },
-                      showPages: {
-                          #if os(iOS)
-                          if pdfNavigation { openGoToPage(); return }
-                          #endif
-                          togglePageStrip()
-                      }) {
-                #if os(iOS)
-                if canGoToPage {
-                    if pdfNavigation {
-                        Button("Show Pages", systemImage: "square.grid.2x2") { setStrip(true) }
-                            .accessibilityIdentifier("showPagesButton")
-                    } else if count > 1 {
-                        Button("Go to Page…", systemImage: "arrow.right.square") { openGoToPage() }
-                            .accessibilityIdentifier("goToPageButton")
-                    }
-                    Divider()
+            if canGoToPage {
+                if pdfNavigation {
+                    Button("Show Pages", systemImage: "square.grid.2x2") { setStrip(true) }
+                        .accessibilityIdentifier("showPagesButton")
+                } else if count > 1 {
+                    Button("Go to Page…", systemImage: "arrow.right.square") { openGoToPage() }
+                        .accessibilityIdentifier("goToPageButton")
                 }
-                #endif
-                Button("Fit Width", systemImage: "arrow.left.and.right") { zoomTo(1) }
-                Button("Zoom In", systemImage: "plus.magnifyingglass") { zoomTo(EditorZoom.zoomIn(zoom)) }
-                Button("Zoom Out", systemImage: "minus.magnifyingglass") { zoomTo(EditorZoom.zoomOut(zoom)) }
                 Divider()
-                ForEach(EditorZoom.presets, id: \.self) { (level: CGFloat) in Button(EditorZoom.label(level)) { zoomTo(level) } }
-            } }
-            #if os(iOS)
-            .popover(isPresented: $showGoToPage, arrowEdge: .bottom) {
-                GoToPagePopover(editor: editor, currentPage: currentPageNumber) { openBookmarks() }
             }
             #endif
-            #if DEBUG
-            // The workspace pill replaces the status strip that carries the index probe.
-            .background { SearchIndexProbe(search: session.shared.search) }
+            Button(EditorZoom.wholeTitle, systemImage: EditorZoom.wholeSymbol) { zoomTo(1) }
+            #if os(macOS)
+            Button("Fit Width", systemImage: "arrow.left.and.right") { zoomTo(fitWidthZoom) }
             #endif
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .padding(.trailing, MPlatformMetrics.current.pagePillInset).padding(.bottom, MPlatformMetrics.current.isMac ? 14 : 20)
-            #if os(iOS)
-            .opacity(showStrip && !compact ? 0 : 1)
-            .allowsHitTesting(!showStrip || compact)
-            .accessibilityHidden(showStrip && !compact)
-            #endif
-        } else {
-            DSPageCapsule(text: "\(currentPageNumber) / \(count)", label: "Page \(currentPageNumber) of \(count)", identifier: "currentPageLabel")
-                .overlay(alignment: .trailing) {
-                    // Stays while zoomed, so "back to fit" is always one tap away.
-                    ZoomReader(pinch: pinch, zoom: zoom) { shown in
-                        DSZoomCapsule(text: EditorZoom.label(shown), shown: zoomCapsuleShown || abs(shown - 1) > 0.001) { zoomTo(1) }
-                    }
-                        .fixedSize().alignmentGuide(.trailing) { $0[.leading] - DS.space.xs }
-                }
-                #if DEBUG && os(iOS)
-                .background { SearchIndexProbe(search: session.shared.search) }
-                #endif
-                .padding(.bottom, 14)
+            Button("Zoom In", systemImage: "plus.magnifyingglass") { zoomTo(EditorZoom.zoomIn(zoom)) }
+            Button("Zoom Out", systemImage: "minus.magnifyingglass") { zoomTo(EditorZoom.zoomOut(zoom)) }
+            Divider()
+            zoomLevelPicker
+        } }
+        #if os(iOS)
+        .popover(isPresented: $showGoToPage, arrowEdge: .bottom) {
+            GoToPagePopover(editor: editor, currentPage: currentPageNumber, toggleBookmark: { toggleBookmark() }) { openBookmarks() }
         }
+        #endif
+        #if DEBUG
+        .background { SearchIndexProbe(search: session.shared.search) }
+        #endif
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.trailing, MPlatformMetrics.current.pagePillInset).padding(.bottom, MPlatformMetrics.current.isMac ? 14 : 20)
+        #if os(iOS)
+        .opacity(showStrip && !compact ? 0 : 1)
+        .allowsHitTesting(!showStrip || compact)
+        .accessibilityHidden(showStrip && !compact)
+        #endif
+    }
+
+    /// A picker, so the pill's menu marks the level the page is at.
+    private var zoomLevelPicker: some View {
+        let level: Binding<CGFloat?> = Binding(get: { EditorZoom.presets.first { abs(zoom - $0) < 0.005 } }, set: { if let level = $0 { zoomTo(level) } })
+        return Picker("Zoom Level", selection: level) {
+            ForEach(EditorZoom.presets, id: \.self) { (preset: CGFloat) in Text(EditorZoom.label(preset)).tag(CGFloat?.some(preset)) }
+        }.pickerStyle(.inline)
+    }
+
+    private func showPage(at index: Int) {
+        let pages = document.notebook.pages
+        guard pages.indices.contains(index) else { return }
+        // Set now: a quick second tap starts here, before the scroll reports the new page.
+        currentPageID = pages[index].id
+        scrollToPage(pages[index].id, size: pageAreaSize, animation: DS.motion.panel)
     }
 
     private var stripBottom: CGFloat { MPlatformMetrics.current.isMac ? 52 : 5 }
@@ -1083,7 +1133,10 @@ struct EditorView: View {
     private func openGoToPage() {
         guard editor.commitText() else { return }
         showStrip = false
-        showGoToPage = true
+        guard showGoToPage else { showGoToPage = true; return }
+        // Still marked as open although the tap got here, so nothing is on screen: open it again.
+        showGoToPage = false
+        Task { showGoToPage = true }
     }
     #endif
 
@@ -1105,6 +1158,7 @@ struct EditorView: View {
     private func openAllPages() {
         guard editor.commitText() else { return }
         showStrip = false
+        editor.placeToKeep = currentPageID
         showAllPages = true
     }
 
@@ -1115,16 +1169,6 @@ struct EditorView: View {
             #if os(macOS)
             .frame(minWidth: 860, idealWidth: 1100, minHeight: 600, idealHeight: 760)
             #endif
-    }
-
-    /// The zoom capsule: on while the zoom changes, gone 1.2 s after the last change.
-    private func pulseZoomCapsule() {
-        zoomCapsuleShown = true
-        zoomCapsuleTask?.cancel()
-        zoomCapsuleTask = Task {
-            try? await Task.sleep(for: .seconds(1.2))
-            if !Task.isCancelled { withAnimation(DS.motion.standard) { zoomCapsuleShown = false } }
-        }
     }
 
     func viewportWidth(_ size: CGSize) -> CGFloat { max(0, size.width - (showsSidebar(size) ? sidebarWidth : 0)) }
@@ -1160,7 +1204,7 @@ struct EditorView: View {
         editor.commitAndChange { try document.setBookmark(currentBookmarked ? nil : "", forPage: id) }
     }
     /// The page's PDF, without what was written on it, becomes a paper in "My templates".
-    private func saveAsTemplate(_ ref: PDFPageRef) {
+    func saveAsTemplate(_ ref: PDFPageRef) {
         let name = "\(document.notebook.title), page \(currentPageNumber)"
         Task {
             do {
@@ -1179,9 +1223,17 @@ struct EditorView: View {
         title = document.notebook.title
         renaming = true
     }
-    private func anchor(at point: CGPoint) -> ZoomAnchor? {
+    private func anchor(at point: CGPoint, size: CGSize) -> ZoomAnchor? {
+        #if os(iOS)
+        // From the layout, not the frames: at a second quick press those can still be the ones from before the first.
+        let offset = pinch.landing ?? pinch.scrolled
+        guard let grip = pageStack(size, zoom: zoom).grip(at: CGPoint(x: point.x + offset.x, y: point.y + offset.y)) else { return nil }
+        return ZoomAnchor(pageID: document.notebook.pages[grip.page].id, fraction: grip.fraction,
+                          location: CGPoint(x: grip.point.x - offset.x, y: grip.point.y - offset.y))
+        #else
         guard let id = frames.first(where: { $0.value.contains(point) })?.key ?? currentPageID, let frame = frames[id], frame.width > 0, frame.height > 0 else { return nil }
         return ZoomAnchor(pageID: id, fraction: CGPoint(x: (point.x - frame.minX) / frame.width, y: (point.y - frame.minY) / frame.height), location: point)
+        #endif
     }
     private func setZoom(_ value: CGFloat, anchor: ZoomAnchor?, size: CGSize) {
         pinch.reset()
@@ -1221,7 +1273,6 @@ struct EditorView: View {
         }
         pinch.update(spread: spread, fingers: location)
         showPinch(size: size)
-        pulseZoomCapsule()
     }
     private func showPinch(size: CGSize) {
         // The page can be deleted in mid-pinch, here or on another device.
@@ -1236,7 +1287,7 @@ struct EditorView: View {
         guard let hold = pinch.hold, pinch.settling == nil else { return }
         guard let index = document.notebook.pages.firstIndex(where: { $0.id == hold.pageID }) else { pinch.reset(); return }
         // Hardly any zoom: it was a scroll.
-        let level = abs(hold.level / zoom - 1) < 0.03 ? zoom : EditorZoom.clamped(hold.level)
+        let level = abs(hold.level / zoom - 1) < 0.03 ? zoom : EditorZoom.released(hold.level)
         let rest = pageStack(size, zoom: level).restingLocation(page: index, fraction: hold.fraction, at: hold.location)
         let land = { setZoom(level, anchor: ZoomAnchor(pageID: hold.pageID, fraction: hold.fraction, location: rest), size: size) }
         if level == hold.level, hypot(rest.x - hold.location.x, rest.y - hold.location.y) < 0.5 { land(); return }
@@ -1244,14 +1295,18 @@ struct EditorView: View {
     }
     #endif
 
-    /// Goes to the page asked for (a new page, a search hit, the page to open on). Waits until the view has a size.
+    /// A jump is about to happen. One that waits for the pen isn't: until then the page stays under it.
+    private var jumpDue: Bool { requestedPage != nil && !editor.isDrawing }
+    /// Goes to the page asked for (a new page, a search hit, the page to open on). Waits until the view has a size,
+    /// and until the pen is up: a jump would bend the stroke, or lose it with its page. An import can end at any moment.
     private func runScrollRequest(size: CGSize) {
-        guard let id = editor.scrollRequest, size.width > 0, size.height > 0 else { return }
+        guard let id = requestedPage, !editor.isDrawing, size.width > 0, size.height > 0 else { return }
         if let page = document.notebook.pages.first(where: { $0.id == id }) {
             if let hit = editor.searchHit, hit.pageID == id, let rect = hit.matchRects.first {
                 scrollToPage(id, anchor: UnitPoint(x: min(1, max(0, rect.midX / page.size.width)), y: min(1, max(0, rect.midY / page.size.height))), size: size)
             } else { scrollToPage(id, size: size) }
         }
+        startPage = nil
         editor.scrollRequest = nil
     }
 
@@ -1281,6 +1336,7 @@ struct EditorView: View {
         let jump = PendingJump(pageID: id, anchor: CGPoint(x: unit.x, y: unit.y), size: size, zoom: level ?? zoom)
         let offset = pageStack(size, zoom: jump.zoom).jumpOffset(page: index, anchor: jump.anchor)
         let shown = builtPages
+        pinch.arrival = (id, offset)
         buildPages(at: offset, in: pageStack(size, zoom: jump.zoom), landing: true)
         if animation != nil { builtPages.formUnion(shown) }   // the pages it moves away from are still on screen
         withAnimation(animation) { scrollPosition.scrollTo(point: scrollPoint(offset)) }
@@ -1388,7 +1444,7 @@ struct EditorView: View {
             #if os(iOS)
             // Focus mode's shortcut (⇧⌘F); the Mac menu bar binds it instead, so it is not registered twice.
             Button("Focus Mode") { session.setFocusMode(!session.focusMode) }
-                .keyboardShortcut("f", modifiers: [.command, .shift]).disabled(!inWorkspace)
+                .keyboardShortcut("f", modifiers: [.command, .shift])
             #endif
             Button("Clear selection") { editor.clearSelection() }.keyboardShortcut(.escape, modifiers: [])
                 .disabled(!keys.reachSelection)   // otherwise it takes Esc from the ⌘K palette or the find bar
@@ -1399,6 +1455,17 @@ struct EditorView: View {
         #if DEBUG
         .overlay { SelectionKeysProbe(title: document.notebook.title, reachSelection: keys.reachSelection) }
         #endif
+    }
+}
+
+/// Runs `action` when the pen lifts. A view of its own: read in the editor's body, `isDrawing` would lay out the whole page
+/// area again at each pen-down.
+private struct PenLifted: View {
+    let editor: EditorState
+    let action: () -> Void
+    var body: some View {
+        Color.clear.onChange(of: editor.isDrawing) { _, drawing in if !drawing { action() } }
+            .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
@@ -1422,6 +1489,7 @@ private struct RestsOnPages: ScrollTargetBehavior {
     }
 }
 
+#if os(macOS)
 /// The page that counts as current: the one with the largest visible area. Pages within 1% of the largest count as
 /// tied and the topmost wins, so two whole pages in a narrow window don't pick the lower one by a rounding difference.
 /// nil when no page is visible.
@@ -1436,26 +1504,51 @@ private func mostVisiblePage(_ pages: [UUID], frames: [UUID: CGRect], viewport: 
     let threshold: CGFloat = best * 0.99
     return visible.first(where: { $0.area >= threshold })?.id
 }
+#endif
 
 extension EnvironmentValues {
     @Entry var paneCommandsEnabled = true
+    /// Mac: a form or the ⌘K palette is drawn over the window's pages, which leave the keyboard alone until it closes.
+    @Entry var windowIsCovered = false
 }
 
 private struct PaneShortcut: ViewModifier {
     @Environment(\.paneCommandsEnabled) private var enabled
+    @Environment(\.windowIsCovered) private var covered
     let shortcut: KeyboardShortcut
 
     func body(content: Content) -> some View {
-        content.keyboardShortcut(enabled ? shortcut : nil)
+        content.keyboardShortcut(enabled && !covered ? shortcut : nil)
     }
 }
 
 extension View {
+    /// ⌘Z or ⇧⌘Z. On the Mac the Edit menu has them (MarginCommands), so they undo typing while someone types.
+    @ViewBuilder func undoShortcut(redo: Bool = false) -> some View {
+        #if os(iOS)
+        paneShortcut("z", modifiers: redo ? [.command, .shift] : .command)
+        #else
+        self
+        #endif
+    }
     func paneShortcut(_ key: KeyEquivalent, modifiers: EventModifiers) -> some View {
         modifier(PaneShortcut(shortcut: KeyboardShortcut(key, modifiers: modifiers)))
     }
 
     func paneShortcut(_ shortcut: KeyboardShortcut) -> some View {
         modifier(PaneShortcut(shortcut: shortcut))
+    }
+}
+
+/// On iOS the stack's hidden bar came back at times, over the tabs and with a second set of buttons; without a stack there is
+/// none to come back.
+private struct MacNavigationStack<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        #if os(macOS)
+        NavigationStack(root: content)
+        #else
+        content()
+        #endif
     }
 }

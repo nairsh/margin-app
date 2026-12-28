@@ -54,7 +54,11 @@ extension NotebookDocument {
         try target.edit(zip(pages, copies).enumerated().map { i, pair in
             .insertPage(pair.1, at: start + i, content: PageContent(pageID: pair.1.id, elements: contents[pair.0.id]!.elements.map { $0.withNewID() }))
         })
-        try target.save()
+        do { try target.save() } catch {
+            // Left there, the pages would be saved later after all, and once more for every new try.
+            _ = try? target.undo()
+            throw error
+        }
         if moving { try removePages(pages.map(\.id)) }
         return copies
     }

@@ -14,6 +14,7 @@ name: CI
 #       XCODE=Xcode_27.2*.app
 #       UI_TEST_CLASSES=ReflowUITests CompactWindowUITests
 #       IPAD=iPad Pro 13
+#       MAC_UI_TESTS=true
 #     (Agents whose GitHub access can't dispatch workflows use this.)
 on:
   pull_request:
@@ -48,6 +49,10 @@ on:
         description: "Xcode to use, as a glob under /Applications (empty = newest Xcode 27, e.g. Xcode_27.2*.app)"
         required: false
         default: ""
+      mac_ui_tests:
+        description: "Run the Mac UI tests (MarginMacUITests)"
+        type: boolean
+        default: false
       ui_test_classes:
         description: "Space-separated MarginUITests classes, or 'smoke' or 'full', to run on iPad simulators (empty = skip)"
         required: false
@@ -81,6 +86,7 @@ jobs:
       xcode_glob: ${{ steps.s.outputs.xcode_glob }}
       ui_test_classes: ${{ steps.s.outputs.ui_test_classes }}
       ipad: ${{ steps.s.outputs.ipad }}
+      mac_ui_tests: ${{ steps.s.outputs.mac_ui_tests }}
     steps:
       - uses: actions/checkout@v4
       - id: s
@@ -94,6 +100,7 @@ jobs:
           IN_XCODE: ${{ inputs.xcode }}
           IN_UI_TEST_CLASSES: ${{ inputs.ui_test_classes }}
           IN_IPAD: ${{ inputs.ipad }}
+          IN_MAC_UI_TESTS: ${{ inputs.mac_ui_tests }}
         run: .github/ci-settings.sh
 
   core:
@@ -125,12 +132,14 @@ jobs:
           set -o pipefail
           [ -n "$SEEDS" ] && export MARGIN_SYNC_SEEDS="$SEEDS"
           status=0
+          ( for m in 7 9; do sleep $((m == 7 ? 420 : 120)); for p in $(pgrep -f 'swiftpm-testing|xctest'); do echo "=== sample $p after $m min"; ps -o pid,%cpu,time,command -p $p | cut -c1-200; sample $p 3 -mayDie -f /tmp/s$p-$m.txt >/dev/null 2>&1; head -c 60000 /tmp/s$p-$m.txt; done; done; pkill -f swiftpm-testing ) > /tmp/samples.txt 2>&1 &
           for stream in ${STREAMS:-0}; do
             echo "::group::swift test (stream $stream${FILTER:+, filter $FILTER})"
             MARGIN_SYNC_STREAM="$stream" swift test -j 4 ${FILTER:+--filter "$FILTER"} 2>&1 | tee "test-stream-$stream.log" || status=1
             echo "::endgroup::"
             grep -E '^\[sync\]|^\[recall\]|✘|error:|Test run with' "test-stream-$stream.log" | head -200 || true
           done
+          cat /tmp/samples.txt || true
           exit $status
       - name: Search benchmark (10k pages)
         # Query times for typed and handwritten pages with similar-word matching (docs/search.md). Debug build.
@@ -229,6 +238,53 @@ jobs:
           set -o pipefail
           xcodebuild -project Margin.xcodeproj -scheme Margin -destination 'generic/platform=macOS' \
             -derivedDataPath .build/dd -jobs 4 CODE_SIGNING_ALLOWED=NO build -quiet
+
+  mac-ui:
+    name: Mac UI tests
+    # Only when asked for: the keys, menus, windows and sheets of the Mac app (MarginMacUITests).
+    needs: settings
+    if: needs.settings.outputs.mac_ui_tests == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      XCODE_GLOB: ${{ needs.settings.outputs.xcode_glob }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+        with:
+          xcodegen: "true"
+      - name: Build
+        run: |
+          set -o pipefail
+          # Signed for this machine only: macOS doesn't let an unsigned test drive an app, and the hardened runtime
+          # would refuse the test's library.
+          xcodebuild -project Margin.xcodeproj -scheme MarginMac -destination 'platform=macOS,arch=arm64' -derivedDataPath .build/dd -jobs 4 \
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=YES CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- ENABLE_HARDENED_RUNTIME=NO build-for-testing -quiet
+      - name: Run
+        timeout-minutes: 30
+        run: |
+          sudo automationmodetool enable-automationmode-without-authentication || true
+          xcodebuild test-without-building -xctestrun "$(ls .build/dd/Build/Products/*.xctestrun | head -1)" \
+            -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO -test-timeouts-enabled YES \
+            -default-test-execution-time-allowance 420 -maximum-test-execution-time-allowance 420 \
+            -collect-test-diagnostics never -resultBundlePath .build/mac.xcresult
+      - name: Export screenshots
+        if: always()
+        run: |
+          screencapture -x .build/screen.png || true
+          [ -d .build/mac.xcresult ] || exit 0
+          mkdir -p .build/mac-shots
+          mv .build/screen.png .build/mac-shots/at-the-end.png || true
+          xcrun xcresulttool get test-results summary --path .build/mac.xcresult || true
+          xcrun xcresulttool export attachments --path .build/mac.xcresult --output-path .build/mac-shots || true
+          find .build/mac-shots -depth -name '*:*' | while IFS= read -r f; do mv "$f" "$(dirname "$f")/$(basename "$f" | tr ':' '-')"; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-ui-screenshots
+          path: .build/mac-shots
+          if-no-files-found: ignore
+          retention-days: 14
 
   ui-plan:
     name: Choose iPad UI tests

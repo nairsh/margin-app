@@ -57,8 +57,7 @@ struct PageImageShareView: View {
                 } else if let message { Text(message).foregroundStyle(DS.token.textSecondary) }
                 else { ProgressView("Preparing page image…") }
             }.padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
-                .mSheetPage().navigationTitle("Share Page as Image")
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.keyboardShortcut(.cancelAction).accessibilityIdentifier("pageImageDoneButton") } }
+                .mSheetPage("Share Page as Image", cancelTitle: "Close", cancel: { dismiss() }, cancelIdentifier: "pageImageDoneButton")
         }
         .macSheetFrame(minWidth: 300, idealWidth: 440, minHeight: 280, idealHeight: 340)
         .task {
