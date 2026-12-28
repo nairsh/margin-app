@@ -63,12 +63,15 @@ struct PagePullHint: View {
                             .foregroundStyle(pull.stage == .ready ? DS.token.accentBlue : DS.token.textSecondary)
                     }
                     .frame(width: 22, height: 22)
+                    // The words beside it change and move it: the ring goes along at once, and its slow fill animates only itself.
+                    .geometryGroup()
                     Text(text).mText(.calloutMedium).foregroundStyle(DS.token.textPrimary)
                 }
                 .padding(.leading, 10).padding(.trailing, 14).frame(height: 40)
                 .background(DS.token.surfaceRaised, in: Capsule())
                 .overlay(Capsule().strokeBorder(DS.token.borderSubtle))
-                .transition(DS.motion.fade)
+                // Gone at once when the finger lifts: the new page is on its way.
+                .transition(.asymmetric(insertion: DS.motion.fade, removal: .identity))
             }
         }
         .animation(DS.motion.quick, value: pull.stage == .none)

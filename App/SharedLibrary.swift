@@ -120,6 +120,7 @@ final class SharedLibrary {
 
     /// Notices whose copy is still a live notebook, with its current title (it may have been renamed or deleted since).
     var visibleRecoveryNotices: [RecoveryNotice] {
+        guard !recoveryNotices.isEmpty else { return [] }
         let titles = liveTitles()
         return recoveryNotices.compactMap { notice in
             titles[notice.copyID].map { RecoveryNotice(id: notice.id, copyID: notice.copyID, copyTitle: $0) }
@@ -184,6 +185,18 @@ final class SharedLibrary {
     }
 
     func register(_ session: AppSession) { sessions.add(session) }
+    /// The Mac's Settings window has no library of its own to show the tour in.
+    #if os(macOS)
+    /// Asked for in Settings while no notebook window was open: the next one shows it.
+    @ObservationIgnored var tourIsWanted = false
+    /// The tour, in an open window that comes forward. False without one.
+    func openTour() -> Bool {
+        guard let session = sessions.allObjects.first(where: { $0.window.isOpen }) else { return false }
+        session.window.comeForward {}
+        session.openTour()
+        return true
+    }
+    #endif
     /// The other open window that has this notebook on screen.
     func window(showing id: UUID, besides session: AppSession) -> AppSession? {
         sessions.allObjects.first { $0 !== session && $0.window.isOpen && $0.pane(showing: id) != nil }
@@ -199,6 +212,10 @@ final class SharedLibrary {
     #if DEBUG
     /// For the UI tests' `liveEditorCount`.
     var liveEditorCount: Int { openEditors.count }
+    /// Why each one is still there: what it holds (`EditorHolds`), or 0 when only the interface or a task keeps it.
+    var liveEditorHolds: String {
+        openEditors.map { "\($0.document.notebook.title): \($0.holds.rawValue)" }.sorted().joined(separator: ", ")
+    }
     #endif
 
     /// Export from a library window must also include a text draft in another

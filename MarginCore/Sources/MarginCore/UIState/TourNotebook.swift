@@ -22,7 +22,7 @@ public enum TourNotebook {
     /// Every page asks for something to be done on it, with the first thing to do drawn there (`practice(onPage:)`).
     public static let pages: [PageContent] = [
         PageContent(heading: "Write here",
-                    body: "Trace the gray wave with your Pencil. Then write your name on the line. "
+                    body: "Trace the gray wave with your Pencil or a finger. Then write your name on the line. "
                         + "Not happy with it? Tap Undo: every step can be taken back."),
         PageContent(heading: "Mark, erase, move",
                     body: "1. Highlight the sentence below.\n2. Rub out the scribble with the eraser.\n"
@@ -32,11 +32,21 @@ public enum TourNotebook {
                         + "Margin reads handwriting, typed text and PDFs, and takes you back to this spot."),
         PageContent(heading: "Make it yours",
                     body: "Import a PDF and write on it, or put your notes in folders and give them tags. "
-                        + "This tour is a normal notebook. Delete it whenever you like; it won’t come back."),
+                        + "This tour is a normal notebook. Delete it whenever you like. You can open it again from Settings, under About."),
     ]
 
-    /// What a page has to practise on, under its text.
+    /// Everything on a page: its text and what there is to practise on.
+    public static func elements(onPage index: Int) -> [CanvasElement] { elements(for: pages[index]) + practice(onPage: index) }
+
+    /// What a page has to practise on, under its text, and at the bottom the way to the next page: with a finger that
+    /// draws, one finger never gets there (UX-025).
     static func practice(onPage index: Int) -> [CanvasElement] {
+        guard index < pages.count - 1 else { return [] }
+        let next = TextElement(frame: CGRect(x: 80, y: 730, width: 430, height: 30), text: "Next page ↓   Scroll with two fingers", fontSize: 17)
+        return exercises(onPage: index) + [.text(next)]
+    }
+
+    private static func exercises(onPage index: Int) -> [CanvasElement] {
         let grey = ColorRGBA(r: 176, g: 182, b: 192)
         func ink(_ points: [(Float, Float)], _ color: ColorRGBA = .black, width: Float = 2.5) -> CanvasElement {
             .stroke(Stroke(tool: .pen, color: color, width: width, points: points.map { StrokePoint(x: $0.0, y: $0.1) }))
@@ -101,9 +111,9 @@ extension TourNotebook {
         let summary = try library.createNotebook(title: title, coverColor: coverColor)
         let document = try library.openNotebook(summary.id)
         var pageIDs = document.notebook.pages.map(\.id)
-        for (index, page) in pages.enumerated() {
+        for index in pages.indices {
             if index >= pageIDs.count { pageIDs.append(try document.addPage().id) }
-            try document.apply(.add(elements(for: page) + practice(onPage: index)), to: pageIDs[index])
+            try document.apply(.add(elements(onPage: index)), to: pageIDs[index])
         }
         try document.save()
         return library.notebooks.first { $0.id == summary.id } ?? summary

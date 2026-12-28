@@ -84,7 +84,28 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.nairsh.margin.uitests
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_VERSION: "6.0"
+  # The Mac app with its menu bar, windows and keys. A scheme of its own: one can't build iPad and Mac tests together.
+  MarginMacUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources: [MarginMacUITests]
+    dependencies:
+      - target: Margin
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.nairsh.margin.macuitests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
 schemes:
+  MarginMac:
+    build:
+      targets:
+        Margin: all
+    test:
+      captureScreenshotsAutomatically: false
+      preferredScreenCaptureFormat: screenshots
+      targets:
+        - MarginMacUITests
   Margin:
     build:
       targets:

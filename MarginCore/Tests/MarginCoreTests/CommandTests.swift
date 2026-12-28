@@ -12,7 +12,7 @@ extension CommandCatalog {
 extension CommandMenus {
     /// Every layout, to check against the catalog.
     static var all: [[[CommandID]]] {
-        [documentTitle, documentMore, documentCard, deletedDocumentCard, folder, new, split, tagsSection]
+        [documentTitle, documentMore, share, documentCard, documentCardMore, deletedDocumentCard, folder, new, split, tagsSection]
     }
 }
 
@@ -62,22 +62,31 @@ extension CommandMenus {
         let titles = CommandMenus.documentTitle.map { $0.compactMap { catalog[$0]?.title } }
         #expect(titles == [
             ["Rename", "Move…", "Also Show In…", "Duplicate", "Add to Favorites", "Tags…"],
-            ["Find in Document", "Page Template…", "Export…", "Save a Copy…", "Print…"],
+            ["Find in Document", "Page Template…"],
             ["Show in Folder", "Document Info"],
             ["Move to Recently Deleted"],
         ])
         #expect(catalog[.moveToRecentlyDeleted]?.isDestructive == true)
     }
 
-    @Test func moreMenuMatchesFigmaOrder() {
-        // N10 (135:19174) with the title menu's wording, plus what the title menu has and N10 left out (THE-135).
+    /// THE-147: the "Notebook" group of the "…" menu, and sharing in one menu of its own.
+    @Test func moreMenuGroupsMatchFigmaOrder() {
         let titles = CommandMenus.documentMore.map { $0.compactMap { catalog[$0]?.title } }
         #expect(titles == [
             ["Rename", "Move…", "Also Show In…", "Duplicate", "Add to Favorites", "Tags…"],
-            ["Find in Document", "Page Template…"],
-            ["Export…", "Share…", "Save a Copy…", "Print…", "Open in Split", "Show in Folder", "Document Info"],
+            ["Open in Split", "Show in Folder", "Document Info"],
             ["Move to Recently Deleted"],
         ])
+        #expect(CommandMenus.share.map { $0.compactMap { catalog[$0]?.title } } == [["Share or Export…", "Save a Copy…", "Print…"]])
+    }
+
+    /// Delete stays in sight on a card's menu: at most 9 rows, and no action is in two places.
+    @Test func cardMenuIsShortAndHasEveryActionOnce() {
+        let card = CommandMenus.documentCard.flatMap { $0 }
+        #expect(card.count <= 9)
+        #expect(card.last == .moveToRecentlyDeleted)
+        let all = card + (CommandMenus.share + CommandMenus.documentCardMore).flatMap { $0 }
+        #expect(Set(all).count == all.count)
     }
 
     @Test func toggleAndShortTitles() {
@@ -101,7 +110,7 @@ extension CommandMenus {
     }
 
     @Test func exactTitleBeatsPrefixBeatsWordStart() {
-        #expect(ranked("export").first == "Export…")
+        #expect(ranked("export").first == "Share or Export…")
         #expect(ranked("dup").first == "Duplicate")
         // A title prefix ("Recently Deleted", the place) beats a later word start (Move to Recently Deleted).
         #expect(ranked("recently del").prefix(2) == ["Recently Deleted", "Move to Recently Deleted"])
@@ -110,7 +119,7 @@ extension CommandMenus {
     @Test func keywordsAndInitialsMatch() {
         #expect(ranked("trash").contains("Move to Recently Deleted"))
         #expect(ranked("mtrd").contains("Move to Recently Deleted"))
-        #expect(ranked("pdf").contains("Export…"))
+        #expect(ranked("pdf").contains("Share or Export…"))
     }
 
     @Test func paletteSkipsHiddenUnavailableAndEmpty() {

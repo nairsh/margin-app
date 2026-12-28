@@ -10,12 +10,15 @@ final class FindInDocumentUITests: XCTestCase {
         useLandscape()
         let app = launchApp(Seed.ai())
 
-        openFind(app, typing: "the")
+        let top = app.pageCanvas.frame.minY
+        openFind(app, typing: "zyzzyva")
+        XCTAssertEqual(app.pageCanvas.frame.minY, top, accuracy: 2, "the page stays where it was")
+        app.textFields["findField"].enter("the", clearing: 7)
         let bar = app.otherElements["findBar"]
         XCTAssertTrue(bar.exists, "find bar")
 
         // Page 1 (handwriting) comes first in document order.
-        XCTAssertTrue(wait("label == '1 of 2'", app.staticTexts["findCount"]), "count after typing")
+        XCTAssertTrue(wait("label == '1 of 2'", app.staticTexts["findCount"], timeout: 30), "count after typing: \(app.staticTexts["findCount"].label)")   // page 1 is read first (OCR), slow on a cold machine
         XCTAssertTrue(app.otherElements["searchHighlight"].firstMatch.appears(timeout: 15), "current match")
         XCTAssertTrue(app.otherElements["searchMatch"].firstMatch.exists || app.otherElements["searchHighlight"].exists)
         XCTAssertTrue(wait("label == 'Also on page 2 (1 match)'", app.staticTexts["findHint"]), "hint names page 2")
@@ -34,6 +37,8 @@ final class FindInDocumentUITests: XCTestCase {
         // Scope chips: Handwriting keeps only page 1, Typed only page 2.
         app.buttons["findScope_handwriting"].tap()
         XCTAssertTrue(wait("label == '1 of 1'", app.staticTexts["findCount"]), "handwriting scope")
+        XCTAssertFalse(app.buttons["findNext"].isEnabled, "nowhere to go with one match")
+        XCTAssertFalse(app.buttons["findScope_pdf"].exists, "no PDF in this notebook")
         app.buttons["findScope_typed"].tap()
         XCTAssertTrue(wait("label == '1 of 1'", app.staticTexts["findCount"]), "typed scope")
         XCTAssertTrue(wait("label == 'Page 2 of 3'", app.staticTexts["currentPageLabel"]), "typed match is on page 2")
@@ -51,7 +56,7 @@ final class FindInDocumentUITests: XCTestCase {
     func testReopenRestoresMatchesAndRepeatedFindRefocuses() {
         let app = launchApp(Seed.ai())
         let field = openFind(app, typing: "the")
-        XCTAssertTrue(wait("label == '1 of 2'", app.staticTexts["findCount"]), "count after typing")
+        XCTAssertTrue(wait("label == '1 of 2'", app.staticTexts["findCount"], timeout: 30), "count after typing: \(app.staticTexts["findCount"].label)")   // page 1 is read first (OCR), slow on a cold machine
         XCTAssertTrue(app.otherElements["searchHighlight"].firstMatch.appears(timeout: 15))
 
         app.buttons["findDone"].tap()
@@ -69,6 +74,35 @@ final class FindInDocumentUITests: XCTestCase {
         app.typeKey("f", modifierFlags: .command)
         XCTAssertTrue(wait("hasKeyboardFocus == true", field), "⌘F focuses the field")
         XCTAssertTrue(app.otherElements["findBar"].exists)
+
+        // The old word is selected: typing replaces it. The × empties the field.
+        app.buttons["findDone"].tap()
+        XCTAssertTrue(wait("exists == false", app.otherElements["findBar"]))
+        tapTitleMenuItem("notebookSearchButton", app)
+        XCTAssertTrue(wait("hasKeyboardFocus == true", field), "opening focuses the field")
+        _ = waitFor(timeout: 1) { false }   // the selection follows the focus
+        field.typeText("leaf")
+        XCTAssertTrue(wait("value == 'leaf'", field), "\(field.value ?? "")")
+        app.buttons["Clear search"].tap()
+        XCTAssertTrue(wait("value == 'Find in document'", field), "\(field.value ?? "")")
+    }
+
+    /// Coming back to a tab whose find bar is open: page 1 starts under the bar, not behind it.
+    func testPageStaysBelowTheOpenBarAfterSwitchingTabs() {
+        let app = launchApp(Seed.tabs)
+        app.documentTab("Chemistry").tap()
+        XCTAssertTrue(wait("isSelected == true", app.documentTab("Chemistry")))
+        openFind(app, typing: "zyzzyva")
+        let bar = app.otherElements["findBar"]
+        XCTAssertTrue(wait("label == 'No results'", app.staticTexts["findCount"]))
+        waitStill(app.pageCanvas)
+        app.documentTab("Research Notes").tap()
+        XCTAssertTrue(wait("exists == false", bar), "the other notebook has no open bar")
+        app.documentTab("Chemistry").tap()
+        XCTAssertTrue(bar.appears(timeout: 10), "the bar is still open")
+        waitStill(app.pageCanvas)
+        XCTAssertGreaterThanOrEqual(app.pageCanvas.frame.minY, bar.frame.maxY - 2, "the top of page 1 is in view")
+        shot("find bar after switching tabs", app)
     }
 
     func testNoMatchesReadsNoResults() {

@@ -11,6 +11,32 @@ final class SearchPaletteUITests: XCTestCase {
         return app
     }
 
+    /// A result opened with find, then read on: another tab and back shows find again, on the page that was being read.
+    /// The demo notebook has three pages in the tabs fixture, and the typed ones come after them.
+    func testFindComesBackWithoutLeavingThePage() {
+        let app = launchApp(Seed.tabs + ["-MarginShowPages", "NO", "-MarginAIFixture", "YES"], canvasTimeout: nil)
+        XCTAssertTrue(app.buttons["libraryHomeButton"].appears(timeout: 10))
+        tapHome(app)
+        librarySearchField(app).enter("walls")
+        let result = app.button(where: "identifier == 'librarySearchResult' AND label CONTAINS 'Page 5'")
+        XCTAssertTrue(result.appears(timeout: 30), app.debugDescription)
+        result.tap()
+        let label = app.staticTexts["currentPageLabel"].firstMatch, count = app.staticTexts["findCount"]
+        XCTAssertTrue(wait("label CONTAINS 'Page 5 of'", label))
+        XCTAssertTrue(wait("label CONTAINS ' of '", count))
+
+        label.tap()
+        app.buttons["stripPage_1"].waitAndTap()
+        XCTAssertTrue(wait("label CONTAINS 'Page 1 of'", label))
+        app.documentTab("Chemistry").waitAndTap()
+        XCTAssertTrue(wait("isSelected == true", app.documentTab("Chemistry")))
+        app.documentTab("Welcome to Margin").tap()
+        XCTAssertTrue(wait("isSelected == true", app.documentTab("Welcome to Margin")))
+        XCTAssertTrue(wait("label CONTAINS ' of '", count), "find is back with its matches")
+        XCTAssertFalse(wait("label CONTAINS 'Page 5 of'", label, timeout: 2), "the page being read stays")
+        XCTAssertTrue(label.label.contains("Page 1 of"), label.label)
+    }
+
     func testLibrarySearchOpensTheMatchingPage() {
         let app = launch()
         let search = librarySearchField(app)
@@ -22,10 +48,23 @@ final class SearchPaletteUITests: XCTestCase {
         result.tap()
         XCTAssertTrue(wait("label CONTAINS 'Page 3 of'", app.staticTexts["currentPageLabel"]))
 
+        // Find is open on the same word, and Done takes the marks away.
+        XCTAssertTrue(wait("label CONTAINS ' of '", app.staticTexts["findCount"]))
+        XCTAssertTrue(app.otherElements["searchHighlight"].firstMatch.appears(timeout: 8))
+        XCTAssertFalse(app.keyboards.firstMatch.exists, "the page is to be read")
+        shot("result opened with find", app)
+        app.buttons["findDone"].tap()
+        XCTAssertTrue(app.otherElements["searchHighlight"].firstMatch.waitForNonExistence(timeout: 5))
+
+        // The library button comes back to the results, as they were.
+        XCTAssertEqual(app.buttons["libraryHomeButton"].label, "Back to Search Results")
+        tapLibrary(app)
+        XCTAssertTrue(result.appears(timeout: 10))
+        XCTAssertEqual(app.textFields["librarySearchField"].value as? String, "walls")
+        shot("back at the results", app)
+
         // The query is remembered as a recent search.
-        tapHome(app)
-        let again = librarySearchField(app)
-        XCTAssertTrue(again.exists)
+        app.textFields["librarySearchField"].enter("", clearing: 5)
         XCTAssertTrue(app.buttons["recentSearch"].firstMatch.appears(timeout: 5))
         shot("R4 recent searches", app)
     }

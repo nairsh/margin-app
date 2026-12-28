@@ -39,6 +39,44 @@ import Testing
         #expect(JSONSalvage.readable(Data("garbage".utf8)) == nil)
     }
 
+    // MARK: Naming what couldn't be read
+
+    @Test func damagedNotebooksAreNamedAndRepairingOneTakesItOffTheList() throws {
+        let root = syncRoot(), s = try freshStore(root)
+        let ids = try ["Biology", "Algebra"].map { try s.createNotebook(title: $0, coverColor: .black).id }
+        let fine = try s.createNotebook(title: "Fine", coverColor: .black).id
+        #expect(!s.isPartlyUnreadable)
+        // Cut off after the name, and with the index gone: only the file itself still knows the name.
+        for (id, text) in [(ids[0], #"{"title":"Biology","modifiedAt":0,"pages":[{"#), (ids[1], "garbage")] {
+            try Data(text.utf8).write(to: Layout.notebookFile(Layout.package(root, id)))
+        }
+        try FileManager.default.removeItem(at: root.appending(path: "index.bin"))
+        let opened = LibraryStore(rootURL: root)
+        try opened.load()
+        #expect(opened.isPartlyUnreadable)
+        #expect(opened.notebooks.map(\.id) == [fine])
+        let list = opened.unreadableNotebooks()
+        #expect(list.map(\.id) == ids)
+        #expect(list.map(\.title) == ["Biology", nil], "those without a name come last")
+        #expect(list.allSatisfy { $0.isRepairable && $0.changedAt != nil })
+        #expect(list[0].changedAt == Date(timeIntervalSinceReferenceDate: 0))
+
+        try opened.repairNotebook(ids[0])
+        #expect(opened.unreadableNotebooks().map(\.id) == [ids[1]])
+        try opened.repairNotebook(ids[1])
+        #expect(!opened.isPartlyUnreadable)
+    }
+
+    @Test func aLongListOfNamesEndsInACount() {
+        func named(_ n: Int) -> [UnreadableNotebook] {
+            (1...n).map { UnreadableNotebook(id: UUID(), title: "N\($0)", changedAt: nil, isRepairable: true) }
+        }
+        #expect(UnreadableNotebook.names(named(2)) == ["“N1”", "“N2”"])
+        #expect(UnreadableNotebook.names(named(6)).last == "“N6”", "never “and 1 more”")
+        #expect(UnreadableNotebook.names(named(8)).suffix(2) == ["“N5”", "and 3 more"])
+        #expect(UnreadableNotebook.names([UnreadableNotebook(id: UUID(), title: nil, changedAt: nil, isRepairable: false)]) == ["A notebook without a name"])
+    }
+
     // MARK: Library
 
     /// Notebooks in a folder, in a subfolder and at the top level, with a tag on a notebook and one on a page.

@@ -81,10 +81,11 @@ final class SearchController {
             } catch is CancellationError {
                 // The next job waits for this job to finish before writing. It also reports what this one stored.
             } catch {
+                // The next pass may open the index anew, and count from the start. Also when it has replaced this one.
+                self?.seenChanges = -1
                 guard let self, self.generation == token else { return }
                 self.progress = nil
                 self.passActive = false
-                self.seenChanges = -1   // the next pass may open the index anew, and count from the start
                 self.gate.passEnded(failed: true)
                 self.errorMessage = "Search can’t find all your notes right now. Your notes are safe."
             }

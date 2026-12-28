@@ -2,7 +2,6 @@ import MarginCore
 import SwiftUI
 
 /// Phase 4b: T3a "Select several", T3b "Move to folder" and N14 "Recently Deleted" on the iPad and Mac workspace.
-/// iPhone (compact width) keeps its own library.
 extension LibraryView {
     // MARK: T3a selection
 
@@ -23,14 +22,7 @@ extension LibraryView {
         selectedDocs = []
     }
 
-    /// Figma T3a header: "Select" (secondary) until selecting.
-    var selectButton: some View {
-        Button("Select") { selecting = true }
-            .buttonStyle(.mSecondary)
-            .accessibilityIdentifier("selectButton")
-    }
-
-    /// The same on the headers that have tool buttons (Home, a folder, the Mac's title bar).
+    /// Starts selecting: the same button on every page's header and in the Mac's title bar.
     func selectToolButton(size: MToolButton.Size? = nil) -> some View {
         MToolButton(symbol: "checkmark.circle", label: "Select", size: size) { selecting = true }
             .accessibilityIdentifier("selectButton")
@@ -47,14 +39,24 @@ extension LibraryView {
         let onTitleBarPage = false
         #endif
         let count = Text("\(selectedDocs.count) selected")
-        return HStack(spacing: 8) {
-            (onTitleBarPage ? count.monospacedDigit() : count).mText(countStyle).foregroundStyle(DS.token.textSecondary)
-                .accessibilityIdentifier("selectionCount")
-                .accessibilityAddTraits(.isHeader)
+        let label = (onTitleBarPage ? count.monospacedDigit() : count).mText(countStyle).foregroundStyle(DS.token.textSecondary)
+            .accessibilityIdentifier("selectionCount")
+            .accessibilityAddTraits(.isHeader)
+        let buttons = HStack(spacing: 8) {
             Button(allSelected ? "Deselect all" : "Select all") { selectedDocs = allSelected ? [] : all }
                 .buttonStyle(onTitleBarPage ? .mSecondary : .mPlain).accessibilityIdentifier("selectAllButton")
             Button("Done", action: endSelection)
                 .buttonStyle(.mSecondary).accessibilityIdentifier("selectDoneButton")
+        }
+        return Group {
+            if compact {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { label; buttons }
+                    VStack(alignment: .leading, spacing: 4) { label; buttons }   // large text
+                }
+            } else {
+                HStack(spacing: 8) { label; buttons }
+            }
         }
     }
 
@@ -65,9 +67,10 @@ extension LibraryView {
             let some = !ids.isEmpty
             let items: [MActionBar.Item] = location == .trash ? [
                 .init(id: "restore", title: "Restore", symbol: "arrow.uturn.backward", enabled: some) {
-                    session.perform { try session.library.restoreNotebooks(ids) }
+                    session.restore(ids)
                     endSelection()
-                }
+                },
+                .init(id: "deleteForever", title: "Delete", symbol: "trash", destructive: true, enabled: some) { deletion = .documents(ids) }
             ] : [
                 .init(id: "move", title: "Move", symbol: "folder", enabled: some) { sheet = .folders(.move(ids)) },
                 .init(id: "tag", title: "Tag", symbol: "tag", enabled: some, menu: { AnyView(tagMenu(ids)) }),
@@ -100,9 +103,7 @@ extension LibraryView {
             MMenuChoice(title: tag.name, chosen: all) { session.perform { try session.library.toggleTag(tag.id, on: ids) } }
         }
         Divider()
-        Button("Edit Tags…", systemImage: "tag") {   // also the way to a first tag, which one document gets at once
-            if chosen.count == 1 { session.openTagEditor(for: chosen[0]) } else { session.openTagEditorFromSidebar() }
-        }
+        Button("Edit Tags…", systemImage: "tag") { sheet = .tags(ids) }   // also the way to a first tag
     }
 
     // MARK: N14 Recently Deleted
@@ -110,28 +111,35 @@ extension LibraryView {
     /// Figma N14 `136:42966`: 30-day retention, selection, expiry labels, and Restore.
     @ViewBuilder var trashPage: some View {
         let docs = notebooks
-        HStack(alignment: .center, spacing: 12) {
+        pageHeaderRow(stacked: compact) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Recently Deleted").mText(.titleLarge).foregroundStyle(DS.token.textPrimary).accessibilityAddTraits(.isHeader)
                 Text("Items are deleted permanently after \(TrashRetention.days) days.").mText(.footnote).foregroundStyle(DS.token.textSecondary)
             }
-            Spacer(minLength: 12)
+        } trailing: {
             if selecting {
                 selectionControls()
             } else if !docs.isEmpty {
-                selectButton
+                HStack(spacing: 6) {
+                    if compact { sortMenu }
+                    Button("Delete All…") { deletion = .documents(Set(docs.map(\.id))) }
+                        .buttonStyle(.mSecondary).fixedSize().accessibilityIdentifier("deleteAllButton")
+                    selectToolButton()
+                }
             }
         }
         .frame(minHeight: 44)
         if docs.isEmpty {
             WSEmpty(symbol: "trash", title: "Nothing deleted", message: "Documents you delete show up here.")
+                .containerRelativeFrame(.vertical, alignment: .center) { height, _ in max(250, height - 160) }
         } else {
-            VStack(spacing: 0) {
+            LazyVStack(spacing: 0) {
                 ForEach(Array(docs.enumerated()), id: \.element.id) { index, notebook in
-                    trashRow(notebook)
+                    trashRow(notebook).transition(DS.motion.fade)
                     if index < docs.count - 1 { DS.token.borderSeparator.frame(height: 1) }
                 }
             }
+            .clipShape(RoundedRectangle(cornerRadius: DS.workspace.cardRadius))   // a row that goes stays inside the card
             .wsCard(fill: DS.token.surfaceRaised)
         }
     }
@@ -143,7 +151,7 @@ extension LibraryView {
         let selected = selectedDocs.contains(notebook.id)
         let content = HStack(spacing: 14) {
             if selecting { MSelectBadge(selected: selected) }
-            MPageThumbnail(summary: notebook, session: session).frame(width: 86, height: 66)
+            MPageSheet(summary: notebook, session: session).frame(width: 42, height: 56)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     MDocIcon(pdf: notebook.hasPDF).foregroundStyle(DS.token.textSecondary)
@@ -168,15 +176,16 @@ extension LibraryView {
                 .accessibilityIdentifier("notebookTile_\(notebook.title)")
         } else {
             // VoiceOver reading order: the document (title, folder, deleted when, days left), then its actions.
-            HStack(spacing: 0) {
+            let row = compact ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+            row {
                 content.accessibilityElement(children: .ignore).accessibilityLabel(label)
                     .accessibilityIdentifier("notebookTile_\(notebook.title)")
                     .accessibilityHint("Double-tap for actions")
                     .contextMenu { notebookMenu(notebook) }
-                Button("Restore") { session.perform { try session.library.restoreNotebook(notebook.id) } }
+                Button("Restore") { session.restore([notebook.id]) }
                     .buttonStyle(.mSecondary)
                     .accessibilityLabel("Restore \(notebook.title)").accessibilityIdentifier("restoreButton_\(notebook.title)")
-                    .padding(.trailing, 14)
+                    .padding(.trailing, 14).padding(.bottom, compact ? 10 : 0)
             }
         }
     }

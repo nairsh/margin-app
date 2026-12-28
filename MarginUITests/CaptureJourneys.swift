@@ -61,14 +61,14 @@ final class CaptureJourneys: CaptureCase {
     func testStudentLectureAndCards() {
         let app = start(Seed.audioCards + ["-MarginUITestToolbarLayout", "+pen,+highlighter,+eraser,+lasso,+shapes,+text,+image,+audio,+recordings"])
         step("demo page")
-        moreTools(app)
+        moreTools(app, for: "recordButton")
         tap(app.buttons["recordButton"], "record", still: true)
         XCTAssertTrue(app.otherElements["recordingIndicator"].appears(timeout: 8))
         Fingers.write(from: CGPoint(x: 200, y: 1000), width: 500, height: 34, loops: 12, seconds: 1.5)
         step("recording while writing")
         tap(app.buttons["stopRecordingButton"], "stop recording")
         pause(1)
-        moreTools(app)
+        moreTools(app, for: "recordingsButton")
         tap(app.buttons["recordingsButton"], "recordings", still: true)
         pause(1)
         step("recordings list")
@@ -149,7 +149,6 @@ final class CaptureJourneys: CaptureCase {
         tap(app.buttons["libraryHomeButton"], "library")
         pause(1.5)
         step("home with 300 notebooks")
-        if app.buttons["Documents"].exists { tap(app.buttons["Documents"], "documents"); pause(1); step("documents") }
         for i in 0..<4 { mark("fling \(i)"); app.swipeUp(velocity: .fast) }
         pause(1)
         step("scrolled")
@@ -201,10 +200,10 @@ final class CaptureJourneys: CaptureCase {
         pause(2); step("landscape split")
         mark("rotate back"); XCUIDevice.shared.orientation = .portrait
         pause(2); step("portrait split")
-        tap(app.buttons["closeSplitTabButton"].firstMatch, "close the split"); pause(1); step("split closed")
+        tap(app.buttons["closeSplitTab_right"].firstMatch, "close the right side"); pause(1); step("split closed")
         narrowWindow(app)
         pause(1); step("narrow window")
-        tap(app.buttons["backToLibraryButton"], "library in the narrow window"); pause(1); step("narrow library")
+        tap(app.buttons["libraryHomeButton"], "library in the narrow window"); pause(1); step("narrow library")
         mark("widen"); restoreFullScreen(app); pause(1); step("wide again")
     }
 

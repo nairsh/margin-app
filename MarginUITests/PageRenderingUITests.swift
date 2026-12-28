@@ -2,7 +2,8 @@ import XCTest
 import UIKit
 
 /// The page stays drawn when a bar opens above the pages (the find bar, which resizes the page area) and closes again.
-/// Data: `Seed.ai()`; page 1 is ruled paper with text and ink, so a drawn page has ruled lines all over and a blank
+/// Also the first ink on a PDF page.
+/// Data of the first test: `Seed.ai()`; page 1 is ruled paper with text and ink, so a drawn page has ruled lines all over and a blank
 /// one is plain white.
 @MainActor
 final class PageRenderingUITests: XCTestCase {
@@ -25,6 +26,84 @@ final class PageRenderingUITests: XCTestCase {
             XCTAssertTrue(waitForInk(app, canvas), "round \(round): drawn after the bar closes")
         }
         shot("page-after-find-bar", app)
+    }
+
+    /// The canvas hides the tiles of a PDF page's ink, and of its highlights, while there are none.
+    func testFirstInkOnAPDFPageShowsAndComesBackWithRedo() {
+        checkFirstStrokeOnPDF("toolPen")
+    }
+
+    func testFirstHighlightOnAPDFPageShowsAndComesBackWithRedo() {
+        checkFirstStrokeOnPDF("toolHighlighter")
+    }
+
+    private func checkFirstStrokeOnPDF(_ tool: String) {
+        let app = launchApp(Seed.demoNoPages + ["-MarginTestPDFPages", "1"], canvasTimeout: nil)
+        XCTAssertTrue(app.buttons["libraryHomeButton"].appears(timeout: 10))
+        importTestPDF(app)
+        let canvas = app.pageCanvas
+        XCTAssertTrue(canvas.appears(timeout: 20))
+        XCTAssertTrue(waitCount(0, canvas), "the PDF, not the demo notebook")
+        waitStill(canvas)
+        if !app.buttons[tool].isSelected { app.buttons[tool].tap() }
+        XCTAssertTrue(wait("isSelected == true", app.buttons[tool]))
+        XCTAssertTrue(waitForStroke(false, app, canvas), "nothing drawn yet")
+
+        canvas.drag(from: (0.25, 0.45), to: (0.6, 0.45))
+        XCTAssertTrue(waitCount(1, canvas), "\(canvas.value ?? "")")
+        // The finished stroke is held above the tiles for up to a second: until then it would hide tiles that never drew.
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        let drawn = waitForStroke(true, app, canvas)
+        shot("\(tool) on a PDF page", app)
+        XCTAssertTrue(drawn, "the first stroke stays on the page")
+
+        app.buttons["undoButton"].tap()
+        XCTAssertTrue(waitCount(0, canvas))
+        XCTAssertTrue(waitForStroke(false, app, canvas), "gone after Undo")
+        app.buttons["redoButton"].tap()
+        XCTAssertTrue(waitCount(1, canvas))
+        XCTAssertTrue(waitForStroke(true, app, canvas), "back after Redo")
+    }
+
+    /// Waits until two screenshots in a row show a stroke (or none) where `checkFirstStrokeOnPDF` draws. That part of
+    /// the fixture's page is plain white.
+    private func waitForStroke(_ expected: Bool, _ app: XCUIApplication, _ canvas: XCUIElement, timeout: TimeInterval = 15) -> Bool {
+        var right = 0
+        var history: [String] = []
+        let start = Date()
+        while Date().timeIntervalSince(start) < timeout {
+            if let columns = strokeColumns(app, canvas) {
+                history.append(String(format: "%.1f s: %.2f", Date().timeIntervalSince(start), columns))
+                right = (expected ? columns > 0.95 : columns == 0) ? right + 1 : 0
+                if right >= 2 { return true }
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+        add(XCTAttachment(string: "expected a stroke: \(expected); columns with colour:\n" + history.joined(separator: "\n")))
+        return false
+    }
+
+    /// How much of the stroke's length shows colour, 0 to 1. nil: no screenshot, or the page has no frame just now.
+    private func strokeColumns(_ app: XCUIApplication, _ canvas: XCUIElement) -> Double? {
+        let page = canvas.frame, window = app.windows.firstMatch.frame
+        guard !page.isEmpty, !window.isEmpty, let image = app.screenshot().image.cgImage else { return nil }
+        let scale = CGFloat(image.width) / window.width
+        // Inside the ends of the stroke, and a little above and below it.
+        let part = CGRect(x: page.minX + page.width * 0.28, y: page.minY + page.height * 0.45 - 20, width: page.width * 0.29, height: 40)
+        let crop = CGRect(x: part.minX * scale, y: part.minY * scale, width: part.width * scale, height: part.height * scale).integral
+        guard window.contains(part), let strip = image.cropping(to: crop) else { return nil }
+        let width = strip.width, height = strip.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        guard let context = CGContext(data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.draw(strip, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let coloured = (0..<width).filter { x in
+            (0..<height).contains { y in
+                let i = (y * width + x) * 4
+                return min(pixels[i], pixels[i + 1], pixels[i + 2]) < 225
+            }
+        }
+        return Double(coloured.count) / Double(width)
     }
 
     /// Waits until every part of the visible page shows ruled lines in `stable` screenshots in a row, so a page that

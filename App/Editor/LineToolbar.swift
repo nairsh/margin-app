@@ -12,8 +12,9 @@ struct LineToolbar: View {
     var body: some View {
         HStack(spacing: 0) {
             MMenu {
-                ForEach(ColorRGBA.penPalette, id: \.self) { color in
-                    MMenuChoice(title: color.name, chosen: color == stroke.color) { editor.recolorSelection(color) }
+                ForEach(ColorRGBA.inkPalette, id: \.self) { color in
+                    // By name: older lines have an older black, which is this palette's black to the person.
+                    MMenuChoice(title: color.name, preview: AnyView(dot(color)), chosen: color.name == stroke.color.name) { editor.recolorSelection(color) }
                 }
             } label: {
                 Circle().fill(stroke.color.swiftUIColor).overlay(Circle().strokeBorder(DS.token.borderSeparator)).frame(width: 20, height: 20).modifier(Slot())
@@ -21,13 +22,13 @@ struct LineToolbar: View {
             .accessibilityLabel("Color").accessibilityValue(stroke.color.name).accessibilityIdentifier("lineToolbar_color")
             MMenu {
                 ForEach(widths, id: \.self) { width in
-                    MMenuChoice(title: "\(width.formatted()) pt", chosen: width == stroke.width) { editor.restyleSelection(width: width) }
+                    MMenuChoice(title: inkWidthText(width), preview: AnyView(sample(width: CGFloat(width))), chosen: width == stroke.width) { editor.restyleSelection(width: width) }
                 }
             } label: { Image(systemName: "lineweight").modifier(Slot()) }
-                .accessibilityLabel("Thickness").accessibilityValue("\(stroke.width.formatted()) points").accessibilityIdentifier("lineToolbar_thickness")
+                .accessibilityLabel("Thickness").accessibilityValue(inkWidthText(stroke.width)).accessibilityIdentifier("lineToolbar_thickness")
             MMenu {
                 ForEach(LineStyle.allCases, id: \.self) { style in
-                    MMenuChoice(title: style.rawValue.capitalized, chosen: style == stroke.lineStyle) { editor.restyleSelection(lineStyle: style) }
+                    MMenuChoice(title: style.rawValue.capitalized, preview: AnyView(sample(width: 2.5, style: style)), chosen: style == stroke.lineStyle) { editor.restyleSelection(lineStyle: style) }
                 }
             } label: {
                 Path { $0.move(to: CGPoint(x: 1, y: 10)); $0.addLine(to: CGPoint(x: 21, y: 10)) }
@@ -46,6 +47,17 @@ struct LineToolbar: View {
         .overlay(Capsule().strokeBorder(DS.token.borderSubtle))
         .mElevation(.popover)
         .fixedSize()
+    }
+
+    private func dot(_ color: ColorRGBA) -> some View {
+        Circle().fill(color.swiftUIColor).overlay(MSwatchEdge(ink: color)).frame(width: 20, height: 20)
+    }
+
+    /// A short line as it will look, in the menus' text color.
+    private func sample(width: CGFloat, style: LineStyle = .solid) -> some View {
+        let dash: [CGFloat] = switch style { case .solid: []; case .dashed: [8, 6]; case .dotted: [0.1, 6] }
+        return Path { $0.move(to: CGPoint(x: 5, y: 10)); $0.addLine(to: CGPoint(x: 39, y: 10)) }
+            .stroke(DS.token.textPrimary, style: StrokeStyle(lineWidth: width, lineCap: .round, dash: dash)).frame(width: 44, height: 20)
     }
 
     private struct Slot: ViewModifier {

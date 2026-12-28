@@ -40,7 +40,7 @@ struct MacFolderListView<RowMenu: View>: View {
         .frame(height: max(160, 30 + CGFloat(notebooks.count) * 32))
         .contextMenu(forSelectionType: UUID.self) { ids in
             if let notebook = notebooks.first(where: { $0.id == ids.first }) {
-                Button("Open in New Tab", systemImage: "plus.square.on.square") { session.open(notebook.id) }
+                Button("Open in New Tab", systemImage: "plus.rectangle.on.rectangle") { session.open(notebook.id) }
                 Divider()
                 menu(notebook)
             }
@@ -137,8 +137,8 @@ extension LibraryView {
                 MSectionTitle(title: "Documents", style: .headlineSmall).padding(.top, 26).padding(.bottom, 10)
             }
             if docs.isEmpty {
-                WSEmpty(symbol: "doc.text", title: filter == "all" ? "No documents yet" : "Nothing of this type here",
-                        message: "Create a notebook here, or drag documents and PDFs into this folder.")
+                LibraryEmpty(library: session.library, title: filter == "all" ? "No documents yet" : "Nothing of this type here",
+                             message: "Create a notebook here, or drag documents and PDFs into this folder.", symbol: "doc.text")
                     .padding(.top, 40)
             } else {
                 MacFolderListView(session: session, notebooks: docs, sort: $sort, newestFirst: $newestFirst, menu: notebookMenu)

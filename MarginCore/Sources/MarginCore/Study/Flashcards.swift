@@ -106,6 +106,13 @@ public enum Scheduler {
         return n
     }
 
+    /// All live cards, the ones that went worst first: practice before an exam, when nothing has to be due.
+    public static func practice(_ cards: [CardState]) -> [CardState] {
+        cards.filter { $0.deletedAt == nil }.sorted {
+            ($0.review.ease, $0.review.interval, $0.card.id.uuidString) < ($1.review.ease, $1.review.interval, $1.card.id.uuidString)
+        }
+    }
+
     static func isDue(_ card: CardState, now: Date) -> Bool { card.deletedAt == nil && card.review.due <= now }
 
     /// Live cards due at `now`, most overdue first.
@@ -203,6 +210,35 @@ public enum HighlightCards {
     }
 }
 
+/// Text to choose cards from on a page without highlights.
+public enum PageTextCards {
+    /// One candidate per line: the lines of the text boxes, then the lines of handwriting and PDF text (`words`, in the
+    /// search index's order, a line at a time).
+    public static func candidates(pageID: UUID, elements: [CanvasElement], words: [IndexedWord]) -> [CardCandidate] {
+        var out: [CardCandidate] = []
+        for case .text(let box) in elements {
+            for line in box.text.split(whereSeparator: \.isNewline) {
+                let text = line.trimmingCharacters(in: .whitespaces)
+                if !text.isEmpty { out.append(CardCandidate(text: text, source: CardSource(pageID: pageID, rect: box.frame))) }
+            }
+        }
+        var line: [String] = [], rect = CGRect.null
+        func finish() {
+            if !line.isEmpty { out.append(CardCandidate(text: line.joined(separator: " "), source: CardSource(pageID: pageID, rect: rect))) }
+            line = []
+            rect = .null
+        }
+        for word in words {
+            // The next word is on the same line when its middle is at the height of the one before, and it doesn't go back.
+            if let last = line.isEmpty ? nil : rect, !(word.rect.midY > last.minY && word.rect.midY < last.maxY && word.rect.minX >= last.maxX - word.rect.width) { finish() }
+            line.append(word.text)
+            rect = rect.union(word.rect)
+        }
+        finish()
+        return out
+    }
+}
+
 // MARK: Storage
 
 extension LibraryStore {
@@ -239,12 +275,14 @@ extension LibraryStore {
     }
 
     /// Edits front, back and source.
+    /// A card that was deleted meanwhile (another window or device) comes back as a new one: the words are the user's.
     public func updateCard(_ card: Card, in notebookID: UUID) throws {
-        try updateSidecarItem(card.id, in: notebookID) { (item: inout CardState) in
+        let found: Void? = try updateSidecarItem(card.id, in: notebookID) { (item: inout CardState) in
             item.card.front = card.front
             item.card.back = card.back
             item.card.source = card.source
         }
+        if found == nil { try addCards([Card(front: card.front, back: card.back, source: card.source)], to: notebookID) }
     }
 
     /// Records an answer and returns the new schedule (nil if the card is gone).

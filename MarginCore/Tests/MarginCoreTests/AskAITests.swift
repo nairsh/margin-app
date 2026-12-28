@@ -87,7 +87,8 @@ private let on = AISettings(aiEnabled: true), cloudOK = AISettings(aiEnabled: tr
     let f = try Fixture()
     let local = SpyProvider(), cloud = SpyProvider(cloud: true)
     let answer = try await AskAI.run(.question("photosynthesis?"), scope: f.page, settings: on, index: f.index, provider: local)
-    #expect(answer.citations == [Citation(notebookID: f.nb, pageID: f.p1, rect: CGRect(x: 10, y: 10, width: 310, height: 110))])
+    #expect(answer.citations == [Citation(notebookID: f.nb, pageID: f.p1, rect: CGRect(x: 10, y: 10, width: 310, height: 110),
+                                           excerpt: "Chapter one photosynthesis converts light energy")])
     _ = try await AskAI.run(.summary, scope: f.page, settings: cloudOK, index: f.index, provider: cloud)
     #expect(local.calls.count == 1 && cloud.calls.count == 1)
     #expect(throws: AIError.disabled) { try AskAI.gate(AISettings(), isCloud: false) }
@@ -121,7 +122,8 @@ private let on = AISettings(aiEnabled: true), cloudOK = AISettings(aiEnabled: tr
     let f = try Fixture()
     let page = try AIRetrieval.context(for: f.page, question: nil, index: f.index, budget: 1_000)
     #expect(page.passages == [Passage(number: 1, text: "Chapter one photosynthesis converts light energy",
-                                      citation: Citation(notebookID: f.nb, pageID: f.p1, rect: CGRect(x: 10, y: 10, width: 310, height: 110)))])
+                                      citation: Citation(notebookID: f.nb, pageID: f.p1, rect: CGRect(x: 10, y: 10, width: 310, height: 110),
+                                                         excerpt: "Chapter one photosynthesis converts light energy"))])
     #expect(!page.truncated)
 
     let lasso = AIScope.selection(notebookID: f.nb, pageID: f.p1, rect: CGRect(x: 0, y: 90, width: 400, height: 40))
