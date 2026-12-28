@@ -143,6 +143,7 @@ private struct LiveEditorCount: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { _ in
             Text("\(shared.liveEditorCount) editors").font(.caption).padding(8).accessibilityIdentifier("liveEditorCount")
+                .accessibilityValue(shared.liveEditorHolds)
         }
         .allowsHitTesting(false)
         .onAppear {

@@ -303,6 +303,8 @@ struct AllPagesView: View {
 
     private var notebook: Notebook { editor.document.notebook }
     private var order: [UUID] { notebook.pages.map(\.id) }
+    private var shownPages: [PageInfo] { filter == .bookmarked ? notebook.bookmarkedPages : notebook.pages }
+    private var allSelected: Bool { !shownPages.isEmpty && shownPages.allSatisfy { selected.contains($0.id) } }
     private var selection: [UUID] { PageArrangement.inOrder(selected, order) }
 
     var body: some View {
@@ -318,10 +320,10 @@ struct AllPagesView: View {
         .alert(deleteTitle, isPresented: Binding(get: { confirmingDelete != nil }, set: { if !$0 { confirmingDelete = nil } })) {
             Button("Cancel", role: .cancel) { confirmingDelete = nil }
             Button("Delete", role: .destructive) {
-                if let ids = confirmingDelete { editor.deletePages(ids); selected.subtract(ids) }
+                if let ids = confirmingDelete { editor.deletePages(ids); setSelecting(false) }
                 confirmingDelete = nil
             }.accessibilityIdentifier("confirmDeletePages")
-        } message: { Text("You can undo this, or restore them later from Deleted Pages.") }
+        } message: { Text("You can undo this, or restore \((confirmingDelete?.count ?? 1) == 1 ? "it" : "them") later from Deleted Pages.") }
         .sheet(item: $templateFor) { set in
             ChangeTemplateView(editor: editor, pageIDs: set.ids).windowSheet()
         }
@@ -341,7 +343,7 @@ struct AllPagesView: View {
     private func sendPages(_ ids: [UUID], moving: Bool) { if editor.commitText() { sending = PageSet(ids: ids, moving: moving) } }
 
     private var deleteTitle: String {
-        let n = confirmingDelete?.count ?? 0
+        let n = confirmingDelete?.count ?? 1
         return n == 1 ? "Delete this page?" : "Delete \(n) pages?"
     }
 
@@ -353,13 +355,18 @@ struct AllPagesView: View {
                 MSegmented(items: [.init(id: Filter.all, title: "All pages", identifier: "allPagesFilterAll"),
                                    .init(id: Filter.bookmarked, title: "Bookmarked", identifier: "allPagesFilterBookmarked")],
                            selection: $filter)
+                if selecting {
+                    Button(allSelected ? "Deselect All" : "Select All") { selected = allSelected ? [] : Set(shownPages.map(\.id)) }
+                        .blueTextButton(.bodyMedium).padding(.leading, 12).disabled(shownPages.isEmpty)
+                        .accessibilityIdentifier("allPagesSelectAll")
+                }
                 Spacer()
                 HStack(spacing: 16) {
                     if selecting {
                         Text(selected.count == 1 ? "1 selected" : "\(selected.count) selected").mText(.callout)
                             .foregroundStyle(DS.token.textSecondary).monospacedDigit()
                             .accessibilityIdentifier("allPagesSelectionCount")
-                        Button("Done") { setSelecting(false) }
+                        Button("Cancel") { setSelecting(false) }
                             #if os(iOS)
                             .blueTextButton(.bodyMedium).padding(.horizontal, 16)
                             #else
@@ -391,7 +398,7 @@ struct AllPagesView: View {
 
     private var grid: some View {
         let numbers = Dictionary(uniqueKeysWithValues: order.enumerated().map { ($1, $0) })
-        let shown = filter == .bookmarked ? notebook.bookmarkedPages : notebook.pages
+        let shown = shownPages
         return ScrollView {
             if shown.isEmpty {
                 Text("No bookmarked pages. Bookmark a page from its menu or the action bar.").mText(.callout)

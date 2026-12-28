@@ -57,7 +57,7 @@ private struct LetsTouchesThrough: Transition {
     func body(content: Content, phase: TransitionPhase) -> some View { content.allowsHitTesting(phase != .didDisappear) }
 }
 
-/// `DS.motion.slide(.leading)` for the page sidebar. SwiftUI shows it in place at once when its button opens it, whatever
+/// `DS.motion.slide(.trailing)` for the page sidebar. SwiftUI shows it in place at once when its button opens it, whatever
 /// animation the change or the transition has (THE-148), so the way in starts when the view appears.
 struct SlidesIn: ViewModifier {
     let width: CGFloat
@@ -66,8 +66,8 @@ struct SlidesIn: ViewModifier {
     @State private var shown = false
     func body(content: Content) -> some View {
         let inPlace = shown || atOnce
-        content.offset(x: inPlace || DS.motion.panel == nil ? 0 : -width).opacity(inPlace ? 1 : 0)
+        content.offset(x: inPlace || DS.motion.panel == nil ? 0 : width).opacity(inPlace ? 1 : 0)
             .onAppear { withAnimation(DS.motion.panel ?? .easeInOut(duration: 0.15)) { shown = true } }
-            .transition(.asymmetric(insertion: .identity, removal: DS.motion.slide(.leading)))
+            .transition(.asymmetric(insertion: .identity, removal: DS.motion.slide(.trailing)))
     }
 }

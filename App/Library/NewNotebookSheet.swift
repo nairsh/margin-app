@@ -9,8 +9,20 @@ struct NewNotebookSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var title = "Untitled Notebook"
     @State private var cover = ColorRGBA.covers[0]
-    @State private var paper = PaperStyle.blank
-    @State private var size = PageSize.a4
+    @State private var paper: PaperStyle
+    @State private var size: PageSize
+    private let startSize: PageSize
+    private let memory = NewDocumentMemory(defaults: Prefs.store)
+
+    /// Starts from the paper and size of the last notebook, which New Notebook takes without asking.
+    init(session: AppSession, folderID: UUID?) {
+        self.session = session
+        self.folderID = folderID
+        let last = memory.load()
+        startSize = last.paperSize == .letter ? .letter : .a4
+        _paper = State(initialValue: last.paper)
+        _size = State(initialValue: startSize)
+    }
 
     var body: some View {
         NavigationStack {
@@ -34,6 +46,11 @@ struct NewNotebookSheet: View {
                     Button("Create") {
                         session.perform {
                             let summary = try session.library.createNotebook(title: title.trimmingCharacters(in: .whitespacesAndNewlines), paper: paper, pageSize: size, coverColor: cover, folderID: folderID)
+                            // This form knows two sizes, both upright: another size or landscape is only replaced by a choice here.
+                            var last = memory.load()
+                            last.paper = paper
+                            if size != startSize { last.paperSize = size == .letter ? .letter : .a4; last.orientation = .portrait }
+                            memory.save(last)
                             session.createdNotebookID = summary.id
                             dismiss()
                         }

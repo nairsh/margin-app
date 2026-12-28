@@ -6,8 +6,76 @@ import UniformTypeIdentifiers
 /// another app's text field doesn't get an id.
 struct NotebookDrag: Codable, Transferable {
     let id: UUID
+    static let type = UTType(exportedAs: "com.nairsh.margin.notebook-drag")
     static var transferRepresentation: some TransferRepresentation {
-        CodableRepresentation(contentType: UTType(exportedAs: "com.nairsh.margin.notebook-drag"))
+        CodableRepresentation(contentType: type)
+    }
+}
+
+extension View {
+    /// Notebooks dropped on a folder move there, out of the folder the window shows, like "Move…", with Undo. "Also Show
+    /// In…" is the way to have one in both. The folder under the finger gets a blue edge.
+    func folderDrop(_ folder: Folder, session: AppSession) -> some View {
+        modifier(FolderDrop(folderID: folder.id, session: session))
+    }
+}
+
+private struct FolderDrop: ViewModifier, DropDelegate {
+    let folderID: UUID
+    let session: AppSession
+    @State private var targeted = false
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if targeted {
+                    RoundedRectangle(cornerRadius: DS.radius.button).strokeBorder(DS.token.accentBlue, lineWidth: 2)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+            .onDrop(of: [NotebookDrag.type], delegate: self)
+    }
+
+    func dropEntered(info: DropInfo) { targeted = true }
+    func dropExited(info: DropInfo) { targeted = false }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        #if os(iOS)
+        DropProposal(operation: .move)   // no green "+": it doesn't stay where it was
+        #else
+        nil
+        #endif
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        targeted = false
+        let items = info.itemProviders(for: [NotebookDrag.type])
+        guard !items.isEmpty else { return false }
+        // Several dragged together are one move, with one Undo.
+        let dropped = Dropped(waiting: items.count)
+        let source = session.location?.folderID
+        for item in items {
+            _ = item.loadTransferable(type: NotebookDrag.self) { [session, folderID] result in
+                let id = (try? result.get())?.id
+                Task { @MainActor in
+                    guard let ids = dropped.add(id) else { return }
+                    session.perform { try session.moveDocuments(ids, toFolder: folderID, from: source) }
+                }
+            }
+        }
+        return true
+    }
+
+    @MainActor private final class Dropped {
+        private var waiting: Int
+        private var ids: Set<UUID> = []
+        init(waiting: Int) { self.waiting = waiting }
+        /// All of them, once the last one is in.
+        func add(_ id: UUID?) -> Set<UUID>? {
+            if let id { ids.insert(id) }
+            waiting -= 1
+            return waiting == 0 && !ids.isEmpty ? ids : nil
+        }
     }
 }
 
@@ -36,7 +104,6 @@ struct FolderTile: View {
     let folder: Folder
     let session: AppSession
     let listMode: Bool
-    @State private var targeted = false
     @Environment(\.dynamicTypeSize) private var typeSize
     private var large: Bool { typeSize.isAccessibilitySize }
 
@@ -54,9 +121,7 @@ struct FolderTile: View {
                 Spacer(minLength: 0)
             }
         }
-        .padding(targeted ? 4 : 0)
-        .background(targeted ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 12))
-        .folderDrop(folder, session: session) { targeted = $0 }
+        .folderDrop(folder, session: session)
     }
 
     private var icon: some View {

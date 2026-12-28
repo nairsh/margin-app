@@ -53,6 +53,45 @@ final class PageDirectionUITests: XCTestCase {
         window.point(0.85, 0.5).press(forDuration: 0.05, thenDragTo: window.point(0.1, 0.5), withVelocity: .default, thenHoldForDuration: 1.5)
         XCTAssertTrue(wait("label ENDSWITH ' of 2'", label(app)), label(app).label)
         shot("left to right, page added", app)
+        // Undo takes the page away again, and page 1 is back in the middle.
+        app.buttons["undoButton"].tap()
+        XCTAssertTrue(wait("label == 'Page 1 of 1'", label(app)), label(app).label)
+        XCTAssertTrue(waitFor { self.isCentred(app) }, "page 1 in view")
+    }
+
+    func testUndoAfterPullingInAPageShowsThePageBefore() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = launchApp(Seed.demoNoPages + ["-MarginForcePencilOnly", "YES"])
+        let window = app.windows.firstMatch
+        window.point(0.5, 0.85).press(forDuration: 0.05, thenDragTo: window.point(0.5, 0.1), withVelocity: .default, thenHoldForDuration: 1.5)
+        XCTAssertTrue(wait("label == 'Page 2 of 2'", label(app)), label(app).label)
+        waitStill(app.pageCanvas)
+        app.buttons["undoButton"].tap()
+        XCTAssertTrue(wait("label == 'Page 1 of 1'", label(app)), label(app).label)
+        XCTAssertTrue(waitFor { app.pageCanvas.frame.intersection(window.frame).height > window.frame.height * 0.7 }, "\(app.pageCanvas.frame)")
+        shot("page undone", app)
+    }
+
+    /// While a finger draws, it can't turn pages: the arrows do, and a message says that two fingers do too.
+    func testArrowsTurnPagesWhileAFingerDraws() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = launchApp(Seed.tabs + ["-MarginShowPages", "NO", "-MarginUITestAnimations", "YES"])
+        XCTAssertFalse(app.buttons["nextPageButton"].exists)
+        app.buttons["editorMoreButton"].firstMatch.tap()
+        let sideways = app.buttons["pageDirection_horizontal"]
+        revealDocumentItem(sideways, app)
+        sideways.tap()
+        XCTAssertTrue(app.element("editorNotice").appears(timeout: 5) || app.staticTexts["Swipe with two fingers to turn pages while Draw with Finger is on."].exists)
+        XCTAssertFalse(app.buttons["previousPageButton"].isEnabled)
+        shot("left to right with arrows", app)
+        app.buttons["nextPageButton"].tap()
+        XCTAssertTrue(wait("label == 'Page 2 of 3'", label(app)), label(app).label)
+        XCTAssertTrue(waitFor { self.isCentred(app) })
+        app.buttons["nextPageButton"].tap()
+        XCTAssertTrue(wait("label == 'Page 3 of 3'", label(app)), label(app).label)
+        XCTAssertFalse(app.buttons["nextPageButton"].isEnabled)
+        XCTAssertFalse(app.pageCanvas(where: "value BEGINSWITH '1 elements'").exists, "nothing was drawn")
+        XCTAssertTrue(app.pageCanvas(where: "value BEGINSWITH '0 elements'").exists)
     }
 
     /// Whether some page stands in the middle of the editor.
