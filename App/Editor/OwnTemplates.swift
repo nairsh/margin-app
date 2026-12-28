@@ -76,8 +76,8 @@ struct OwnTemplatesRow: View {
         .accessibilityAddTraits(chosen ? .isSelected : [])
         .accessibilityIdentifier("ownTemplate_\(template.name)")
         .contextMenu {
-            Button("Rename", systemImage: "pencil") { name = template.name; renaming = template }
-            Button("Delete…", systemImage: "trash", role: .destructive) { deleting = template }
+            Button("Rename", systemImage: "pencil") { name = template.name; renaming = template }.contextMenuIcon()
+            Button("Delete…", systemImage: "trash", role: .destructive) { deleting = template }.contextMenuIcon(destructive: true)
         }
     }
 

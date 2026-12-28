@@ -1,9 +1,7 @@
 import XCTest
 
-/// Phase 5 (P8a): the N10 "…" document menu and the N9 Customize toolbar sheet (Figma).
-/// Regular-width iPad: the "…" button opens the N10 popover (header, command groups, Pages and Zoom segments), the
-/// Zoom segment changes the editor zoom, and "Customize Toolbar…" opens the N9 sheet where tools can be hidden, added,
-/// reordered (VoiceOver Move Down) and reset; the toolbar follows the saved layout.
+/// The "…" menu (short: three actions and five groups that open in the same card), the Share menu, and the
+/// Customize Toolbar sheet, where tools can be hidden, added, reordered (VoiceOver Move Down) and reset.
 @MainActor
 final class DocumentMenuUITests: XCTestCase {
     private func launch(extra: [String] = []) -> XCUIApplication {
@@ -11,7 +9,7 @@ final class DocumentMenuUITests: XCTestCase {
         return launchApp(Seed.demoNoPages + extra)
     }
 
-    func testDocumentMoreMenuHeaderGroupsAndZoomSegment() {
+    func testMoreMenuIsShortAndItsGroupsHoldTheRest() {
         useLandscape()
         let app = launch()
         let more = app.buttons["editorMoreButton"]
@@ -19,13 +17,13 @@ final class DocumentMenuUITests: XCTestCase {
         XCTAssertGreaterThanOrEqual(more.frame.height, 44, "44 pt hit target")
         more.tap()
         let menu = app.element("documentMoreMenu")
-        XCTAssertTrue(menu.appears(timeout: 5), "N10 popover")
-        // Figma N10: 300 pt wide, a real popover (not collapsed to its arrow) placed under the toolbar.
+        XCTAssertTrue(menu.appears(timeout: 5))
+        // 300 pt wide, a real popover (not collapsed to its arrow) placed under the toolbar.
         XCTAssertEqual(menu.frame.width, 300, accuracy: 1)
-        XCTAssertGreaterThan(menu.frame.height, 400, "menu height \(menu.frame.height)")
         XCTAssertGreaterThanOrEqual(menu.frame.minY, 73 - 1, "below the toolbar")
-        XCTAssertTrue(app.popovers.firstMatch.frame.height > 400, "popover frame \(app.popovers.firstMatch.frame)")
-        shot("w3-l2-n10-document-menu", app)
+        XCTAssertGreaterThan(app.popovers.firstMatch.frame.height, 300, "popover frame \(app.popovers.firstMatch.frame)")
+        waitStill(menu)
+        shot("more menu")
         // Header: title and pages · edited are one VoiceOver element.
         let header = app.element("documentMoreHeader")
         XCTAssertTrue(header.appears(timeout: 3))
@@ -33,50 +31,49 @@ final class DocumentMenuUITests: XCTestCase {
         XCTAssertTrue(header.label.contains("page"), "header: \(header.label)")
         XCTAssertTrue(header.label.contains("Edited"), "header: \(header.label)")
         XCTAssertFalse(header.label.localizedCaseInsensitiveContains("sync"), "header: \(header.label)")
-        XCTAssertEqual(app.buttons["notebookFoldersButton"].label, "Move…")
-        let template = app.buttons["command.document.pageTemplate"]
-        XCTAssertEqual(template.label, "Page Template…")
-        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label BEGINSWITH[c] 'Page template'")).count, 1)
-        let bookmarks = app.buttons["bookmarksButton"]
-        XCTAssertEqual(bookmarks.label, "Bookmarks")
-        XCTAssertNotEqual(bookmarks.value as? String, "0", "no count when there is nothing to count")
-        let share = app.buttons["command.document.share"]
-        XCTAssertEqual(share.label, "Share…")
-        let orderedRows: [XCUIElement] = [
-            app.buttons["command.document.rename"], app.buttons["notebookFoldersButton"],
-            app.buttons["notebookAlsoShowButton"],
-            app.buttons["command.document.duplicate"], app.buttons["command.document.favorite"],
-            app.popovers.staticTexts["Zoom"].firstMatch,
-            template, bookmarks, app.buttons["exportMenuButton"], share,
-            app.buttons["command.document.print"], app.buttons["command.document.info"],
-            app.buttons["command.document.moveToRecentlyDeleted"], app.buttons["customizeToolbarMenuItem"],
-            app.buttons["sharePageAsImageButton"]
-        ]
-        for (previous, next) in zip(orderedRows, orderedRows.dropFirst()) {
-            XCTAssertTrue(previous.exists && next.exists)
-            XCTAssertLessThan(previous.frame.minY, next.frame.minY, "\(previous.label) before \(next.label)")
+        // Everything is on screen without scrolling.
+        let groups = ["moreInsertGroup", "morePageGroup", "moreNotebookGroup", "moreStudyGroup", "moreViewGroup"]
+        for id in ["notebookSearchButton", "bookmarkPageButton", "presentButton"] + groups {
+            XCTAssertTrue(app.popovers.buttons[id].firstMatch.isHittable, id)
         }
-        // No placeholder Pages (Paged / Continuous) row.
-        XCTAssertFalse(app.buttons["Continuous"].exists)
-        // Zoom: Fit width / Fit page.
-        XCTAssertTrue(app.buttons["Fit width"].firstMatch.exists)
-        XCTAssertTrue(app.buttons["Fit page"].firstMatch.isEnabled)
-        // Existing page actions stay in the menu (the old system menu's items).
-        XCTAssertTrue(app.buttons["bookmarkPageButton"].exists)
-        XCTAssertTrue(app.buttons["zoomMenu"].exists)
+        // Each group opens in the card, and Back returns.
+        let first: KeyValuePairs = ["moreInsertGroup": ["addPageButton", "insertPDFButton"],
+                                    "morePageGroup": ["command.document.pageTemplate", "rotateClockwiseButton", "Delete Page"],
+                                    "moreNotebookGroup": ["command.document.rename", "notebookFoldersButton", "bookmarksButton", "command.document.info"],
+                                    "moreStudyGroup": ["flashcardsButton", "recordingsMenuButton"],
+                                    "moreViewGroup": ["zoomMenu", "customizeToolbarMenuItem"]]
+        let back = app.buttons["menuBack"]
+        for (group, items) in first {
+            app.buttons[group].tap()
+            XCTAssertTrue(back.appears(timeout: 5), group)
+            for id in items { XCTAssertTrue(app.popovers.buttons[id].firstMatch.exists, "\(id) in \(group)") }
+            waitStill(menu)
+            shot("more menu \(group)")
+            back.tap()
+            XCTAssertTrue(back.waitForNonExistence(timeout: 5))
+        }
+        // Sharing is in the Share menu only.
+        XCTAssertFalse(app.buttons["exportMenuButton"].exists)
 
         // Zoom: Fit page changes the editor zoom (the pill shows the percentage), Fit width returns to 100 %.
-        // The pill's "· 100 %" button appears while zoomed; it reads "Fit page" because it fits again.
+        // The pill's "· 100 %" button appears while zoomed; it reads "Fit Width" because it fits again.
+        app.buttons["moreViewGroup"].tap()
         let zoomValue = app.buttons["fitWidthButton"]
-        app.popovers.buttons["Fit page"].firstMatch.tap()
+        app.popovers.buttons["Fit Page"].firstMatch.waitAndTap()
         XCTAssertTrue(wait("exists == false", menu), "the menu closes after a zoom choice")
         XCTAssertTrue(waitFor { zoomValue.exists && zoomValue.value as? String != "100%" }, "fit page changes zoom: \(String(describing: zoomValue.value))")
-        shot("5 N10 fit page zoom", app)
-        app.buttons["editorMoreButton"].tap()
-        XCTAssertTrue(menu.appears(timeout: 5))
-        app.popovers.buttons["Fit width"].firstMatch.tap()
+        shot("fit page zoom")
+        openMoreMenu(at: "zoomMenu", app)
+        app.popovers.buttons["Fit Width"].firstMatch.waitAndTap()
         XCTAssertTrue(wait("exists == false", menu))
-        XCTAssertTrue(waitFor { zoomValue.value as? String == "100%" || !zoomValue.exists }, "fit width returns to 100 %")
+        XCTAssertTrue(waitFor { !zoomValue.exists }, "fit width returns to 100 %")
+        // The steps keep the menu open and the percentage follows.
+        openMoreMenu(at: "zoomMenu", app)
+        let level = app.buttons["zoomMenu"]
+        XCTAssertTrue(level.appears(timeout: 5))
+        let before = level.value as? String
+        app.buttons["zoomInMenuButton"].tap()
+        XCTAssertTrue(waitFor { level.exists && level.value as? String != before }, "still \(before ?? "")")
     }
 
     /// THE-146: the title menu is the app's own menu, as the "…" one: a submenu opens in the same card, and a tap outside
@@ -87,21 +84,14 @@ final class DocumentMenuUITests: XCTestCase {
         let menu = app.element("menuPanel")
         XCTAssertTrue(menu.appears(timeout: 5), "the shared menu, not a system one")
         XCTAssertTrue(app.windows.firstMatch.frame.contains(menu.frame), "on screen: \(menu.frame)")
-        shot("title menu", app)
+        shot("title menu")
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
         XCTAssertTrue(menu.waitForNonExistence(timeout: 5), "a tap outside closes it")
 
-        tapMoreItem("insertMenu", app)
-        let back = app.buttons["menuBack"], pdf = app.buttons["insertPDFButton"]
-        XCTAssertTrue(pdf.appears(timeout: 5) && back.exists, "the submenu's rows")
-        shot("submenu", app)
-        back.tap()
-        XCTAssertTrue(pdf.waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["bookmarksButton"].appears(timeout: 5), "back at the menu's own rows")
-        // Closing it first, or the file picker can't open.
-        let insert = app.buttons["insertMenu"]
-        revealDocumentItem(insert, app)
-        insert.tap()
+        openMoreMenu(at: "insertPDFButton", app)
+        let pdf = app.buttons["insertPDFButton"]
+        shot("submenu")
+        // The menu closes first, or the file picker can't open.
         pdf.waitAndTap()
         XCTAssertTrue(app.element("documentMoreMenu").waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.button(where: "label == 'Cancel' OR label == 'Close'").appears(timeout: 15), "the file picker")
@@ -159,11 +149,8 @@ final class DocumentMenuUITests: XCTestCase {
         for id in ["toolPen", "toolHighlighter", "toolEraser", "toolLasso", "toolShapes", "toolText", "insertImageButton"] {
             XCTAssertTrue(app.buttons[id].exists, "\(id) in the default toolbar")
         }
-        // Open Customize Toolbar… from the N10 menu.
-        app.buttons["editorMoreButton"].tap()
-        let customize = app.buttons["customizeToolbarMenuItem"]
-        revealDocumentItem(customize, app)
-        customize.tap()
+        // Open Customize Toolbar… from the "…" menu.
+        tapMoreItem("customizeToolbarMenuItem", app)
         let sheet = app.element("customizeToolbarSheet")
         XCTAssertTrue(sheet.appears(timeout: 5), "N9 sheet")
         XCTAssertTrue(app.buttons["customizeToolbarReset"].exists)
@@ -185,6 +172,8 @@ final class DocumentMenuUITests: XCTestCase {
         let highlighter = app.element("toolbarTile_highlighter"), eraserTile = app.element("toolbarTile_eraser")
         // A slow drag with a hold, so the sheet's scroll view doesn't take the gesture and the drop registers.
         highlighter.press(forDuration: 1.0, thenDragTo: eraserTile, withVelocity: .slow, thenHoldForDuration: 0.6)
+        // The drop lands a moment after the finger lifts; Done before that would close the sheet without it.
+        XCTAssertTrue(waitFor { eraserTile.frame.minX < highlighter.frame.minX }, "the Highlighter tile moved after the Eraser")
         shot("5 N9 after edits", app)
         // Done: the toolbar follows the layout.
         app.buttons["customizeToolbarDone"].tap()
@@ -195,9 +184,7 @@ final class DocumentMenuUITests: XCTestCase {
         XCTAssertLessThan(eraserX, highlighterX, "Highlighter moved after Eraser: eraser \(eraserX), highlighter \(highlighterX)")
         shot("5 toolbar after customize", app)
         // Reset restores the default layout.
-        app.buttons["editorMoreButton"].tap()
-        revealDocumentItem(customize, app)
-        customize.tap()
+        tapMoreItem("customizeToolbarMenuItem", app)
         XCTAssertTrue(sheet.appears(timeout: 5))
         app.buttons["customizeToolbarReset"].tap()
         XCTAssertTrue(wait("exists == true", app.buttons["toolbarTile_remove_text"]))
@@ -232,8 +219,7 @@ final class DocumentMenuUITests: XCTestCase {
     func testLandscapeCustomizeSheetWidthAndPresetSwitch() {
         let app = launch()
         XCTAssertTrue(waitFor { app.windows.firstMatch.frame.width >= 1150 })
-        app.buttons["editorMoreButton"].tap()
-        app.buttons["customizeToolbarMenuItem"].waitAndTap()
+        tapMoreItem("customizeToolbarMenuItem", app)
         let sheet = app.element("customizeToolbarSheet")
         XCTAssertTrue(sheet.appears(timeout: 5))
         // The id sits on MSheet's content, inside its 24 pt side padding: 720 pt sheet = 672 pt content.
@@ -259,8 +245,10 @@ final class DocumentMenuUITests: XCTestCase {
         XCTAssertTrue(waitFor { app.windows.firstMatch.frame.width >= 1150 })
         let tabs = app.element("documentTabs")
         XCTAssertTrue(tabs.appears(timeout: 5))
-        // Figma R1: a 40 pt row. Its accessibility frame is the union of the 36 pt tabs inside, so allow 36–40.
-        XCTAssertTrue((35...41).contains(tabs.frame.height), "tab row \(tabs.frame.height)")
+        // 44 pt for a finger. Measured at a tab: at the top of the window the row's own frame reaches under the status bar.
+        let tab = app.documentTab("Welcome to Margin")
+        XCTAssertEqual(tab.frame.height, 44, accuracy: 1)
+        XCTAssertEqual(tab.frame.maxY, tabs.frame.maxY, accuracy: 1, "the row has the height of its tabs")
         XCTAssertTrue(app.buttons["toolbarFocusModeButton"].isHittable)
         shot("w3-l1-R1-after")
     }
@@ -322,6 +310,7 @@ final class EditorWidthUITests: XCTestCase {
             XCTAssertTrue(pages.appears(timeout: 5))
             shot("p7c-\(state)-overflow")
             if state == "660" {
+                app.buttons["moreViewGroup"].tap()
                 app.buttons["customizeToolbarMenuItem"].waitAndTap()
                 let sheet = app.element("customizeToolbarSheet")
                 XCTAssertTrue(sheet.appears(timeout: 5))

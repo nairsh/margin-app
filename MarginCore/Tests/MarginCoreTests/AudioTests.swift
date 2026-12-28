@@ -151,6 +151,8 @@ private func page(_ strokes: [Stroke]) -> PageContent { PageContent(pageID: UUID
     #expect(visits == [PageVisit(pageID: p1.pageID, start: 2), PageVisit(pageID: p2.pageID, start: 10),
                        PageVisit(pageID: p1.pageID, start: 20)])
     #expect(AudioSync.pageVisits(in: [p2, p1], recording: lecture) == visits, "input order doesn't matter")
+    #expect(AudioSync.isWritten(p1, during: lecture))
+    #expect(!AudioSync.isWritten(PageContent(pageID: UUID()), during: lecture))
     let expected: [(TimeInterval, UUID?)] = [(0, nil), (1.99, nil), (2, p1.pageID), (9.9, p1.pageID), (10, p2.pageID),
                                              (15, p2.pageID), (19.99, p2.pageID), (20, p1.pageID), (60, p1.pageID), (500, p1.pageID)]
     for (time, pageID) in expected {

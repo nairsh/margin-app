@@ -21,28 +21,39 @@ enum RichTextBridge {
     static let highlights: [ColorRGBA] = [.highlighterYellow, ColorRGBA(r: 124, g: 227, b: 139, a: 110), ColorRGBA(r: 124, g: 200, b: 255, a: 110),
                                           ColorRGBA(r: 255, g: 158, b: 207, a: 110), ColorRGBA(r: 255, g: 176, b: 102, a: 110)]
     static let bullet = "• "
+    /// The box's own colour where black is shown light on dark paper: 0xRRGGBB.
+    private static let chosenInk = NSAttributedString.Key("MarginChosenInk")
 
-    static func attributes(_ r: TextRun, box: TextElement) -> [NSAttributedString.Key: Any] {
+    /// The colour to save. Text pasted from a dark page may have lost its own: that was black.
+    private static func color(_ a: [NSAttributedString.Key: Any]) -> ColorRGBA? {
+        guard let shown = (a[.foregroundColor] as? PlatformColor).flatMap({ ColorRGBA(cg: $0.cgColor) }) else { return nil }
+        guard ColorRGBA(r: shown.r, g: shown.g, b: shown.b) == .lightInk else { return shown }
+        return ColorRGBA(hex: (a[chosenInk] as? NSNumber)?.uint32Value ?? 0, alpha: shown.a)
+    }
+
+    static func attributes(_ r: TextRun, box: TextElement, light: Bool) -> [NSAttributedString.Key: Any] {
         // CTFont is toll-free bridged to NSFont/UIFont.
         let font = unsafeBitCast(PageRenderer.textFont(CGFloat(r.fontSize ?? box.fontSize), family: r.font, bold: r.bold, italic: r.italic), to: PlatformFont.self)
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = switch r.align ?? .left { case .left: .left; case .center: .center; case .right: .right; case .justified: .justified }
-        var a: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: PlatformColor(cgColor: (r.color ?? box.color).cgColor), .paragraphStyle: paragraph]
+        let color = r.color ?? box.color, shown = light ? color.onDarkPaper : color
+        var a: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: PlatformColor(cgColor: shown.cgColor), .paragraphStyle: paragraph]
+        if shown != color { a[chosenInk] = NSNumber(value: UInt32(color.r) << 16 | UInt32(color.g) << 8 | UInt32(color.b)) }
         if r.underline { a[.underlineStyle] = NSUnderlineStyle.single.rawValue }
         if r.strikethrough { a[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
         if let h = r.highlight { a[.backgroundColor] = PlatformColor(cgColor: h.cgColor) }
         return a
     }
 
-    static func attributed(_ t: TextElement) -> NSAttributedString {
-        let s = NSMutableAttributedString(string: t.text, attributes: attributes(TextRun(start: 0, length: 0), box: t))
-        for r in t.runs { s.setAttributes(attributes(r, box: t), range: NSRange(location: r.start, length: r.length)) }
+    static func attributed(_ t: TextElement, light: Bool) -> NSAttributedString {
+        let s = NSMutableAttributedString(string: t.text, attributes: attributes(TextRun(start: 0, length: 0), box: t, light: light))
+        for r in t.runs { s.setAttributes(attributes(r, box: t, light: light), range: NSRange(location: r.start, length: r.length)) }
         return s
     }
 
     /// Typing at the end carries on the last character's style, as in Word.
-    static func endAttributes(_ s: NSAttributedString, box: TextElement) -> [NSAttributedString.Key: Any] {
-        s.length > 0 ? s.attributes(at: s.length - 1, effectiveRange: nil) : attributes(TextRun(start: 0, length: 0), box: box)
+    static func endAttributes(_ s: NSAttributedString, box: TextElement, light: Bool) -> [NSAttributedString.Key: Any] {
+        s.length > 0 ? s.attributes(at: s.length - 1, effectiveRange: nil) : attributes(TextRun(start: 0, length: 0), box: box, light: light)
     }
 
     /// The style of one attribute run; fields equal to the box's defaults stay unset.
@@ -59,7 +70,7 @@ enum RichTextBridge {
             let size = Double(font.pointSize)
             r.fontSize = abs(size - box.fontSize) < 0.01 ? nil : size
         }
-        if let c = (a[.foregroundColor] as? PlatformColor).flatMap({ ColorRGBA(cg: $0.cgColor) }), c != box.color { r.color = c }
+        if let c = color(a), c != box.color { r.color = c }
         if let c = (a[.backgroundColor] as? PlatformColor).flatMap({ ColorRGBA(cg: $0.cgColor) }), c.a > 0 { r.highlight = c }
         r.underline = (a[.underlineStyle] as? Int ?? 0) != 0
         r.strikethrough = (a[.strikethroughStyle] as? Int ?? 0) != 0
@@ -122,6 +133,19 @@ extension ColorRGBA {
     @ObservationIgnored var draft: () -> TextElement? = { nil }
     @ObservationIgnored var write: (String, [TextRun]) -> Void = { _, _ in }
     @ObservationIgnored var done: () -> Void = {}
+    /// How a new, empty box starts to write.
+    @ObservationIgnored var start: () -> TextRun? = { nil }
+    /// The paragraph at the cursor has a bullet.
+    private(set) var bulletsOn = false
+
+    /// What is typed next in a box that has just opened.
+    func startAttributes(_ text: NSAttributedString, box: TextElement) -> [NSAttributedString.Key: Any] {
+        guard text.length == 0, let style = start() else { return RichTextBridge.endAttributes(text, box: box, light: light) }
+        return RichTextBridge.attributes(style, box: box, light: light)
+    }
+    /// Whether black text shows light where the open box lies. Asked once, when the view takes the box.
+    @ObservationIgnored var showsLight: () -> Bool = { false }
+    @ObservationIgnored fileprivate(set) var light = false
 
     private var storage: NSTextStorage? { view?.textStorage }
     private var selection: NSRange {
@@ -150,6 +174,8 @@ extension ColorRGBA {
             attrs = storage?.attributes(at: range.location, effectiveRange: nil) ?? [:]
         }
         current = RichTextBridge.style(attrs, box: box)
+        let bullets = hasBullet
+        if bullets != bulletsOn { bulletsOn = bullets }
     }
 
     /// Changes the selection's style, or the typing style when nothing is selected. False when no box is open.
@@ -159,13 +185,13 @@ extension ColorRGBA {
         if range.length == 0 {
             var style = RichTextBridge.style(view.typingAttributes, box: box)
             change(&style)
-            view.typingAttributes = RichTextBridge.attributes(style, box: box)
+            view.typingAttributes = RichTextBridge.attributes(style, box: box, light: light)
         } else {
             edit(range) {
                 storage.enumerateAttributes(in: range) { a, sub, _ in
                     var style = RichTextBridge.style(a, box: box)
                     change(&style)
-                    storage.setAttributes(RichTextBridge.attributes(style, box: box), range: sub)
+                    storage.setAttributes(RichTextBridge.attributes(style, box: box, light: light), range: sub)
                 }
             }
         }
@@ -192,13 +218,13 @@ extension ColorRGBA {
                 storage.enumerateAttributes(in: range) { a, sub, _ in
                     var style = RichTextBridge.style(a, box: box)
                     style.align = align == .left ? nil : align
-                    storage.setAttributes(RichTextBridge.attributes(style, box: box), range: sub)
+                    storage.setAttributes(RichTextBridge.attributes(style, box: box, light: light), range: sub)
                 }
             }
         }
         var typing = RichTextBridge.style(view.typingAttributes, box: box)
         typing.align = align == .left ? nil : align
-        view.typingAttributes = RichTextBridge.attributes(typing, box: box)
+        view.typingAttributes = RichTextBridge.attributes(typing, box: box, light: light)
         sync()
     }
 
@@ -224,7 +250,7 @@ extension ColorRGBA {
         sync()
     }
 
-    var bulletsOn: Bool {
+    private var hasBullet: Bool {
         guard let storage else { return false }
         let ns = storage.string as NSString
         return ns.substring(from: ns.paragraphRange(for: selection).location).hasPrefix(RichTextBridge.bullet)
@@ -317,10 +343,12 @@ struct RichTextView: NSViewRepresentable {
     private func load(_ text: NSTextView, context: Context) {
         context.coordinator.loaded = draft.id
         context.coordinator.controller.view = text
-        let string = RichTextBridge.attributed(draft)
+        let controller = context.coordinator.controller, light = controller.showsLight()
+        controller.light = light
+        let string = RichTextBridge.attributed(draft, light: light)
         text.textStorage?.setAttributedString(string)
         text.setSelectedRange(NSRange(location: string.length, length: 0))
-        text.typingAttributes = RichTextBridge.endAttributes(string, box: draft)
+        text.typingAttributes = controller.startAttributes(string, box: draft)
         context.coordinator.controller.refreshCurrent()
     }
 
@@ -381,6 +409,7 @@ struct RichTextView: UIViewRepresentable {
         text.delegate = context.coordinator
         text.textStorage.delegate = context.coordinator
         text.accessibilityIdentifier = "inlineTextEditor"
+        addKeyboardButtons(to: text)
         view.text = text
         view.addSubview(text)
         load(text, context: context)
@@ -388,9 +417,30 @@ struct RichTextView: UIViewRepresentable {
         return view
     }
 
+    /// Bullets and Done on the keyboard's own bar, one tap each. The iPhone's keyboard has no bar, so it gets one.
+    private func addKeyboardButtons(to text: UITextView) {
+        let bullets = UIBarButtonItem(title: "Bulleted List", image: UIImage(systemName: "list.bullet"),
+                                      primaryAction: UIAction { [weak controller] _ in controller?.toggleBullets() })
+        // The action's empty title and image take the place of the item's.
+        bullets.image = UIImage(systemName: "list.bullet")
+        bullets.accessibilityLabel = "Bulleted List"
+        bullets.accessibilityIdentifier = "keyboardBullets"
+        let done = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak controller] _ in controller?.done() })
+        done.accessibilityIdentifier = "keyboardDone"
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            text.inputAssistantItem.trailingBarButtonGroups += [UIBarButtonItemGroup(barButtonItems: [bullets, done], representativeItem: nil)]
+        } else {
+            let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
+            bar.items = [bullets, .flexibleSpace(), done]
+            bar.sizeToFit()
+            text.inputAccessoryView = bar
+        }
+    }
+
     func updateUIView(_ view: Container, context: Context) {
         view.scale = scale
         view.pageWidth = draft.frame.width
+        context.coordinator.container = view
         if context.coordinator.loaded != draft.id { load(view.text, context: context) }
         view.setNeedsLayout()
     }
@@ -402,10 +452,12 @@ struct RichTextView: UIViewRepresentable {
     private func load(_ text: UITextView, context: Context) {
         context.coordinator.loaded = draft.id
         context.coordinator.controller.view = text
-        let string = RichTextBridge.attributed(draft)
+        let controller = context.coordinator.controller, light = controller.showsLight()
+        controller.light = light
+        let string = RichTextBridge.attributed(draft, light: light)
         text.attributedText = string
         text.selectedRange = NSRange(location: string.length, length: 0)
-        text.typingAttributes = RichTextBridge.endAttributes(string, box: draft)
+        text.typingAttributes = controller.startAttributes(string, box: draft)
         context.coordinator.controller.refreshCurrent()
     }
 
@@ -414,13 +466,49 @@ struct RichTextView: UIViewRepresentable {
         var text: UITextView!
         var scale: CGFloat = 1
         var pageWidth: CGFloat = 1
+        /// The cursor moved, or the keyboard did: the next layout brings the line being typed into view. Not every layout,
+        /// or the pages would jump back when someone scrolls away from an open box.
+        private var showsCaret = false
+        private var keyboard: NSObjectProtocol?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if let keyboard { NotificationCenter.default.removeObserver(keyboard) }
+            // Once it has arrived: by then the pages have the room they can scroll in.
+            keyboard = window == nil ? nil : NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidChangeFrameNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.revealCaret() }
+            }
+        }
+        func revealCaret() { showsCaret = true; setNeedsLayout() }
+
+        private func scrollToCaret() {
+            guard showsCaret, text.isFirstResponder, let window, let selection = text.selectedTextRange else { return }
+            showsCaret = false
+            // Only a cursor is followed. With text selected the pages stay: its end can be far from the handle being dragged.
+            guard selection.isEmpty,
+                  let scroll = sequence(first: self as UIView, next: \.superview).lazy.compactMap({ $0 as? UIScrollView }).first, !scroll.isTracking,
+                  let parent = scroll.superview else { return }
+            let caret = text.convert(text.caretRect(for: selection.end), to: window), inset = scroll.adjustedContentInset
+            let pages = parent.convert(scroll.frame, to: window), top = pages.minY + inset.top
+            // No keyboard at the bottom (a hardware one, or it floats): down to the end of the pages.
+            let bottom = TextFocus.shared.keyboard.map { min(pages.maxY, window.convert($0, from: window.screen.coordinateSpace).minY) } ?? pages.maxY
+            guard caret.minY.isFinite, caret.maxY.isFinite, caret.maxY >= caret.minY, bottom > top else { return }
+            let first = -inset.top, last = max(first, scroll.contentSize.height + inset.bottom - scroll.bounds.height)
+            let by = CaretReveal.scroll(caret: caret.minY...caret.maxY, visible: top...bottom, offset: scroll.contentOffset.y, range: first...last)
+            guard abs(by) > 0.5 else { return }
+            scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: scroll.contentOffset.y + by), animated: !UIAccessibility.isReduceMotionEnabled)
+        }
+
         override func layoutSubviews() {
             super.layoutSubviews()
             let s = max(scale, 0.01)
             text.transform = .identity
-            text.frame = CGRect(x: 0, y: 0, width: pageWidth, height: bounds.height / s)
+            // As tall as UIKit's own lines need. They can be a little taller than the page's (`PageRenderer.fittingHeight`, the
+            // box's height), and a text view leaves out a last line that doesn't fit.
+            let needed = text.sizeThatFits(CGSize(width: pageWidth, height: .greatestFiniteMagnitude)).height
+            text.frame = CGRect(x: 0, y: 0, width: pageWidth, height: max(bounds.height / s, needed.rounded(.up)))
             text.transform = CGAffineTransform(scaleX: s, y: s)
-            text.center = CGPoint(x: bounds.midX, y: bounds.midY)
+            text.center = CGPoint(x: text.bounds.width * s / 2, y: text.bounds.height * s / 2)   // the first line stays at the top
             // At most about 100 MB of pixels (4 bytes each), and no side longer than a layer can have. Only a box that fills
             // much of the page reaches this, from about 200 %; it is then a little soft while it is open. In steps of a half,
             // so not every new line draws the whole box again.
@@ -428,6 +516,7 @@ struct RichTextView: UIViewRepresentable {
             let screen = window?.screen.scale ?? 2, most = max(screen, (min(sqrt(25_000_000 / area), 16_000 / side) * 2).rounded(.down) / 2)
             text.layoutIfNeeded()   // makes the views of the lines, which start at the screen's scale
             sharpen(text, min(screen * s, most))
+            scrollToCaret()
         }
         /// Draws at the zoomed size. A transform alone enlarges what was drawn at page size, so the words looked soft while
         /// typing. Runs again after every edit (`draft` changes), because UIKit adds views for new lines.
@@ -440,11 +529,16 @@ struct RichTextView: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate, @preconcurrency NSTextStorageDelegate {
         let controller: RichTextController
         var loaded: UUID?
+        weak var container: Container?
         init(_ controller: RichTextController) { self.controller = controller }
         func textStorage(_ storage: NSTextStorage, didProcessEditing edited: NSTextStorage.EditActions, range: NSRange, changeInLength: Int) {
             DispatchQueue.main.async { [controller] in controller.sync() }
         }
-        func textViewDidChangeSelection(_ view: UITextView) { controller.refreshCurrent() }
+        /// The keyboard may be up already, from another box or field.
+        func textViewDidBeginEditing(_ view: UITextView) { container?.revealCaret() }
+        /// After the new line has its place on the page.
+        func textViewDidChange(_ view: UITextView) { DispatchQueue.main.async { [weak container] in container?.revealCaret() } }
+        func textViewDidChangeSelection(_ view: UITextView) { controller.refreshCurrent(); container?.revealCaret() }
         func textView(_ view: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
             if text.contains("\u{FFFC}") { return false }
             if text == "\n" { return !controller.handleReturn() }

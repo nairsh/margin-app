@@ -47,15 +47,24 @@ import Testing
     #expect(TagEditorLogic.existing(named: "Course", in: tags, excluding: course.id) == nil)
 }
 
-@Test func rowsListEveryLiveTagByNameWithTheDocumentsMarked() {
+@Test func newTagsGetAColourOfTheirOwn() {
+    #expect(TagPalette.next(after: []) == TagPalette.defaultColor)
+    var tags: [MarginCore.Tag] = []
+    for _ in TagPalette.colors { tags.append(MarginCore.Tag(name: "t", color: TagPalette.next(after: tags))) }
+    #expect(Set(tags.map(\.color)).count == TagPalette.colors.count)
+    #expect(TagPalette.next(after: tags) == TagPalette.defaultColor, "all taken")
+    tags[0].deletedAt = .now
+    tags[3].deletedAt = .now
+    #expect(TagPalette.next(after: tags) == TagPalette.defaultColor, "a deleted tag's colour is free")
+}
+
+@Test func rowsListEveryLiveTagByNameWithItsCount() {
     let a = Tag(name: "Exam"), b = Tag(name: "Lecture"), c = Tag(name: "To review")
     var dead = Tag(name: "Old")
     dead.deletedAt = .now
-    // Every tag but the deleted one, with its document count, the open document's tag marked.
-    let library = TagEditorLogic.libraryRows(tags: [c, b, a, dead], onDocument: [a.id], count: { $0.first == a.id ? 2 : 0 })
+    let library = TagEditorLogic.rows(tags: [c, b, a, dead], counts: [a.id: 2])
     #expect(library.map(\.tag.name) == ["Exam", "Lecture", "To review"])
     #expect(library.map(\.count) == [2, 0, 0])
-    #expect(library.map(\.isOnDocument) == [true, false, false])
 }
 
 @Test func selectionFallsBackToTheFirstRemainingTag() {
@@ -187,36 +196,32 @@ import Testing
     #expect(try freshStore(s.rootURL).tags.map(\.id) == [keep.id])
 }
 
-@Test @MainActor func editingADocumentsTagsCreatesAddsAndRemovesInOneGo() throws {
+@Test @MainActor func aTagGoesOnAndOffDocumentsButStaysOnTheirPages() throws {
     let s = try freshStore()
     let a = try s.createNotebook(title: "A", coverColor: .black).id
     let b = try s.createNotebook(title: "B", coverColor: .black).id
-    let old = try s.createTag(name: "Old", color: TagPalette.colors[8])
+    let exam = try s.createTag(name: "Exam", color: TagPalette.colors[8])
     let lecture = try s.createTag(name: "Lecture", color: TagPalette.colors[5])
-    try s.setTags(a, [old.id])
     try s.setTags(b, [lecture.id])
     let docA = try s.openNotebook(a)
-    try docA.setTags([old.id, lecture.id], forPage: docA.notebook.pages[0].id)
+    try docA.setTags([exam.id], forPage: docA.notebook.pages[0].id)
     try docA.save()
 
-    // Add "Lecture" to A (it is on B, so no new tag).
-    try s.applyTagEdits(to: a, added: [lecture.id])
-    #expect(Set(s.notebooks.first { $0.id == a }?.tagIDs ?? []) == [old.id, lecture.id])
-    #expect(s.documentCounts(of: [lecture.id]) == [lecture.id: 2])
-
-    // Already on the document: no write.
+    // Already on B: only A is written.
     let file = Layout.notebookFile(Layout.package(s.rootURL, b))
     let before = try Data(contentsOf: file)
-    try s.applyTagEdits(to: b, added: [lecture.id])
+    try s.setTag(lecture.id, on: true, for: [a, b])
+    #expect(s.documentCounts(of: [lecture.id]) == [lecture.id: 2])
     #expect(try Data(contentsOf: file) == before)
 
-    // Removing "Old" from A takes it off the document and its pages; other tags stay.
-    try s.applyTagEdits(to: a, removed: [old.id])
-    #expect(s.notebooks.first { $0.id == a }?.tagIDs == [lecture.id])
-    let after = try s.openNotebook(a)
-    #expect(after.notebook.pages[0].tagIDs == [lecture.id])
-    #expect(try freshStore(s.rootURL).notebooks.first { $0.id == a }?.tagIDs == [lecture.id], "saved")
+    // Ticked by mistake and unticked again: the page keeps the tag it had.
+    try s.setTag(exam.id, on: true, for: [a, b])
+    try s.setTag(exam.id, on: false, for: [a, b])
+    #expect(s.summary(a)?.tagIDs == [lecture.id] && s.summary(b)?.tagIDs == [lecture.id])
+    #expect(try s.openNotebook(a).notebook.pages[0].tagIDs == [exam.id])
+    let saved = try freshStore(s.rootURL)
+    #expect(saved.summary(a)?.tagIDs == [lecture.id], "saved")
+    #expect(try saved.openNotebook(a).notebook.pages[0].tagIDs == [exam.id])
 
-    // A document that is gone is a no-op.
-    try s.applyTagEdits(to: UUID(), added: [lecture.id])
+    try s.setTag(exam.id, on: true, for: [UUID()])   // a document that is gone is a no-op
 }

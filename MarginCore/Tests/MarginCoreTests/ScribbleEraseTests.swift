@@ -163,6 +163,59 @@ struct ScribbleEraseTests {
         #expect(filled == 1800 && deleted.isEmpty, "\(deleted.count): \(deleted.prefix(5))")
     }
 
+    /// What is drawn over or into a drawing keeps its lines (from the review of THE-132).
+    @Test func wavesOnAxesAndShadedTablesKeepTheirLines() {
+        #expect(waves(ScribbleErase.strokeIDs) == ["wave": 0, "zigzag": 0])
+        // Of 750 each. Before small words could be erased it was 12 and 0.
+        let gone = fills(ScribbleErase.strokeIDs)
+        #expect(gone["table", default: 0] <= 14 && gone["box with a label", default: 0] <= 2, "\(gone)")
+    }
+    /// How often a wave and a zigzag drawn along an axis with ticks erase the axis.
+    private func waves(_ rule: Rule) -> [String: Int] {
+        var gone: [String: Int] = ["wave": 0, "zigzag": 0]
+        for height: Double in [12, 18, 24, 30] { for half: Double in [6, 10] { for pace: Double in [0.1, 0.3] { for name in ["wave", "zigzag"] {
+            var corners: [(Double, Double)] = []
+            let steps = name == "wave" ? 8 : 1
+            for i in 0...(8 * steps) {
+                let turn = Double(i) / Double(steps)
+                let side: Double = name == "wave" ? sin(turn * Double.pi) : (i % 2 == 0 ? -1.0 : 1.0)
+                corners.append((100 + half * turn, 150 - height / 2 * side))
+            }
+            let gesture = stroke(corners, seconds: pace * 8).points, length = half * 8
+            for ticks in 3...6 { for beyond: Double in [0, 4, 20] { for size: Double in [3, 5] {
+                let axis = stroke([(100 - beyond, 150), (100 + length + beyond, 150)])
+                var ink = [axis]
+                for i in 0..<ticks {
+                    let x: Double = 100 + length * (Double(i) + 0.5) / Double(ticks)
+                    ink.append(stroke([(x, 150 - size), (x, 150 + size)]))
+                }
+                if rule(gesture, ink.map { CanvasElement.stroke($0) }).contains(axis.id) { gone[name]! += 1 }
+            } } }
+        } } } }
+        return gone
+    }
+    /// How often shading a drawing of lines erases one of them.
+    private func fills(_ rule: Rule) -> [String: Int] {
+        var gone: [String: Int] = [:]
+        for side: Double in [20, 30, 40, 60, 90] { for ratio: Double in [1, 0.6] {
+            let l = 100.0, t = 100.0, r: Double = 100 + side, b: Double = 100 + side * ratio
+            let x: Double = (l + r) / 2, y: Double = (t + b) / 2
+            let sides = [stroke([(l, t), (r, t)]), stroke([(r, t), (r, b)]), stroke([(r, b), (l, b)]), stroke([(l, b), (l, t)])]
+            let label = [circle(x - 5, y, 3, 3), stroke([(x, y - 4), (x, y + 4)]), circle(x + 5, y, 3, 3)]
+            let table = sides + [stroke([(x, t), (x, b)]), stroke([(l, y), (r, y)])]
+            let drawings: [(String, [Stroke], [Stroke])] = [("table", table, []), ("box with a label", sides, label)]
+            for angle: Double in [0, 0.1, .pi / 4, .pi / 2 - 0.1, .pi / 2] { for over: Double in [-2, 0, 2, 4, 6] { for pitch: Double in [2, 3.5, 5] {
+                let fill = shading(CGRect(x: l, y: t, width: side, height: side * ratio), pitch: pitch, angle: angle, over: over).points
+                for (name, lines, extra) in drawings {
+                    let erased = Set(rule(fill, (lines + extra).map { CanvasElement.stroke($0) }))
+                    if !erased.isDisjoint(with: lines.map(\.id)) { gone[name, default: 0] += 1 }
+                }
+            } } }
+        } }
+        return gone
+    }
+    private typealias Rule = ([StrokePoint], [CanvasElement]) -> [UUID]
+
     /// The other way round: with some room around it a word goes, and never only half of it.
     @Test func aWordWithRoomAroundItGoesWhole() {
         let ink = word + word.map { s in stroke(s.points.map { (Double($0.x) + 60, Double($0.y)) }, jitter: 0) }
@@ -192,7 +245,7 @@ struct ScribbleEraseTests {
         return Stroke(tool: .pen, color: .black, width: 2, points: pts)
     }
 
-    /// 31 % went whole and 17 % in part before THE-132; now 65 % and 12 %.
+    /// 31 % went whole and 17 % in part before THE-132; now 66 % and 14 %.
     @Test func mostScribblesByHandEraseTheWholeWord() {
         var rng = SplitMix64(seed: 7), whole = 0, part = 0
         let word = word, ids = Set(word.map(\.id))
@@ -200,8 +253,31 @@ struct ScribbleEraseTests {
             let gone = erased(by: byHand(&rng, sideways: i % 2 == 1, over: CGRect(x: 100, y: 100, width: 50, height: 20)), word)
             if gone == ids { whole += 1 } else if !gone.isEmpty { part += 1 }
         }
-        #expect(whole >= 240, "\(whole) of 400 whole")
+        #expect(whole >= 260, "\(whole) of 400 whole")
         #expect(part <= 60, "\(part) of 400 in part")
+    }
+
+    /// A wide zigzag over "plant" in 36 pt letters, quick and slow, as recorded from the app. The first two sweeps
+    /// start above the word and the last ends below it, so its edge covers much of the small letters.
+    @Test(arguments: [0.8, 2.4], [1.0, 1.6]) func aZigzagOverASmallWordErasesItsLetters(seconds: Double, zoom: Double) {
+        // Letters of the Hershey font, 21 units high: two bytes a point, each from "R" (82).
+        let letters = ["p": #"LMLb RLPNNPMSMUNWPXSXUWXUZS[P[NZLX"#, "l": "RFR[", "a": #"XMX[ RXPVNTMQMONMPLSLUMXOZQ[T[VZXX"#,
+                       "n": #"MMM[ RMQPNRMUMWNXQX["#, "t": #"RFRWSZU[W[ ROMVM"#]
+        let place: [(String, Double)] = [("p", 200), ("l", 230.9), ("a", 244.6), ("n", 277.1), ("t", 309.7)]
+        var word: [Stroke] = []
+        for (letter, x) in place {
+            for part in letters[letter]!.components(separatedBy: " R") {
+                let b = Array(part.utf8).map { Double($0) - 82 }
+                word.append(Stroke(tool: .pen, color: .black, width: 2, points: stride(from: 0, to: b.count - 1, by: 2).map {
+                    StrokePoint(x: Float((x + (b[$0] + 9) * 36 / 21) / zoom), y: Float((440 + (b[$0 + 1] - 9) * 36 / 21) / zoom))
+                }))
+            }
+        }
+        let gesture = Stroke(tool: .pen, color: .black, width: 2, points: (0...70).map { k in
+            let t = Double(k) / 70, side = abs((t * 7).truncatingRemainder(dividingBy: 2) - 1)
+            return StrokePoint(x: Float((195 + 120 * side) / zoom), y: Float((402 + 40 * t) / zoom), timeOffset: Float(seconds * t))
+        })
+        #expect(erased(by: gesture, word).count >= 5, "of \(word.count)")
     }
 
     @Test func aStrokeOnlyTouchedStays() {

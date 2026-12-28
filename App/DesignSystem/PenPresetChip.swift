@@ -31,7 +31,7 @@ struct MPenPresetChip: View {
         }
         .buttonStyle(MPressStyle())
         .mHitOutset()   // 36 pt chip: 44 pt hit region on iPad
-        .accessibilityLabel("\(preset.color.name) \(highlighter ? "highlighter" : preset.penStyle.rawValue + " pen"), \(String(format: "%.1f", preset.width)) points")
+        .accessibilityLabel("\(preset.color.name) \(highlighter ? "highlighter" : preset.penStyle.rawValue + " pen"), \(inkWidthText(preset.width))")
         // Selected is the Selected trait (not a value word), as in the other selected controls.
         .accessibilityValue(editing ? "Editing" : "")
         .accessibilityHint(editing ? "Removes this pen" : highlighter ? "Applies this highlighter" : "Applies this pen")

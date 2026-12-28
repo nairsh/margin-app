@@ -67,3 +67,11 @@ private let splitRight = UUID(uuidString: "00000000-0000-4000-8000-000000000302"
     #expect(layout.activeID == splitRight)
     #expect(layout.id(for: layout.activeSide.other) == splitLeft)
 }
+
+@Test func dividingEvenlyPutsTheDividerInTheMiddle() {
+    var split = SplitLayout(leftID: UUID(), rightID: UUID())
+    split.setDivider(x: 700, totalWidth: 1000)
+    #expect(split.fraction(forTotalWidth: 1000) > 0.6)
+    split.divideEvenly()
+    #expect(split.fraction(forTotalWidth: 1000) == 0.5)
+}

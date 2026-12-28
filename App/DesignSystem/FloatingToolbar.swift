@@ -29,9 +29,9 @@ struct MFloatingToolbar: View {
         Group {
             if dock == .minimised { minimised } else { expanded.showsRequestedToolOptions(editor, in: $optionsTool) }
         }
-        .padding(vertical ? EdgeInsets(top: 8, leading: 4, bottom: 8, trailing: 4)
-                          : EdgeInsets(top: 4, leading: 6, bottom: 4, trailing: 6))
-        .mGlass(in: RoundedRectangle(cornerRadius: 26))
+        .padding(vertical ? EdgeInsets(top: 14, leading: 8, bottom: 14, trailing: 8)
+                          : EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
+        .mGlass(in: RoundedRectangle(cornerRadius: 30))
         .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
         .animation(DS.motion.standard, value: dock)
         .accessibilityElement(children: .contain)
@@ -68,9 +68,10 @@ struct MFloatingToolbar: View {
     /// The same buttons the editor toolbar renders: selecting a tool, and
     /// a second tap on the selected pen, highlighter or eraser opening its options pop-up.
     private func toolButton(_ tool: EditorTool) -> some View {
-        MToolButton(symbol: tool.symbol, label: tool.label, iconAsset: metrics.isMac ? nil : tool.iconAsset, isActive: editor.tool == tool,
-                    shortcut: String(tool.shortcut).uppercased()) {
-            if editor.tool == tool {
+        let chosen = editor.isChosen(tool)
+        return MToolButton(symbol: tool.symbol, label: tool.label, iconAsset: metrics.isMac ? nil : tool.iconAsset, isActive: chosen,
+                           shortcut: String(tool.shortcut).uppercased(), showsOptions: chosen && !metrics.isMac) {
+            if chosen {
                 optionsTool = optionsTool == tool ? nil : tool
             } else {
                 editor.selectTool(tool)
@@ -78,7 +79,7 @@ struct MFloatingToolbar: View {
         }
         .accessibilityIdentifier(tool.identifier)
         .accessibilityValue(editor.chromeToolValue(tool))
-        .accessibilityAddTraits(editor.tool == tool ? .isSelected : [])
+        .accessibilityAddTraits(chosen ? .isSelected : [])
         .modifier(ToolOptionsPopover(editor: editor, tool: tool, shown: $optionsTool))
     }
 
@@ -116,9 +117,10 @@ struct MFloatingToolbar: View {
     }
 
     private var divider: some View {
-        Rectangle().fill(DS.token.borderSeparator)
-            .frame(width: vertical ? 24 : 1, height: vertical ? 1 : 20)
-            .frame(width: vertical ? 44 : 9, height: vertical ? 9 : 44)
+        // Darker than a hairline: the glass lets the page through.
+        Rectangle().fill(DS.token.textTertiary)
+            .frame(width: vertical ? 26 : 1, height: vertical ? 1 : 26)
+            .frame(width: vertical ? 44 : 17, height: vertical ? 17 : 44)
             .accessibilityHidden(true)
     }
 
@@ -127,17 +129,18 @@ struct MFloatingToolbar: View {
     private var grip: some View {
         MGripDots()
         .frame(width: vertical || metrics.isMac ? 44 : 16, height: !vertical || metrics.isMac ? 44 : 14)
+        .padding(vertical ? .bottom : .trailing, metrics.isMac ? 0 : 10)
         .contentShape(Rectangle())
         .gesture(dragGesture)
         .contextMenu {
             Button("Dock Left", systemImage: "sidebar.left") { onDock(.leading) }
-                .accessibilityIdentifier("focusDockButton_leading")
+                .accessibilityIdentifier("focusDockButton_leading").contextMenuIcon()
             Button("Dock Right", systemImage: "sidebar.right") { onDock(.trailing) }
-                .accessibilityIdentifier("focusDockButton_trailing")
+                .accessibilityIdentifier("focusDockButton_trailing").contextMenuIcon()
             Button("Dock Top", systemImage: "arrow.up.to.line") { onDock(.horizontal) }
-                .accessibilityIdentifier("focusDockButton_horizontal")
+                .accessibilityIdentifier("focusDockButton_horizontal").contextMenuIcon()
             Button("Minimize", systemImage: "arrow.down.to.line") { onDock(.minimised) }
-                .accessibilityIdentifier("focusDockButton_minimised")
+                .accessibilityIdentifier("focusDockButton_minimised").contextMenuIcon()
         }
         .accessibilityLabel("Drag to dock, or open the dock menu")
         .accessibilityIdentifier("floatingToolbarGrip")
@@ -152,7 +155,7 @@ struct MFloatingToolbar: View {
     // MARK: Minimised (the current tool, and expand)
 
     private var minimised: some View {
-        // Two 44 pt targets with a 6 pt gap in the pill's 6 pt side padding: 106 pt wide.
+        // Two 44 pt targets.
         HStack(spacing: metrics.isMac ? 6 : 0) {
             MToolButton(symbol: editor.tool.symbol, label: editor.tool.label, iconAsset: metrics.isMac ? nil : editor.tool.iconAsset, isActive: true) { onExpand() }
                 .accessibilityIdentifier(metrics.isMac ? "tool\(editor.tool.title)" : "expandFocusToolbarButton")
@@ -242,9 +245,9 @@ struct FocusModeOverlay: View {
     /// Before the first measurement.
     private static func estimate(for dock: FocusDock) -> CGSize {
         switch dock {
-        case .horizontal: CGSize(width: 543, height: 52)
-        case .leading, .trailing: CGSize(width: 52, height: 571)
-        case .minimised: CGSize(width: 106, height: 52)
+        case .horizontal: CGSize(width: 593, height: 60)
+        case .leading, .trailing: CGSize(width: 60, height: 617)
+        case .minimised: CGSize(width: 122, height: 60)
         }
     }
 }

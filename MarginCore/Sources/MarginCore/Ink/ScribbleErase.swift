@@ -9,13 +9,13 @@ public enum ScribbleErase {
     private static let sweepCount = 5...100
     /// Side to side, in points. Going over a line again and again to make it bold stays closer together.
     private static let minSpread: CGFloat = 8
-    /// Seconds per sweep. Shading by hand is slower.
-    private static let maxSweepTime: CGFloat = 0.25
+    /// Seconds per sweep: a slow scribble takes about a third of a second. Careful shading is slower.
+    private static let maxSweepTime: CGFloat = 0.36
     /// A sweep's path against its straight length. Half a circle is 1.57 and the loops of
     /// "eee" about 1.3, so circling a word or writing over it is no scribble.
     private static let maxCurve: CGFloat = 1.2
     /// Distance between sweeps against their length.
-    private static let maxPitch: CGFloat = 0.5
+    private static let maxPitch: CGFloat = 0.55
     /// How much of a stroke must be crossed.
     private static let minCovered: CGFloat = 0.7
     /// How much of all the crossed ink must lie well inside the scribble. Shading a drawn box or bubble crosses its outline
@@ -24,6 +24,10 @@ public enum ScribbleErase {
     /// at 0.6 the first of the shapes in the tests goes.
     /// Each stroke that spans most of the scribble must also pass alone: a shaded box may have a label in it.
     private static let minInside: CGFloat = 0.7
+    /// Enough instead for writing, because the edge is 5 pt on every side, which is most of a small word: every stroke has
+    /// this much of its crossed ink inside, and three strokes or more lie side by side over this part of a sweep.
+    /// `looksWritten` keeps drawings out: a line with ticks on it, a table, a box with a label.
+    private static let writing: (strokes: Int, inside: CGFloat, width: CGFloat) = (3, 0.45, 0.5)
     /// Once a scribble erases something, a stroke that lies all within it goes too when this much of it is crossed well
     /// inside: half a word left behind is no use to anyone.
     private static let restInside: CGFloat = 0.15
@@ -37,6 +41,7 @@ public enum ScribbleErase {
         guard let scribble = Zigzag(points), let last = points.last, let first = points.first,
               CGFloat(last.timeOffset - first.timeOffset) <= maxSweepTime * CGFloat(scribble.sweeps.count) else { return [] }
         var ids: [UUID] = [], rest: [UUID] = [], erased = CGRect.null, crossed: CGFloat = 0, inside: CGFloat = 0
+        var isWriting = true, passes = true, crossedInk: [Stroke] = []
         for case .stroke(let stroke) in elements where !stroke.isHighlighter && stroke.bounds.intersects(scribble.box) {
             let cover = scribble.coverage(of: stroke)
             guard cover.crossed >= minCovered * cover.checked else {
@@ -45,18 +50,42 @@ public enum ScribbleErase {
             }
             // Hatching across hatching.
             if Zigzag(stroke.points) != nil { return [] }
-            // A wave on its axis, a resistor on its wire, letters through a line.
-            if scribble.runsAlong(stroke) { return [] }
+            // A wave on its axis, a resistor on its wire, letters through a line. In a word it can be an "l".
+            if scribble.runsAlong(stroke) { passes = false }
             ids.append(stroke.id)
+            crossedInk.append(stroke)
             let spans = stroke.bounds.width >= 0.8 * scribble.box.width || stroke.bounds.height >= 0.8 * scribble.box.height
-            if spans, cover.inside < minInside * cover.crossed { return [] }
+            if spans, cover.inside < minInside * cover.crossed { passes = false }
+            if cover.inside < writing.inside * cover.crossed { isWriting = false }
             crossed += cover.crossed
             inside += cover.inside
             erased = erased.union(stroke.bounds)
         }
         let reached = erased.intersection(scribble.box)
-        guard !ids.isEmpty, inside >= minInside * crossed, reached.width >= minExtent * scribble.box.width || reached.height >= minExtent * scribble.box.height else { return [] }
+        passes = passes && inside >= minInside * crossed
+        if !passes, isWriting { passes = looksWritten(crossedInk, under: scribble) }
+        guard !ids.isEmpty, passes, reached.width >= minExtent * scribble.box.width || reached.height >= minExtent * scribble.box.height else { return [] }
         return ids + rest
+    }
+
+    /// Letters beside each other: none around another, no straight line along the sweeps, as a table and a box have, and
+    /// enough of them clear of every line that runs through the scribble. An axis has its ticks across it, an "l" doesn't.
+    private static func looksWritten(_ ink: [Stroke], under scribble: Zigzag) -> Bool {
+        let boxes = ink.map(\.bounds)
+        guard !boxes.contains(where: { outline in boxes.contains { outline.insetBy(dx: 2, dy: 2).contains($0) } }) else { return false }
+        let long = writing.width * scribble.sweepLength
+        var lines: [ClosedRange<CGFloat>] = [], letters: [ClosedRange<CGFloat>] = []
+        for stroke in ink {
+            guard let reach = scribble.reachAlongSweeps(stroke) else { continue }
+            if scribble.runsAlong(stroke) { lines.append(reach.range); continue }
+            if reach.isStraight, reach.range.upperBound - reach.range.lowerBound >= long { return false }
+            letters.append(reach.range)
+        }
+        letters.removeAll { letter in
+            lines.contains { let middle = ($0.lowerBound + $0.upperBound) / 2; return letter.lowerBound + 1 < middle && middle < letter.upperBound - 1 }
+        }
+        guard letters.count >= writing.strokes, let low = letters.map(\.lowerBound).min(), let high = letters.map(\.upperBound).max() else { return false }
+        return high - low >= long
     }
 
     /// A line that runs back and forth in nearly straight, close sweeps.
@@ -70,6 +99,8 @@ public enum ScribbleErase {
         private var spread: CGFloat = 0
         /// Half the gap between neighbouring sweeps on the same side: ink nearer than this to a sweep is crossed out.
         private var reach: CGFloat = 0
+        /// The usual length of a sweep.
+        private(set) var sweepLength: CGFloat = 0
 
         init?(_ samples: [StrokePoint]) {
             let points = samples.filter { $0.x.isFinite && $0.y.isFinite }.map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) }
@@ -111,6 +142,7 @@ public enum ScribbleErase {
             let typical = chords.sorted()[chords.count / 2], pitch = (right - left) / CGFloat(sweeps.count)
             guard typical >= 5, total <= maxCurve * chords.reduce(0, +), pitch <= maxPitch * typical else { return nil }
             reach = max(2, pitch)
+            sweepLength = typical
             onward = CGPoint(x: -axis.y, y: axis.x)
             start = left
             spread = right - left
@@ -125,6 +157,14 @@ public enum ScribbleErase {
             let chord = hypot(b.x - a.x, b.y - a.y), through = abs((b.x - a.x) * onward.x + (b.y - a.y) * onward.y)
             guard chord > 0, through >= 0.9 * spread, through >= 0.9 * chord else { return false }
             return points.allSatisfy { abs(($0.x - a.x) * (b.y - a.y) - ($0.y - a.y) * (b.x - a.x)) <= 0.05 * chord * chord }
+        }
+
+        /// Where the stroke begins and ends in the direction of the sweeps, and whether it is a straight line in that direction.
+        func reachAlongSweeps(_ stroke: Stroke) -> (range: ClosedRange<CGFloat>, isStraight: Bool)? {
+            let points = stroke.points.filter { $0.x.isFinite && $0.y.isFinite }
+            let along = points.map { CGFloat($0.x) * onward.y - CGFloat($0.y) * onward.x }, across = points.map { CGFloat($0.x) * onward.x + CGFloat($0.y) * onward.y }
+            guard let low = along.min(), let high = along.max(), let top = across.min(), let bottom = across.max() else { return nil }
+            return (low...high, bottom - top <= 0.35 * (high - low))
         }
 
         /// Points about 2 pt apart along the stroke: how many were checked, how many a sweep crosses, and how many of those

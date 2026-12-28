@@ -41,7 +41,7 @@ struct MActionBar: View {
     }
 
     private func label(_ item: Item) -> some View {
-        let color = !item.enabled ? DS.token.textTertiary : item.destructive ? DS.token.accentRed : DS.token.textSecondary
+        let color = !item.enabled ? DS.token.textTertiary : item.destructive ? DS.token.accentRed : DS.token.textPrimary
         return VStack(spacing: 3) {
             Image(systemName: item.symbol).font(.system(size: 18, weight: .regular)).frame(height: 22)
                 .accessibilityHidden(true)
@@ -50,6 +50,7 @@ struct MActionBar: View {
                 .accessibilityHidden(true)
         }
         .foregroundStyle(color)
+        .opacity(item.enabled ? 1 : disabledOpacity)
         .frame(minWidth: 56, minHeight: 44)
         .padding(.horizontal, 4)
         .contentShape(Rectangle())

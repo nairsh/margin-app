@@ -57,7 +57,7 @@ struct EditorToolTray: View {
     }
 
     private func toolCell(_ tool: EditorTool, symbol: String, panel: ChromePopover) -> some View {
-        let selected = editor.tool == tool
+        let selected = editor.isChosen(tool)
         return DSTrayCell(selected: selected, tint: DS.chrome.traySelection, width: selected ? 38 : DS.metric.trayCell, action: {
             if selected { popover = panel } else { withAnimation(DS.motion.quick) { editor.selectTool(tool) } }
         }) {
@@ -79,7 +79,7 @@ struct EditorToolTray: View {
 
     /// "Draw shape": Margin's shape-snapping toggle (`shapeToolButton`).
     private var drawShapeCell: some View {
-        DSTrayCell(selected: editor.shapeTool, tint: DS.chrome.traySelection, action: { editor.toggleShapeSnap() }) { Image(systemName: "pencil.tip.crop.circle").font(.system(size: DS.metric.glyph)) }
+        DSTrayCell(selected: editor.shapeTool, tint: DS.chrome.traySelection, action: { editor.toggleShapeSnap() }) { Image(systemName: "pencil.and.ruler").font(.system(size: DS.metric.glyph)) }
         .dsTooltip("Draw Shape").accessibilityLabel("Draw Shape").accessibilityValue(editor.shapeTool ? "On" : "Off")
         .accessibilityIdentifier("shapeToolButton")
     }
@@ -92,7 +92,7 @@ struct EditorToolTray: View {
             }) { DSWidthSample(thickness: CGFloat(index * 2 + 2)) }
             .dsTooltip("\(["Thin", "Medium", "Thick"][index]) width")
             .accessibilityLabel("\(["Thin", "Medium", "Thick"][index]) width")
-            .accessibilityValue("\(String(format: "%.1f", width)) points")
+            .accessibilityValue(inkWidthText(width))
             .accessibilityIdentifier("quickWidth\(index)")
             .chromePopover($popover, .penWidth, enabled: selected) { strokePanel(title: "\(editor.tool.title) Width", width: DS.metric.narrowOptionsPanelWidth) }
         }
@@ -136,7 +136,7 @@ struct EditorToolTray: View {
             }
             .dsTooltip("\(["Small", "Medium", "Large"][index]) eraser")
             .accessibilityLabel("\(["Thin", "Medium", "Thick"][index]) width")
-            .accessibilityValue("\(String(format: "%.1f", width)) points")
+            .accessibilityValue(inkWidthText(width))
             .accessibilityIdentifier("quickWidth\(index)")
         }
     }
@@ -185,7 +185,7 @@ struct EditorToolTray: View {
         .chromePopover($popover, .highlight) { highlightPanel }
         DSTrayDivider()
         DSTrayCell(selected: false, action: { popover = .align }) {
-            Image(systemName: Self.alignSymbol(style.align ?? .left)).font(.system(size: DS.metric.glyph))
+            Image(systemName: (style.align ?? .left).symbol).font(.system(size: DS.metric.glyph))
         }
         .disabled(!editing).dsTooltip("Alignment").accessibilityLabel("Alignment").accessibilityValue((style.align ?? .left).rawValue)
         .accessibilityIdentifier("textAlignButton")
@@ -202,10 +202,6 @@ struct EditorToolTray: View {
         }
         .disabled(!editor.rich.isEditing).dsTooltip(label, shortcut: shortcut).accessibilityLabel(label)
         .accessibilityAddTraits(on ? .isSelected : []).accessibilityIdentifier("text\(label)Button")
-    }
-
-    static func alignSymbol(_ a: TextAlign) -> String {
-        switch a { case .left: "text.alignleft"; case .center: "text.aligncenter"; case .right: "text.alignright"; case .justified: "text.justify" }
     }
 
     private var fontPanel: some View {
@@ -245,7 +241,7 @@ struct EditorToolTray: View {
             HStack(spacing: DS.space.xs) {
                 ForEach(TextAlign.allCases, id: \.self) { a in
                     DSTrayCell(selected: (editor.rich.current.align ?? .left) == a, action: { editor.rich.setAlign(a); popover = nil }) {
-                        Image(systemName: Self.alignSymbol(a)).font(.system(size: DS.metric.glyph))
+                        Image(systemName: a.symbol).font(.system(size: DS.metric.glyph))
                     }.accessibilityLabel("Align \(a.rawValue)").accessibilityIdentifier("align_\(a.rawValue)")
                 }
             }.padding(DS.space.sm)
@@ -265,7 +261,7 @@ struct EditorToolTray: View {
             DSTrayDivider()
             // One compact thickness cell and one colour well, like the reference (ref 070); both open their panel.
             DSTrayCell(selected: false, action: { popover = .penWidth }) { DSWidthSample(thickness: CGFloat(min(max(editor.width, 1), 6))) }
-                .dsTooltip("Thickness").accessibilityLabel("Thickness").accessibilityValue("\(String(format: "%.1f", editor.width)) points")
+                .dsTooltip("Thickness").accessibilityLabel("Thickness").accessibilityValue(inkWidthText(editor.width))
                 .accessibilityIdentifier("quickWidth1")
                 .chromePopover($popover, .penWidth) { strokePanel(title: "\(editor.tool.title) Width", width: DS.metric.narrowOptionsPanelWidth) }
             DSTraySwatch(color: editor.color.swiftUIColor, label: "\(editor.color.name) ink", selected: false) { popover = .colour }
@@ -291,7 +287,7 @@ struct EditorToolTray: View {
         DSOptionPanel(title: title, width: width) {
             DSStrokePreview(color: editor.color.swiftUIColor, width: CGFloat(min(editor.width, 28)))
             DSGroupedCard {
-                DSLabelledSlider(title: "Thickness", valueText: String(format: "%.1f pt", editor.width),
+                DSLabelledSlider(title: "Thickness", valueText: inkWidthText(editor.width),
                                  value: Binding(get: { Double(editor.width) }, set: { editor.width = Float($0) }),
                                  range: 0.5...(editor.tool == .highlighter ? 48 : 12), step: 0.5)
             }
@@ -370,7 +366,7 @@ struct ColourPanel: View {
     }
 
     private var history: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.fixed(DS.metric.presetCell), spacing: DS.metric.presetGap), count: 8), alignment: .leading, spacing: DS.metric.presetGap) {
+        EvenGrid(columns: 8, cell: DS.metric.presetCell, spacing: DS.metric.presetGap) {
             ForEach(editor.favorites, id: \.self) { color in
                 DSPresetSwatch(color: color.swiftUIColor, label: "\(color.name) ink", selected: editor.color == color) {
                     if editing { editor.removeFavorite(color) }
@@ -411,6 +407,7 @@ struct LassoPanel: View {
                 DSChoiceTile(title: "Rectangle", symbol: "rectangle.dashed", selected: editor.rectangularLasso) { editor.rectangularLasso = true }
                     .accessibilityIdentifier("lassoRectangle")
             }
+            LassoKindSwitches(editor: editor)
         }
     }
 }

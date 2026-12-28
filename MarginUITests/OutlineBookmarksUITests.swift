@@ -36,9 +36,17 @@ final class OutlineBookmarksUITests: XCTestCase {
         let results = app.buttons["goToPageOutline_Results"]
         XCTAssertTrue(results.appears(timeout: 5))
         XCTAssertTrue(results.label.contains("2"), results.label)
+        XCTAssertTrue(app.staticTexts["goToPageNoBookmarks"].exists)
+        XCTAssertFalse(app.buttons["goToPageBookmarks"].exists, "no way into an empty list")
         results.tap()
         XCTAssertTrue(wait("label == 'Page 2 of 4'", page))
-        tapMoreItem("bookmarkPageButton", app)
+        // One tap bookmarks the page, and the popover stays open.
+        page.tap()
+        let bookmark = app.buttons["goToPageToggleBookmark"]
+        bookmark.waitAndTap()
+        XCTAssertTrue(wait("label CONTAINS 'Remove Bookmark'", bookmark))
+        app.point(0.5, 0.3).tap()
+        XCTAssertTrue(wait("exists == false", bookmark))
         XCTAssertTrue(app.element("pageBookmarkRibbon").appears(timeout: 5))
 
         page.tap()
@@ -94,7 +102,7 @@ final class OutlineBookmarksUITests: XCTestCase {
         XCTAssertTrue(wait("exists == false", result))
         // The save re-runs the search before the delayed re-index; the stale row must not come back meanwhile.
         XCTAssertFalse(result.waitForExistence(timeout: 3), "the removed bookmark's result came back")
-        XCTAssertTrue(app.staticTexts["No results for “glossary”"].exists)
+        XCTAssertTrue(app.staticTexts["No results for “glossary”"].appears(timeout: 10))   // "No results yet…" while pages are being read
     }
 
     func testOutlineSegmentHiddenWithoutPDFOutline() {
