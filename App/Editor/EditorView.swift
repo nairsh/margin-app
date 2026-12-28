@@ -25,6 +25,7 @@ struct EditorView: View {
     }
     @State var renaming = false
     @State var insertPDF = false
+    @State private var lockedPDF: LockedPDF?
     @State var scanning = false
     @State var imageMenu = false
     @State private var imageFile = false
@@ -414,10 +415,25 @@ struct EditorView: View {
             .sheet(isPresented: $customizeToolbar) { CustomizeToolbarSheet(presentingWidth: splitToolbar?.width ?? windowWidth).environment(\.toolbarLayout, $toolbarLayout).windowSheet() }
             .environment(\.toolbarLayout, $toolbarLayout)
             .microphoneDeniedAlert(editor.audio)
-            .fileImporter(isPresented: $insertPDF, allowedContentTypes: [.pdf], allowsMultipleSelection: false) { result in
-                insertPages {
-                    guard let url = try result.get().first else { return nil }
-                    return try await PickedFile.withAccess(to: url) { try await document.preparePDF(at: url) }
+            .fileImporter(isPresented: $insertPDF, allowedContentTypes: [.pdf], allowsMultipleSelection: false) { insertPDFPages($0.map(\.first)) }
+            #if DEBUG
+            // No test can use the Files picker: it closes again, and the generated PDF is what was picked.
+            .onChange(of: insertPDF) { _, picking in
+                guard picking, TestHooks.current.lockedPDF else { return }
+                insertPDF = false
+                insertPDFPages(Result { try PDFFixture.make() })
+            }
+            #endif
+            .pdfPasswordAlert($lockedPDF) { file, password in
+                insertPages(after: file.after) {
+                    do {
+                        let copy = try await UnlockedPDF.write(file.url, password: password)
+                        defer { try? FileManager.default.removeItem(at: copy) }
+                        return try await document.preparePDF(at: copy)
+                    } catch PDFError.passwordProtected {
+                        editor.errorMessage = "That password didn’t open “\(file.name)”. Insert it again to try another one."
+                        return nil
+                    }
                 }
             }
             .documentScanner(isPresented: $scanning, failed: { editor.errorMessage = $0 }) { scan in
@@ -427,6 +443,15 @@ struct EditorView: View {
                     return try await document.preparePDF(at: url)
                 } failed: { session.imports.open(scan, into: nil) }   // as its own document: the pages exist nowhere else
             }
+    }
+
+    private func insertPDFPages(_ picked: Result<URL?, any Error>) {
+        let after = currentPageID
+        insertPages(after: after) {
+            guard let url = try picked.get() else { return nil }
+            do { return try await PickedFile.withAccess(to: url) { try await document.preparePDF(at: url) } }
+            catch PDFError.passwordProtected { lockedPDF = LockedPDF(url: url, after: after); return nil }
+        }
     }
 
     /// A PDF's or a scan's pages go in after the page on screen when it was asked for.

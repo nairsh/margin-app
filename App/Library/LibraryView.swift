@@ -270,10 +270,11 @@ struct LibraryView: View {
                                   close: { session.imports.dismissReport() }, showInLibrary: {
                     session.imports.dismissReport()
                     select(batch.folderID.map(LibraryRoute.folder) ?? .home)
-                }, retry: session.imports.canRetry ? { session.imports.retry() } : nil)
+                }, retry: session.imports.canRetry ? { session.imports.retry() } : nil,
+                   unlock: { file, password in Task { await session.imports.unlock(file, password: password) } })
                 .frame(idealWidth: 560)
                 .presentationSizing(.form.fitted(horizontal: true, vertical: true))
-                .interactiveDismissDisabled(!batch.finished)
+                .interactiveDismissDisabled(!batch.finished || batch.unlocking != nil)
                 .windowSheet()
             }
         }

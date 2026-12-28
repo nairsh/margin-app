@@ -46,6 +46,54 @@ final class PDFSearchUITests: XCTestCase {
         XCTAssertTrue(app.buttons["notebookTile_Orchard"].appears(timeout: 8))
     }
 
+    private func answerPassword(_ password: String, _ app: XCUIApplication) {
+        let field = app.secureTextFields.firstMatch
+        XCTAssertTrue(field.appears(timeout: 5))
+        field.tap()
+        field.typeText(password)
+        shot("password for a protected PDF", app)
+        app.alerts.buttons["Import"].tap()
+    }
+
+    /// The same prompt when a protected PDF's pages go into an open notebook.
+    func testInsertingAProtectedPDFAsksForItsPassword() {
+        useLandscape()
+        let app = launchApp(Seed.demoNoPages + ["-MarginTestPDFPages", "3", "-MarginLockedPDF", "YES"])
+        let page = app.staticTexts["currentPageLabel"].firstMatch
+        XCTAssertTrue(page.appears(timeout: 10))
+        let before = Int(page.label.split(separator: " ").last ?? "") ?? 0
+        tapMoreItem("insertMenu", app)
+        app.buttons["insertPDFButton"].waitAndTap(timeout: 5)
+        answerPassword("orchard", app)
+        XCTAssertTrue(wait("label ENDSWITH 'of \(before + 3)'", page, timeout: 20))
+        shot("protected pages inserted", app)
+    }
+
+    /// THE-126: a protected PDF asks for its password in the report. A wrong one says so; the right one opens the PDF,
+    /// saved without the password, so its text is found like any other.
+    func testProtectedPDFAsksForItsPassword() {
+        useLandscape()
+        let app = launch(extra: ["-MarginLockedPDF", "YES"])
+        let enter = app.buttons["importEnterPassword_Orchard.pdf"]
+        enter.waitAndTap(timeout: 15)
+        answerPassword("pear", app)
+        XCTAssertTrue(app.staticTexts["That password didn’t open this PDF. Try again."].appears(timeout: 10))
+        shot("wrong password", app)
+        enter.waitAndTap()
+        answerPassword("orchard", app)
+        let page = app.staticTexts["currentPageLabel"].firstMatch
+        XCTAssertTrue(wait("label == 'Page 1 of 3'", page, timeout: 20))
+        shot("protected PDF open", app)
+        // The outline still leads to its page.
+        page.tap()
+        app.buttons["goToPageOutline_Apricots"].waitAndTap(timeout: 5)
+        XCTAssertTrue(wait("label == 'Page 2 of 3'", page))
+        openFind(app, typing: "Apricot")
+        XCTAssertTrue(app.otherElements["searchHighlight"].firstMatch.appears(timeout: 15))
+        tapHome(app)
+        XCTAssertTrue(app.buttons["notebookTile_Orchard"].appears(timeout: 10))
+    }
+
     func testFiveHundredPagePDFImportOpenAndScrollBenchmark() {
         let app = launch(pages: 500)
         XCTAssertTrue(app.staticTexts["benchmarkMemory"].appears(timeout: 30))

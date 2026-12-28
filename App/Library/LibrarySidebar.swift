@@ -36,7 +36,6 @@ extension LibraryView {
                 Color.clear.frame(width: 70, height: 1)   // the traffic lights
                 Spacer(minLength: 0)
                 // Interim: New stays here until the frame M3 library header (phase 4) carries "+ New".
-                customizeSidebarButton
                 v35NewMenu
                 MToolButton(symbol: "sidebar.left", label: "Hide sidebar", action: toggleSidebar)
                     .accessibilityIdentifier("toggleSidebarButton")
@@ -63,7 +62,9 @@ extension LibraryView {
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: usesAccessibleSidebar ? 2 : 0) {
+                    // On Home's line: at the top, and there whatever the person hides or moves.
                     v35Place(.home).accessibilityIdentifier("libraryHomeButton")
+                        .overlay(alignment: .trailing) { customizeSidebarButton }
                     let layout = SidebarLayout(sidebarLayout)
                     ForEach(layout.shown) { item in
                         if !(isMac && item == .trash) { sidebarItem(item) }   // pinned at the bottom on the Mac
@@ -110,7 +111,7 @@ extension LibraryView {
     }
 
     private var customizeSidebarButton: some View {
-        MToolButton(symbol: "slider.horizontal.3", label: "Customize Sidebar") { customizingSidebar = true }
+        MToolButton(symbol: "line.3.horizontal", label: "Customize Sidebar") { customizingSidebar = true }
             .accessibilityIdentifier("customizeSidebarButton")
             .popover(isPresented: $customizingSidebar) {
                 let layout = SidebarLayout(sidebarLayout)
@@ -122,8 +123,8 @@ extension LibraryView {
 
     @ViewBuilder private func sidebarItem(_ item: SidebarItem) -> some View {
         switch item {
-        case .recents: inlineDocuments(.recents, .recents, name: "recents", identifier: "sidebarRecents")
-        case .favorites: inlineDocuments(.favorites, .favorites, name: "favorites", identifier: "sidebarFavorites")
+        case .recents: documentSection(.recents, .recents, limit: 5, empty: "Nothing opened yet", name: "recents", seeAll: "sidebarRecents")
+        case .favorites: documentSection(.favorites, .favorites, limit: 10, empty: "No favorites yet", name: "favorites", seeAll: "sidebarFavorites")
         case .folders:
             let folders = session.library.childFoldersByName(of: nil)
             folderSectionHeader
@@ -149,25 +150,37 @@ extension LibraryView {
         }
     }
 
-    /// Recents or Favorites: the row opens its page, the chevron shows the first documents right here.
-    @ViewBuilder private func inlineDocuments(_ target: LibraryRoute, _ scope: LibraryScope, name: String, identifier: String) -> some View {
+    /// Recents (the last five opened) or Favorites: the documents themselves under a heading, and "See All" for the page
+    /// with all of them.
+    @ViewBuilder private func documentSection(_ target: LibraryRoute, _ scope: LibraryScope, limit: Int, empty: String, name: String,
+                                              seeAll identifier: String) -> some View {
         let documents = lists.notebooks(scope, in: session.library, sort: LibrarySort(stored: sort), newestFirst: newestFirst)
-        let open = isOpen(name)
-        MSidebarRow(title: target.title(in: session.library), selected: isCurrent(target), expanded: documents.isEmpty ? nil : open, trailingChevron: true,
-                    action: { select(target) }) {
-            Image(systemName: target.symbol).font(.system(size: sidebarGlyphSize)).foregroundStyle(DS.token.textPrimary)
-        }
-        .accessibilityIdentifier(identifier)
-        if open.wrappedValue {
-            ForEach(documents.prefix(5)) { document in
-                MSidebarRow(title: document.title, selected: session.editor?.document.notebook.id == document.id, level: 1,
-                            action: { session.openFromLibrary(document.id) }) {
-                    MDocIcon(pdf: document.hasPDF, size: isMac ? 13 : 15).foregroundStyle(DS.token.textSecondary)
-                }
-                .contextMenu { notebookMenu(document) }
-                .accessibilityIdentifier("sidebar_\(name)_\(document.title)")
+        let title = target.title(in: session.library), current = isCurrent(target)
+        let count = scope == .favorites && showsSidebarCounts && !documents.isEmpty ? " (\(documents.count))" : ""
+        let seeAll = Button("See All\(count)") { select(target) }
+            .buttonStyle(TallLabelStyle())
+            .mText(isMac ? .macCaption : .footnote).foregroundStyle(current ? DS.token.textPrimary : DS.token.textSecondary)
+            .accessibilityLabel("See All \(title)\(count)").accessibilityAddTraits(current ? .isSelected : [])
+            .accessibilityIdentifier(identifier)
+        MSidebarSection(title: title)
+            .overlay(alignment: .trailing) {
+                if !usesAccessibleSidebar { seeAll.padding(.trailing, isMac ? 8 : 10).padding(.top, 8) }
             }
+        if documents.isEmpty {
+            Text(empty).mText(isMac ? .macBody : .footnote).foregroundStyle(DS.token.textSecondary)
+                .padding(.leading, isMac ? 6 : 8).padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
+        ForEach(documents.prefix(limit)) { document in
+            MSidebarRow(title: document.title, selected: session.editor?.document.notebook.id == document.id,
+                        action: { session.openFromLibrary(document.id) }) {
+                MDocIcon(pdf: document.hasPDF, size: isMac ? 13 : 15).foregroundStyle(DS.token.textSecondary)
+            }
+            .contextMenu { notebookMenu(document) }
+            .accessibilityIdentifier("sidebar_\(name)_\(document.title)")
+        }
+        // At the accessibility sizes it doesn't fit beside the heading.
+        if usesAccessibleSidebar { seeAll.padding(.leading, 12).frame(maxWidth: .infinity, alignment: .leading) }
     }
 
     /// The + at the top: every way to add something (`CommandMenus.new`).
@@ -310,7 +323,6 @@ extension LibraryView {
                 Image(systemName: "gearshape").font(.system(size: sidebarGlyphSize)).foregroundStyle(DS.token.textPrimary)
             }
             .accessibilityIdentifier("settingsButton")
-            .overlay(alignment: .trailing) { customizeSidebarButton }
         }
         .padding(.top, 8)
         .overlay(alignment: .top) { DS.token.borderSeparator.frame(height: 1) }
