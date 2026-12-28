@@ -92,7 +92,7 @@ final class ZoomRotateUITests: XCTestCase {
 
     /// An item of a submenu (Zoom, Rotate Page) inside the More menu. iOS 27 drops the identifiers of a nested menu's
     /// items (seen on the iOS 27.2 simulator; 26.5 keeps them), so the item is found by identifier or by its title.
-    func testZoomThenDrawUsesPageCoordinatesAndDoubleTapFits() {
+    func testZoomThenDrawUsesPageCoordinates() {
         let app = launchApp(Seed.demoNoPages, canvasTimeout: 10)
         // Two steps in from the More menu's Zoom submenu (the iPhone strip's buttons when compact).
         for _ in 0..<2 {
@@ -118,9 +118,44 @@ final class ZoomRotateUITests: XCTestCase {
             XCTAssertEqual(bounds[3] - radius, 80 * 841.89 / frame.height, accuracy: 4)
         }
         shot("Zoomed ink page coordinates", app)
-        start.doubleTap()
-        XCTAssertEqual(app.buttons["fitWidthButton"].value as? String, "100%")
-        XCTAssertTrue(waitCount(5, canvas), "Double-tap to fit must not add ink dots")
+    }
+
+    /// With Draw with Finger, short strokes in quick succession (a "t", an "i") are all ink: none is lost, and the zoom stays.
+    func testQuickShortStrokesWithAFingerAreAllKept() {
+        let app = launchApp(Seed.demoNoPages, canvasTimeout: 10)
+        zoomStep("Zoom In", app)
+        let canvas = app.pageCanvas
+        waitStill(canvas)
+        let before = canvas.frame, from = CGPoint(x: app.frame.width * 0.4, y: app.frame.height * 0.45)
+        // Six strokes of 8 pt, 0.15 s apart, close together: UIKit would call each pair a double tap.
+        var strokes: [Fingers.Path] = []
+        for stroke in 0..<6 {
+            let start = 0.21 * Double(stroke), x = from.x + 14 * CGFloat(stroke)
+            var path: Fingers.Path = []
+            for step in 0...4 {
+                let time: TimeInterval = start + 0.015 * Double(step)
+                path.append((time, CGPoint(x: x, y: from.y + 2 * CGFloat(step))))
+            }
+            strokes.append(path)
+        }
+        Fingers.play(strokes)
+        XCTAssertTrue(waitCount(10, canvas), "six strokes more than the page's four: \(canvas.value ?? "")")
+        // And two taps are two dots.
+        app.point(0.4, 0.6).doubleTap()
+        XCTAssertTrue(waitCount(12, canvas), "\(canvas.value ?? "")")
+        XCTAssertEqual(canvas.frame.width, before.width, accuracy: 1, "the zoom stays")
+        shot("Quick short finger strokes", app)
+    }
+
+    /// While fingers only scroll, two taps fit the page.
+    func testDoubleTapFitsThePageWhileFingersScroll() {
+        let app = launchApp(Seed.demoNoPages + ["-MarginForcePencilOnly", "YES"], canvasTimeout: 10)
+        zoomStep("Zoom In", app)
+        let zoom = app.buttons["fitWidthButton"]
+        XCTAssertNotEqual(zoom.value as? String, "100%")
+        app.point(0.4, 0.4).doubleTap()
+        XCTAssertTrue(wait("value == '100%'", zoom))
+        XCTAssertTrue(waitCount(4, app.pageCanvas), "no ink")
     }
 
     /// A pinch zooms about the fingers, also on the last page, and doesn't close the text box being written in (THE-123).

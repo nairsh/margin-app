@@ -186,8 +186,18 @@ struct EditorView: View {
     }
     #endif
 
+    /// Only the phone layout has a navigation bar. In the workspace the stack's hidden bar came back at times, over the tabs
+    /// and with a second set of buttons; without a stack there is none to come back.
+    private var usesNavigationStack: Bool {
+        #if os(iOS)
+        !inWorkspace
+        #else
+        true
+        #endif
+    }
+
     private var navigation: some View {
-        NavigationStack {
+        PhoneNavigationStack(isOn: usesNavigationStack) {
             editorWithSheets
                 .onAppear { explainFingerOnce() }
             .confirmationDialog("Insert Image", isPresented: $imageMenu, titleVisibility: .visible) { imageSources { $0() } }
@@ -381,8 +391,7 @@ struct EditorView: View {
                 if requested { startRenaming(); editor.renameRequested = false }
             }
             #else
-            .toolbar { editorToolbar }
-            .toolbar(inWorkspace ? .hidden : .automatic, for: .navigationBar)
+            .toolbar { if !inWorkspace { editorToolbar } }
             #endif
             .alert("Rename Notebook", isPresented: $renaming) {
                 TextField("Title", text: $title)
@@ -1029,7 +1038,7 @@ struct EditorView: View {
             .accessibilityHidden(showStrip && !compact)
             #endif
         } else {
-            DSPageCapsule(text: "\(currentPageNumber) / \(count)", label: "Page \(currentPageNumber) of \(count)", identifier: "currentPageLabel")
+            DSPageCapsule(text: "\(currentPageNumber) / \(count)", label: "Page \(currentPageNumber) of \(count)", identifier: "currentPageLabel") { showPagesSheet = true }
                 .overlay(alignment: .trailing) {
                     // Stays while zoomed, so "back to fit" is always one tap away.
                     ZoomReader(pinch: pinch, zoom: zoom) { shown in
@@ -1457,5 +1466,13 @@ extension View {
 
     func paneShortcut(_ shortcut: KeyboardShortcut) -> some View {
         modifier(PaneShortcut(shortcut: shortcut))
+    }
+}
+
+private struct PhoneNavigationStack<Content: View>: View {
+    let isOn: Bool
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        if isOn { NavigationStack(root: content) } else { content() }
     }
 }

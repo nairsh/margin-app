@@ -4,7 +4,8 @@ import SwiftUI
 #if os(iOS)
 /// The iPad and iPhone editor chrome: the iPhone layout's navigation bar, the workspace tools row and the document menu.
 extension EditorView {
-    /// The iPhone layout's bar. What doesn't fit (search, redo, pages, bookmark, export) is in its More menu.
+    /// The iPhone layout's bar. What doesn't fit (search, version history, bookmark, export) is in its More menu; the pages
+    /// are also behind the page number.
     @ToolbarContentBuilder var editorToolbar: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
             Button { Task { await session.returnToLibrary(from: editor) } } label: { Label("Documents", systemImage: "chevron.left") }.accessibilityIdentifier("backToLibraryButton")
@@ -19,22 +20,19 @@ extension EditorView {
                 SyncIndicator(shared: session.shared, notebookID: document.notebook.id)
             }
             Button { editor.undo() } label: { Image(systemName: "arrow.uturn.backward") }.disabled(!document.canUndo).paneShortcut("z", modifiers: .command).accessibilityLabel("Undo").accessibilityIdentifier("undoButton")
+            Button { editor.redo() } label: { Image(systemName: "arrow.uturn.forward") }.disabled(!document.canRedo).paneShortcut("z", modifiers: [.command, .shift]).accessibilityLabel("Redo").accessibilityIdentifier("redoButton")
             if session.library.showsAI {
                 Button { askAboutPage() } label: { Image(systemName: "sparkles") }
                     .accessibilityLabel("Ask AI").accessibilityIdentifier("askAIButton")
             }
-            Button { if let id = currentPageID { editor.panel = .history(id) } } label: { Image(systemName: "clock.arrow.circlepath") }
-                .accessibilityLabel("Version History").accessibilityIdentifier("versionHistoryButton")
             MMenu {
                 moreMenuItems()
                 moreNotebookItems
             } label: { Image(systemName: "ellipsis.circle") }.accessibilityLabel("More options").accessibilityIdentifier("editorMoreButton")
                 // The menu's own rows exist only while it is open.
                 .background {
-                    Group {
-                        Button("Find in Document") { editor.openFind() }.paneShortcut("f", modifiers: .command)
-                        Button("Redo") { editor.redo() }.disabled(!document.canRedo).paneShortcut("z", modifiers: [.command, .shift])
-                    }.hidden().accessibilityHidden(true)
+                    Button("Find in Document") { editor.openFind() }.paneShortcut("f", modifiers: .command)
+                        .hidden().accessibilityHidden(true)
                 }
         }
     }

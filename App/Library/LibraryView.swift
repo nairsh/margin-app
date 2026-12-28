@@ -221,8 +221,9 @@ struct LibraryView: View {
                         fixtureImportButtons
                         #endif
                     } label: {
-                        HStack(spacing: 6) { Image(systemName: "plus"); Text("New") }.fontWeight(.semibold).padding(.horizontal, 12).padding(.vertical, 7)
-                            .foregroundStyle(.white).background(.blue, in: RoundedRectangle(cornerRadius: 9))
+                        // The symbol alone: the bar has no room for the word, and cut it off.
+                        Image(systemName: "plus").fontWeight(.semibold).frame(width: 36, height: 32)
+                            .foregroundStyle(DS.token.textOnAccent).background(DS.token.accentFill, in: RoundedRectangle(cornerRadius: 9))
                     }.buttonStyle(.plain).accessibilityLabel("New").accessibilityIdentifier("newButton")
                     // Sort, layout and Settings share one menu so the title keeps its room.
                     MMenu {

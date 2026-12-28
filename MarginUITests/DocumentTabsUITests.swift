@@ -134,9 +134,14 @@ final class DocumentTabsUITests: XCTestCase {
         XCTAssertTrue(inked.appears(timeout: 5))
         app.documentTab("Chemistry").tap()
         XCTAssertTrue(wait("isSelected == true", app.documentTab("Chemistry")))
+        // SwiftUI itself keeps the screen it took away last until the next touch, so go on working first.
+        XCTAssertTrue(empty.appears(timeout: 5))
+        waitStill(empty)
+        empty.drag(from: (0.3, 0.3), to: (0.6, 0.35))
+        XCTAssertTrue(inked.appears(timeout: 5))
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
             CFNotificationName("com.nairsh.margin.test.memoryWarning" as CFString), nil, nil, true)
-        XCTAssertTrue(wait("label == '1 editors'", editors), "only the tab on screen keeps its editor")
+        XCTAssertTrue(wait("label == '1 editors'", editors), "only the tab on screen keeps its editor. Now: \(editors.value ?? "")")
         XCTAssertEqual(tabTitles(app).count, 3)
         app.documentTab("Welcome to Margin").tap()
         XCTAssertTrue(wait("label == 'Page 2 of 3'", page))

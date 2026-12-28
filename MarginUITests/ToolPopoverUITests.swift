@@ -67,6 +67,27 @@ final class ToolPopoverUITests: XCTestCase {
         XCTAssertTrue(wait("exists == false", popup))
     }
 
+    /// With a tool's options open, one tap on another tool selects that one and closes them.
+    func testOneTapSwitchesToolsWhileOptionsAreOpen() {
+        let app = launch()
+        app.buttons["toolPen"].tap()
+        let popup = app.element("penPopover")
+        if !popup.appears(timeout: 2) { app.buttons["toolPen"].tap() }   // the pen was not in use yet
+        XCTAssertTrue(popup.appears(timeout: 5))
+        retapTool("toolEraser", app)
+        XCTAssertTrue(wait("isSelected == true", app.buttons["toolEraser"]))
+        XCTAssertTrue(popup.waitForNonExistence(timeout: 5))
+        shot("eraser after one tap", app)
+        let partial = app.buttons["eraserMode_partial"]
+        XCTAssertFalse(partial.exists, "one tap selects the tool, and doesn't open its options")
+        // The eraser's own options still open and close on its button.
+        app.buttons["toolEraser"].tap()
+        XCTAssertTrue(partial.appears(timeout: 5))
+        retapTool("toolEraser", app)
+        XCTAssertTrue(partial.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["toolEraser"].isSelected)
+    }
+
     /// THE-100: what the Pencil's double-tap and squeeze do, for each choice in the iPad's Settings.
     func testPencilGesturesSwitchToolsAndOpenTheirOptions() {
         func pencil(_ action: String) {
