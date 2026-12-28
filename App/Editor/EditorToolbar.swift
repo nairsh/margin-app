@@ -71,23 +71,24 @@ struct EditorToolbar: View {
     }
 
     private func shapeSnapButton(size: CGSize) -> some View {
-        Button { editor.toggleShapeSnap() } label: { glyph("pencil.tip.crop.circle", size: size, on: editor.shapeTool) }
+        Button { editor.toggleShapeSnap() } label: { glyph("pencil.and.ruler", size: size, on: editor.shapeTool) }
             .buttonStyle(.plain).foregroundStyle(editor.shapeTool ? .blue : .primary)
             .accessibilityLabel("Snap Drawn Shapes").accessibilityValue(editor.shapeTool ? "On" : "Off").accessibilityIdentifier("shapeToolButton")
             .largeContentViewer()
     }
 
     private func toolButton(_ tool: EditorTool, size: CGSize) -> some View {
-        Button {
-            if editor.tool == tool { optionsTool = tool }
+        let chosen = editor.isChosen(tool)
+        return Button {
+            if chosen { optionsTool = tool }
             else { editor.selectTool(tool) }
         } label: {
-            glyph(tool.symbol, size: size, on: editor.tool == tool)
-        }.buttonStyle(.plain).foregroundStyle(editor.tool == tool ? .blue : .primary)
+            glyph(tool.symbol, size: size, on: chosen)
+        }.buttonStyle(.plain).foregroundStyle(chosen ? .blue : .primary)
             .accessibilityLabel(tool.title).accessibilityIdentifier(tool.identifier)
             .accessibilityValue(editor.chromeToolValue(tool))
-            .accessibilityHint(editor.tool == tool ? "Opens \(tool.title) options" : "")
-            .accessibilityAddTraits(editor.tool == tool ? .isSelected : [])
+            .accessibilityHint(chosen ? "Opens \(tool.title) options" : "")
+            .accessibilityAddTraits(chosen ? .isSelected : [])
             .largeContentViewer()
             .toolKeyboardShortcut(tool)
             .popover(isPresented: Binding(get: { optionsTool == tool }, set: { if !$0 { optionsTool = nil } })) { optionsPanel }

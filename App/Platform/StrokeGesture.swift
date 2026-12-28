@@ -11,6 +11,7 @@ struct StrokeInput {
     var shapeTool = false
     var laserLine = false
     var rectangularLasso = false
+    var lassoKinds = Set(LassoKind.allCases)
 }
 
 /// What a finished gesture hands to the editor.
@@ -42,8 +43,13 @@ final class StrokeGesture {
     private var stretched: RecognizedShape?
     /// What the held shape took instead of the ink. It goes back if there was no hold.
     private var heldSamples: [StrokePoint] = []
+    private var startPoint = CGPoint.zero
+    /// The farthest the pointer got from where it landed, in page points.
+    private(set) var travel: CGFloat = 0
 
     var isActive: Bool { canvas != nil }
+    /// A held stroke became a clean shape; the canvas lets it be felt.
+    var snappedAt: ((CGPoint) -> Void)?
 
     /// `time` is the event's own timestamp (seconds since boot), here and below.
     func begin(on canvas: PlatformCanvas, at point: CGPoint, time: TimeInterval) {
@@ -56,7 +62,8 @@ final class StrokeGesture {
         stalled = false
         #endif
         holdPoint = point; holdSince = time
-        drawing.begin(canvas.input)
+        startPoint = point; travel = 0
+        drawing.begin(canvas.input, textHighlight: canvas.textHighlight)
         armHold()
     }
 
@@ -73,6 +80,7 @@ final class StrokeGesture {
         #if DEBUG
         if TestHooks.current.stallsMidStroke, !stalled, time - startTime > 0.75 { stalled = true; Thread.sleep(forTimeInterval: 1) }
         #endif
+        travel = max(travel, hypot(point.x - startPoint.x, point.y - startPoint.y))
         let dropped = dropFalseHold(samples)
         if let snapped {
             heldSamples += samples
@@ -148,6 +156,8 @@ final class StrokeGesture {
             self.holdTask = nil
             self.snapped = self.drawing.previewShape()
             guard let shape = self.snapped else { return }
+            self.drawing.pulseShape()
+            self.snappedAt?(self.drawing.endPoint ?? self.holdPoint)
             self.heldSamples = []
             self.snapPoint = self.drawing.endPoint ?? self.holdPoint
             if let point = Self.testContinuation(from: self.snapPoint) {

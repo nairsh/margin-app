@@ -42,10 +42,9 @@ public struct NewDocumentOptions: Equatable, Codable, Sendable {
     public var paper: PaperStyle
     public var paperSize: NewDocumentPaperSize
     public var orientation: NewDocumentOrientation
-    /// The title as typed. Empty means "Untitled Notebook" (the field's placeholder).
+    /// The title as typed. Empty means the dated name of `NewDocumentCreator.defaultTitle` (the field's placeholder).
     public var title = ""
 
-    public static let untitled = "Untitled Notebook"
     static let titleLimit = 120
 
     public init(paper: PaperStyle = .dottedPaper, paperSize: NewDocumentPaperSize = .a4,
@@ -76,13 +75,13 @@ public struct NewDocumentOptions: Equatable, Codable, Sendable {
 
     // MARK: Title
 
-    /// The trimmed title: what the notebook will be called.
-    public var resolvedTitle: String {
+    /// The trimmed title; nil when nothing was typed.
+    public var typedTitle: String? {
         let trimmed = title.trimmed
-        return trimmed.isEmpty ? Self.untitled : String(trimmed.prefix(Self.titleLimit))
+        return trimmed.isEmpty ? nil : String(trimmed.prefix(Self.titleLimit))
     }
 
-    /// A reason the title can't be used, or nil. An empty title is fine: it becomes "Untitled Notebook".
+    /// A reason the title can't be used, or nil. An empty title is fine: the notebook gets a dated name.
     public var titleProblem: String? {
         guard title.trimmed.count > Self.titleLimit else { return nil }
         return "Use \(Self.titleLimit) characters or fewer."
@@ -179,10 +178,25 @@ public enum NewDocumentCreator {
     public static func create(_ options: NewDocumentOptions, folderID: UUID?, in library: LibraryStore,
                               memory: NewDocumentMemory? = nil) throws -> NotebookSummary {
         let folder = folderID.flatMap { id in library.folders.contains { $0.id == id } ? id : nil }
-        let summary = try library.createNotebook(title: options.resolvedTitle, paper: options.paper, pageSize: options.pageSize,
+        let summary = try library.createNotebook(title: options.typedTitle ?? defaultTitle(folderID: folder, in: library), paper: options.paper, pageSize: options.pageSize,
                                                  coverColor: .black, folderID: folder)
         memory?.save(options)
         return summary
+    }
+
+    /// What a notebook nobody named is called: its folder and the day ("Biology · Dec 28"), or "Notebook · Dec 28" at the
+    /// top level. A second one that day gets a number (UX-112).
+    @MainActor
+    public static func defaultTitle(folderID: UUID?, in library: LibraryStore, now: Date = .now, calendar: Calendar = .current,
+                                    locale: Locale = .current) -> String {
+        let folder = folderID.flatMap { library.folder(for: $0)?.name.trimmed } ?? ""
+        let style = Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone).month(.abbreviated).day()
+        let name = "\(folder.isEmpty ? "Notebook" : String(folder.prefix(60))) · \(now.formatted(style))"
+        let taken = Set(library.notebooks.map(\.title))
+        guard taken.contains(name) else { return name }
+        var number = 2
+        while taken.contains("\(name) (\(number))") { number += 1 }
+        return "\(name) (\(number))"
     }
 
     /// The fast path: a notebook straight away with the last-used settings (Dotted A4 portrait the first time),

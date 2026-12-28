@@ -44,10 +44,13 @@ App/Library/SelectMove.swift                                SelectMoveUITests
 App/Library/FolderSheet.swift                               FoldersUITests SelectMoveUITests
 App/Library/RepairBanner.swift|App/Debug/DamageFixture.swift  RepairUITests LibrarySortUITests FoldersUITests
 App/Library/FolderTile.swift|App/Library/OrganisationViews.swift|App/Debug/FoldersFixture.swift  FoldersUITests
-App/Library/*                                               SMOKE GlideInkUITests FoldersUITests LibrarySortUITests SettingsEmptyStateUITests AccessibilitySizesUITests
+App/Platform/AlertText.swift                                FoldersUITests LibrarySortUITests
+App/Library/*                                               SMOKE LibraryHomeUITests GlideInkUITests FoldersUITests LibrarySortUITests SettingsEmptyStateUITests AccessibilitySizesUITests
 App/Editor/LassoSelection.swift|App/Editor/LineToolbar.swift  LassoUITests LineToolbarUITests
+App/Editor/CanvasMenu.swift|App/Editor/TextFormatBar.swift  WritingToolsUITests
 App/Editor/SendPagesSheet.swift                             SendPagesUITests
 App/Editor/PagePull.swift|App/Editor/PinchZoom.swift        PageDirectionUITests ZoomRotateUITests EditorBasicsUITests
+App/Editor/PageFastScroll.swift                             PDFSearchUITests PageNavigatorUITests
 App/Editor/PageNavigator.swift|App/Editor/PageManager.swift  PageNavigatorUITests OutlineBookmarksUITests UndoNoticesUITests SendPagesUITests
 App/Editor/DocumentTabs.swift|App/Debug/TabsFixture.swift  DocumentTabsUITests SplitViewUITests
 App/Editor/SplitEditor.swift                                SplitViewUITests
@@ -60,7 +63,7 @@ App/Editor/PageImageShare.swift                             SharePageImageUITest
 App/Editor/ConvertTextSheet.swift|App/Debug/ConvertTextFixture.swift  ConvertToTextUITests
 App/Editor/PageRecovery.swift|App/Debug/HistoryFixture.swift  VersionHistoryUITests
 App/Editor/CustomizeToolbarSheet.swift|App/Editor/DocumentMoreMenu.swift  DocumentMenuUITests
-App/Editor/ToolPopups.swift|App/Editor/EditorPopovers.swift|App/Editor/EditorToolTray.swift|App/Editor/ToolOptionsStore.swift  ToolPopoverUITests PenPresetsUITests ShapesUITests DocumentTabsUITests
+App/Editor/ToolPopups.swift|App/Editor/EditorPopovers.swift|App/Editor/EditorToolTray.swift|App/Editor/ToolOptionsStore.swift  ToolPopoverUITests PenPresetsUITests ShapesUITests DocumentTabsUITests WritingToolsUITests
 App/Editor/EditorView.swift                                 SMOKE GlideInkUITests EditorBasicsUITests ToolPopoverUITests DocumentMenuUITests ZoomRotateUITests LassoUITests FocusModeUITests SelectionKeysUITests SheetErrorsUITests PageDirectionUITests
 App/Editor/*                                                SMOKE GlideInkUITests EditorBasicsUITests ToolPopoverUITests DocumentMenuUITests ZoomRotateUITests LassoUITests FocusModeUITests
 App/Debug/ScreenshotFixture.swift                           SplitViewUITests AccessibilitySizesUITests
@@ -70,9 +73,11 @@ App/Debug/TestProbes.swift                                  AccessibilitySizesUI
 App/WindowErrors.swift                                      SMOKE SheetErrorsUITests SelectionKeysUITests
 App/Platform/PageGlide.swift                                GlideInkUITests FocusModeUITests
 App/Platform/PencilGestures.swift                           ToolPopoverUITests
+App/Platform/UnlockedPDF.swift                              PDFSearchUITests
 App/Platform/PDFTextLines.swift                             ToolPopoverUITests
+App/Platform/WindowTheme.swift                              AccessibilitySizesUITests
 App/Platform/TextFocus.swift                                SelectionKeysUITests FindInDocumentUITests LassoUITests
-App/Platform/StrokeGesture.swift|App/Platform/PlatformCanvas.swift|App/Platform/CanvasLayers.swift  SMOKE GlideInkUITests ShapesUITests EditorBasicsUITests ZoomRotateUITests PageRenderingUITests
+App/Platform/StrokeGesture.swift|App/Platform/PlatformCanvas.swift|App/Platform/CanvasLayers.swift  SMOKE GlideInkUITests ShapesUITests EditorBasicsUITests ZoomRotateUITests PageRenderingUITests WritingToolsUITests
 App/Platform/*                                              SMOKE EditorBasicsUITests ZoomRotateUITests PageRenderingUITests
 App/MarginApp.swift                                         SMOKE SheetErrorsUITests SelectionKeysUITests
 App/DesignSystem/ReorderDrop.swift|App/DesignSystem/ToggleListPopover.swift  SMOKE SettingsEmptyStateUITests PageNavigatorUITests

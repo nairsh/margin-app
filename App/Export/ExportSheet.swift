@@ -2,9 +2,9 @@ import MarginCore
 import SwiftUI
 
 // Figma: 136:41921 (N13 Export sheet, iPad), 140:20164 (M10 Mac export sheet), 139:95746 (B8 export in progress)
-/// The V3.5 export sheet: Cancel / Export “Title” / Export…, format cards (PDF, Image, Margin file),
+/// The V3.5 export sheet: Cancel / Export “Title” / Export, format cards (PDF, Image, Margin file),
 /// pages (All n / Current / Range / Selected), options for the format, and the file name. While exporting it shows
-/// B8's progress card with Cancel Export; afterwards the result with Share / Save. Export… shares (iOS) or opens the
+/// B8's progress card with Cancel Export; afterwards the result with Share / Save. Export shares (iOS) or opens the
 /// save panel (Mac) as soon as the file is ready.
 struct ExportSheet: View {
     @Bindable var runner: ExportRunner
@@ -28,6 +28,8 @@ struct ExportSheet: View {
     /// Read once when the sheet opens (the sheet is modal over the document).
     @State private var title = "Notebook"
     @State private var pages: [UUID] = []
+    /// The pages with lines, dots or a grid. An imported PDF has none, and the option would seem to be about the PDF.
+    @State private var ruled: Set<UUID> = []
 
     private var pageScope: ExportPageScope {
         // A Margin file always holds every page (its recordings, cards and PDFs span the notebook).
@@ -56,18 +58,12 @@ struct ExportSheet: View {
 
     var body: some View {
         MSheet {
-            #if os(iOS)
-            if runner.running {
-                Text("Exporting “\(title)”").mText(.headline).accessibilityAddTraits(.isHeader)
-            } else { header }
-            #else
             header
-            #endif
         } content: {
             if runner.running {
-                progressCard
+                steady(progressCard)
             } else if let output = runner.output {
-                result(output)
+                steady(result(output))
             } else {
                 // Asks for its content's height (Figma hugs its content) and scrolls when that doesn't fit (large text).
                 // One view tree, so the range field keeps focus when an error line appears.
@@ -88,13 +84,14 @@ struct ExportSheet: View {
         .frame(width: 560)
         .frame(minHeight: 430)
         #else
-        .frame(idealWidth: runner.running ? 460 : 560)
+        .frame(idealWidth: 560)
         .presentationSizing(.form.fitted(horizontal: true, vertical: true))
         #endif
         .onAppear {
             if let notebook = try? runner.session.library.currentNotebook(runner.notebookID) {
                 title = notebook.title.isEmpty ? "Untitled" : notebook.title
                 pages = notebook.pages.map(\.id)
+                ruled = Set(notebook.pages.filter(\.showsPaperTemplate).map(\.id))
             }
             if let selectedPageIDs, !selectedPageIDs.isEmpty, kind.allowsPageSubset { scope = .selected }
             fileName = ExportFileName.suggested(title: title, kind: kind, pageCount: pageCount)
@@ -102,6 +99,11 @@ struct ExportSheet: View {
         .onChange(of: kind) { if !kind.allowsPageSubset { scope = .all }; renameForFormat() }
         .onChange(of: scope) { renameForFormat(); if scope == .custom { rangeFocused = true } }
         .onChange(of: rangeText) { renameForFormat() }
+    }
+
+    /// As tall as the options were, so the sheet keeps its size from the first choice to the finished file.
+    private func steady(_ content: some View) -> some View {
+        content.frame(minHeight: min(optionsHeight, 420), alignment: .center)
     }
 
     // MARK: Header
@@ -112,10 +114,18 @@ struct ExportSheet: View {
                          confirmTitle: "Done", confirmDisabled: runner.busy, confirm: runner.running ? nil : { dismiss() },
                          confirmIdentifier: "exportDone")
         } else {
-            MSheetHeader(title: "Export “\(title)”", cancel: { dismiss() }, confirmTitle: "Export…",
+            MSheetHeader(title: "Export “\(title)”", cancel: { dismiss() }, confirmTitle: Self.confirmTitle,
                          confirmDisabled: !canExport, confirm: start,
                          cancelIdentifier: "exportDismiss", confirmIdentifier: "exportConfirm")
         }
+    }
+
+    /// "…" only where a question follows: the Mac asks where to save, the iPad starts at once.
+    private static var confirmTitle: String { MPlatformMetrics.current.isMac ? "Export…" : "Export" }
+
+    private var offersPaper: Bool {
+        guard case .success(let ids) = resolved else { return !ruled.isEmpty }
+        return !ruled.isDisjoint(with: ids ?? pages)
     }
 
     private var canExport: Bool {
@@ -154,11 +164,15 @@ struct ExportSheet: View {
                 Text(TransferMessage.bundleAllPages).mText(.caption).foregroundStyle(DS.token.textSecondary)
                     .accessibilityIdentifier("exportBundleAllPages")
             }
+            if scope == .custom, case .success(let ids?) = resolved {
+                Text("\(pageCountText(ids.count)) selected").mText(.caption).foregroundStyle(DS.token.textSecondary)
+                    .accessibilityIdentifier("exportRangeCount")
+            }
             if let message = optionMessage {
                 Text(message).mText(.caption).foregroundStyle(DS.token.accentRed)
                     .accessibilityIdentifier("exportRangeError")
             }
-            optionRows
+            if kind == .bundle || offersPaper { optionRows }
             if let message = runner.message { messageBlock(message) }
             VStack(alignment: .leading, spacing: 6) {
                 MSectionLabel(title: "File name")
@@ -176,7 +190,7 @@ struct ExportSheet: View {
         let subset = kind.allowsPageSubset
         var items: [MSegmented<Scope>.Item] = [
             .init(id: .all, title: "All \(pages.count)", identifier: "exportRange_all"),
-            .init(id: .current, title: "Current", identifier: "exportRange_current", enabled: subset && currentPageID != nil),
+            .init(id: .current, title: currentTitle, identifier: "exportRange_current", enabled: subset && currentPageID != nil),
             .init(id: .custom, title: "Range", identifier: "exportRange_custom", enabled: subset),
         ]
         // Only offered with a selection (from Manage pages); a dimmed segment would read "Coming soon".
@@ -184,6 +198,11 @@ struct ExportSheet: View {
             items.append(.init(id: .selected, title: "Selected \(selectedPageIDs.count)", identifier: "exportRange_selected", enabled: subset))
         }
         return items
+    }
+
+    /// "Current (p. 2)": the sheet covers the page number.
+    private var currentTitle: String {
+        currentPageID.flatMap(pages.firstIndex(of:)).map { "Current (p. \($0 + 1))" } ?? "Current"
     }
 
     private var rangeField: some View {
@@ -198,7 +217,7 @@ struct ExportSheet: View {
             .accessibilityIdentifier("exportRangeField")
     }
 
-    /// Shown only once something was typed (an empty range just keeps Export… disabled).
+    /// Shown only once something was typed (an empty range just keeps Export disabled).
     private var optionMessage: String? {
         guard case .failure(let error) = resolved else { return nil }
         if error == .emptyRange && rangeText.trimmingCharacters(in: .whitespaces).isEmpty { return nil }
@@ -241,7 +260,6 @@ struct ExportSheet: View {
                     // The row draws the title; the switch keeps it as its VoiceOver label.
                     Toggle("Include the paper (lines, dots)", isOn: $includeTemplate)
                         .labelsHidden().toggleStyle(.marginSwitch)
-                        .mHitOutset()
                         .accessibilityIdentifier("exportIncludeTemplate")
                 }
             case .bundle:
@@ -321,7 +339,7 @@ struct ExportSheet: View {
             }
             HStack(spacing: 10) {
                 #if os(iOS)
-                Button("Share…", systemImage: "square.and.arrow.up") { runner.share(output) }
+                Button("Share or Save…", systemImage: "square.and.arrow.up") { runner.share(output) }
                     .buttonStyle(.mPrimary).disabled(runner.preparingShare).accessibilityIdentifier("shareExportButton")
                 #else
                 Button("Save…", systemImage: "square.and.arrow.down") { runner.share(output) }

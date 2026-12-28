@@ -16,7 +16,8 @@ public enum StrokeGeometry {
             switch penStyle {
             case .fountain: return w / 2 * (0.35 + 0.65 * p)
             case .ball: return w / 2
-            case .brush: return w / 2 * (0.1 + 0.9 * p * p)
+            // Never a hairline: from a tenth of the width, a small loop had clubs at its top and notches beside them.
+            case .brush: return w / 2 * (0.28 + 0.72 * p * p)
             }
         case .pencil: return w / 2 * 0.75 * (0.5 + 0.5 * p)
         case .highlighter: return w / 2

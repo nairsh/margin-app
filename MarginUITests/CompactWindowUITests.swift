@@ -9,7 +9,7 @@ final class CompactWindowUITests: XCTestCase {
         let app = launchApp(Seed.ai())
         narrowWindow(app)
 
-        for id in ["backToLibraryButton", "toolPen", "undoButton", "editorMoreButton"] {
+        for id in ["backToLibraryButton", "toolPen", "undoButton", "redoButton", "editorMoreButton"] {
             XCTAssertTrue(app.buttons[id].isHittable, "\(id) fits a narrow window")
         }
         shot("editor compact")
@@ -19,6 +19,12 @@ final class CompactWindowUITests: XCTestCase {
         XCTAssertTrue(thumbnail.appears(timeout: 5))
         XCTAssertEqual(thumbnail.label, "Page 1")
         shot("page thumbnails compact")
+        thumbnail.tap()
+        XCTAssertTrue(wait("exists == false", thumbnail, timeout: 5))
+        // The page number opens them too.
+        app.staticTexts["currentPageLabel"].point(0.5, 0.5).tap()
+        XCTAssertTrue(thumbnail.appears(timeout: 5))
+        waitStill(thumbnail)
         thumbnail.tap()
         XCTAssertTrue(wait("exists == false", thumbnail, timeout: 5))
 
@@ -34,7 +40,7 @@ final class CompactWindowUITests: XCTestCase {
         app.buttons["settingsButton"].tap()
         // Every section of the wide sheet is here too, one under the other.
         XCTAssertTrue(app.switches["aiToggle"].appears(timeout: 5))
-        for id in ["settingsStartScreen", "settingsDefaultPaper", "settingsItemCounts", "settingsNewTab", "quickNewNotebookSwitch",
+        for id in ["settingsStartScreen", "settingsDefaultPaper", "settingsItemCounts", "settingsNewTab",
                    "drawWithFingerToggle", "spellcheckToggle", "themePicker", "storageUsed"] {
             XCTAssertTrue(app.descendants(matching: .any)[id].exists, "\(id) can be reached in a narrow window")
         }

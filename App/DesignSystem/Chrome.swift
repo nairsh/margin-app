@@ -66,6 +66,7 @@ struct DocumentTitleMenu: View {
             }
         }
         .buttonStyle(MTitleMenuStyle())
+        .accessibilityShowsLargeContentViewer { Text(title) }   // the bar's text stops growing at XXXL
         .accessibilityLabel("\(title), document menu")
         .accessibilityIdentifier("documentTitleMenu")
     }
@@ -112,7 +113,9 @@ private struct MTitleMenuStyle: ButtonStyle {
 struct WorkspaceChrome {
     var sidebarHidden: Bool
     var toggleSidebar: () -> Void
+    /// Back to the library, and the name of the page it goes to ("Home", "Biology").
     var home: () -> Void
+    var homeTitle: String
     /// B6: the iPad toolbar's sync status button; the workspace draws the menu, above the pages.
     var openSyncMenu: () -> Void
     var documentCommands: CommandHandlers
@@ -131,9 +134,12 @@ extension EnvironmentValues {
 
 // MARK: - Sidebar
 
+/// How far each level of folders moves in.
+private let mSidebarIndent: CGFloat = 16
+
 /// Figma: V3.5/SidebarRow `118:1180`. A 44 pt band (28 on Mac) with a 34 pt pill inside: optional disclosure 14,
-/// icon 18, label (V3.5 iPad/Navigation, Medium when selected) and a count. Nested folders indent the pill by 14 pt
-/// per level. Selected = `control/active`, hover = `control/hover`.
+/// icon 18, label (V3.5 iPad/Navigation, Medium when selected) and a count. Nested folders indent the row by
+/// `mSidebarIndent` per level. Selected = `control/active`, hover = `control/hover`.
 struct MSidebarRow<Icon: View>: View {
     let title: String
     var count: Int? = nil
@@ -141,6 +147,8 @@ struct MSidebarRow<Icon: View>: View {
     var level = 0
     /// nil: no disclosure. Otherwise the folder's expanded state; the chevron toggles it.
     var expanded: Binding<Bool>? = nil
+    /// Keeps the chevron's room on a row that has none, so it lines up with its neighbours that do.
+    var reservesDisclosure = false
     /// The chevron at the row's end, so its icon lines up with rows that don't open.
     var trailingChevron = false
     let action: () -> Void
@@ -159,7 +167,7 @@ struct MSidebarRow<Icon: View>: View {
             : titleStyle.font
         Button(action: action) {
             HStack(spacing: mac ? 6 : accessible ? 14 : 8) {
-                if expanded != nil && !trailingChevron { Color.clear.frame(width: mac ? 12 : 14, height: mac ? 12 : 14) }
+                if (expanded != nil || reservesDisclosure) && !trailingChevron { Color.clear.frame(width: mac ? 12 : 14, height: mac ? 12 : 14) }
                 icon().frame(width: iconSize, height: iconSize).accessibilityHidden(true)
                 Text(title).font(titleFont)
                     .foregroundStyle(DS.token.textPrimary).lineLimit(accessible ? nil : 1).truncationMode(.tail)
@@ -169,7 +177,7 @@ struct MSidebarRow<Icon: View>: View {
                     Text("\(count)").mText(mac ? .macCaption : .footnote).foregroundStyle(DS.token.textSecondary)
                 }
             }
-            .padding(.leading, (mac ? 6 : accessible ? 12 : 8) + CGFloat(level) * 14).padding(.trailing, (mac ? 8 : 10) + (trailingChevron && expanded != nil ? 26 : 0))
+            .padding(.leading, (mac ? 6 : accessible ? 12 : 8) + CGFloat(level) * mSidebarIndent).padding(.trailing, (mac ? 8 : 10) + (trailingChevron && expanded != nil ? 26 : 0))
         }
         .buttonStyle(MSidebarRowStyle(selected: selected, rowHeight: rowHeight, accessible: accessible))
         .overlay(alignment: trailingChevron ? .trailing : .leading) {
@@ -181,7 +189,7 @@ struct MSidebarRow<Icon: View>: View {
                         .frame(width: trailingChevron ? 36 : mac ? 20 : 30, height: rowHeight).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .padding(.leading, trailingChevron ? 0 : (mac ? 6 : 8) + CGFloat(level) * 14 - (mac ? 4 : 8))
+                .padding(.leading, trailingChevron ? 0 : (mac ? 6 : 8) + CGFloat(level) * mSidebarIndent - (mac ? 4 : 8))
                 // One element per row: the chevron is the row's Expand / Collapse action for VoiceOver.
                 .accessibilityHidden(true)
             }
@@ -212,7 +220,8 @@ private struct MSidebarRowStyle: ButtonStyle {
             // At the accessibility sizes a long name takes more lines and the row grows with it (B4b: nothing is cut).
             .frame(minHeight: accessible ? rowHeight : nil)
             .frame(maxWidth: .infinity, maxHeight: accessible ? nil : .infinity, alignment: .leading)
-            .background(selected || configuration.isPressed ? DS.token.controlActive : hovered ? DS.token.controlHover : .clear,
+            // `control/active` can hardly be told from the sidebar behind it: the open place has the accent's tint.
+            .background(selected ? DS.token.controlSelected : configuration.isPressed ? DS.token.controlActive : hovered ? DS.token.controlHover : .clear,
                         in: shape)
             .mFocusRing(shape, inside: true)
             .padding(.vertical, metrics.isMac ? 2 : accessible ? 0 : 5)
@@ -225,11 +234,14 @@ private struct MSidebarRowStyle: ButtonStyle {
 /// The sidebar's section heading ("Folders", "Tags"): V3.5 iPad/Section, `text/secondary`, 10 pt above.
 struct MSidebarSection: View {
     let title: String
+    /// The heading has a button at its end: on iPad it is 44 pt high, so the button doesn't reach over the first row.
+    var hasButton = false
     @Environment(\.mMetrics) private var metrics
     var body: some View {
+        let tall = hasButton && !metrics.isMac
         Text(title).mText(metrics.isMac ? .macSection : .section).foregroundStyle(DS.token.textSecondary)
-            .padding(.leading, metrics.isMac ? 6 : 8).padding(.top, 10).padding(.bottom, 2)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, metrics.isMac ? 6 : 8).padding(.top, tall ? 0 : 10).padding(.bottom, tall ? 0 : 2)
+            .frame(maxWidth: .infinity, minHeight: tall ? metrics.hitTarget : nil, alignment: .leading)
             .accessibilityAddTraits(.isHeader)
     }
 }
@@ -273,7 +285,7 @@ private struct MFolderGlyphShape: Shape {
 
 // MARK: - Tabs
 
-/// Figma: V3.5/Tab `118:1075`. iPad: 36 pt, radius 9, type icon 16 and title. Active: `surface/raised` with a
+/// Figma: V3.5/Tab `118:1075`. iPad: 36 pt in a 44 pt touch area, radius 9, type icon 16 and title. Active: `surface/raised` with a
 /// `border/subtle` edge and a small shadow, Medium title, a chevron that opens the document menu and a 32 pt close
 /// target. Inactive: no surface, `text/secondary`; hover adds `control/hover` and the close button.
 /// Mac (V3.5/MacTabStrip `119:1392`): 28 pt, radius 6, icon 14, 13 pt title, 20 pt close; no chevron, because the
@@ -323,16 +335,19 @@ struct MTab<MenuContent: View>: View {
             }
         }
         .padding(.trailing, 4)
-        .frame(width: width, height: mac ? 28 : 36)
+        .frame(width: width, height: mac ? 28 : 44)
         .background {
-            if active {
-                shape.fill(DS.token.surfaceRaised).overlay(shape.strokeBorder(DS.token.borderSubtle))
-                    .shadow(color: .black.opacity(0.08), radius: 0.75, y: 1)
-            } else if hovered {
-                shape.fill(DS.token.controlHover)
+            Group {
+                if active {
+                    shape.fill(DS.token.surfaceRaised).overlay(shape.strokeBorder(DS.token.borderSubtle))
+                        .shadow(color: .black.opacity(0.08), radius: 0.75, y: 1)
+                } else if hovered {
+                    shape.fill(DS.token.controlHover)
+                }
             }
+            .padding(.vertical, mac ? 0 : 4)
         }
-        .contentShape(shape)
+        .contentShape(Rectangle())
         .onHover { hovered = $0 }
     }
 
@@ -376,8 +391,8 @@ struct MTabOverflowLabel: View {
 
 // MARK: - Page pill
 
-/// Figma: V3.5/PagePill `117:1018`. "1 / 3" on light glass in the bottom-trailing corner, 30 pt visible in a 44 pt
-/// target. The zoom ("· 150 %") shows only while pinching or while zoomed away from fit; tapping it fits again.
+/// Figma: V3.5/PagePill `117:1018`. "1 / 3" on opaque glass in the bottom-trailing corner, 30 pt visible in a 44 pt
+/// target. The zoom ("· 150 %") shows only while the page isn't at fit width; tapping it fits again.
 /// Tap the pill: the page strip. Long-press: zoom choices.
 struct MPagePill<Menu: View>: View {
     let page: Int
@@ -386,39 +401,69 @@ struct MPagePill<Menu: View>: View {
     let showsZoom: Bool
     let fit: () -> Void
     let showPages: () -> Void
+    /// What `showPages` does, for VoiceOver and Voice Control.
+    var pagesLabel = "Show pages"
+    /// Left to right: turns the page by -1 or 1. nil hides the arrows.
+    var turn: ((Int) -> Void)? = nil
     @ViewBuilder let menu: () -> Menu
 
     var body: some View {
         HStack(spacing: 0) {
+            if let turn { PageTurnButton(delta: -1, enabled: page > 1) { turn(-1) }.padding(.leading, -10).padding(.trailing, 2) }
             Text("\(page) / \(count)").mText(.caption).monospacedDigit().foregroundStyle(DS.token.textPrimary)
                 // A plain text element with the old status strip's identifier (UI tests and VoiceOver read it).
                 .accessibilityRepresentation { Text("Page \(page) of \(count)").accessibilityIdentifier("currentPageLabel") }
-            Button(action: fit) {
-                Text("· \(zoomLabel)").mText(.caption).monospacedDigit()
-                    .foregroundStyle(showsZoom ? DS.token.textSecondary : .clear)
-                    .fixedSize().padding(.leading, 6)
-                    .mHitOutset()   // 30 pt pill text: 44 pt hit region on iPad
+            // Only there while it shows: an invisible button would lie over the page number (VoiceOver, Voice Control).
+            if showsZoom {
+                Button(action: fit) {
+                    HStack(spacing: 5) { Text("·"); Text(zoomLabel).monospacedDigit() }.mText(.caption)
+                        .foregroundStyle(DS.token.textSecondary)
+                        .fixedSize().padding(.leading, 5)
+                        // Each number at its full width at once: while its width animated, "200%" was drawn as "…".
+                        .transaction { $0.animation = nil }
+                        .mHitOutset()   // 30 pt pill text: 44 pt hit region on iPad
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(EditorZoom.wholeTitle).accessibilityValue(zoomLabel).accessibilityIdentifier("fitWidthButton")
+                .zIndex(1)   // over the chevron's larger hit region
+                .transition(DS.motion.fade)
+            }
+            // The pill's button for VoiceOver and Voice Control; a tap anywhere else on the pill does the same.
+            Button(action: showPages) {
+                Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).frame(width: 12, height: 12)
+                    .foregroundStyle(DS.token.textSecondary).padding(.leading, 6)
+                    .mHitOutset()
             }
             .buttonStyle(.plain)
-            .frame(width: showsZoom ? nil : 0, alignment: .leading).clipped()
-            .allowsHitTesting(showsZoom)
-            .accessibilityHidden(!showsZoom)
-            .accessibilityLabel("Fit page").accessibilityValue(zoomLabel).accessibilityIdentifier("fitWidthButton")
-            Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).frame(width: 12, height: 12)
-                .foregroundStyle(DS.token.textSecondary).accessibilityHidden(true).padding(.leading, 6)
-                .mHitOutset().onTapGesture(perform: showPages)   // a 44 pt button so VoiceOver can open the strip
+            .accessibilityLabel(pagesLabel).accessibilityIdentifier("pagePillButton")
+            if let turn { PageTurnButton(delta: 1, enabled: page < count) { turn(1) }.padding(.leading, 2).padding(.trailing, -8) }
         }
         .mTypeRole(.toolbar)
         .padding(.leading, 12).padding(.trailing, 10).frame(height: 30)
-        .mGlass(in: Capsule())
+        .mGlass(in: Capsule(), opaque: true)   // it lies on ink and photos
         .frame(height: 44).contentShape(Rectangle())
         .onTapGesture(perform: showPages)
         .contextMenu { menu() }
         .accessibilityElement(children: .contain)
-        // VoiceOver gets a button for the pill itself: tapping it opens the page strip (the "n / m" text stays a
-        // text element for tests; the zoom button is a real button only while it shows).
-        .accessibilityAction(named: "Show pages", showPages)
         .animation(DS.motion.quick, value: showsZoom)
+    }
+}
+
+/// The arrows beside the page number while pages go from left to right: they show which way the pages go, and turn them
+/// also when a finger draws.
+struct PageTurnButton: View {
+    let delta: Int
+    let enabled: Bool
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: delta < 0 ? "chevron.left" : "chevron.right").mText(.calloutMedium)
+                .foregroundStyle(DS.token.textPrimary).opacity(enabled ? 1 : 0.35)
+                .frame(width: 36, height: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).disabled(!enabled)
+        .accessibilityLabel(delta < 0 ? "Previous page" : "Next page")
+        .accessibilityIdentifier(delta < 0 ? "previousPageButton" : "nextPageButton")
     }
 }
 

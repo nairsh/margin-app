@@ -9,7 +9,7 @@ import Synchronization
 /// long as the time recorded.
 final class AudioCapture: @unchecked Sendable {
     static let shared = AudioCapture()
-    struct Finished { let file: RecordingFile; let url: URL; let startedAt: Date; let duration: TimeInterval }
+    struct Finished { let file: RecordingFile; let url: URL; let startedAt: Date; let duration: TimeInterval; let pauses: [RecordingPause] }
     enum Failure: LocalizedError {
         case busy, couldNotStart
         var errorDescription: String? {
@@ -29,6 +29,11 @@ final class AudioCapture: @unchecked Sendable {
         let startedAt: Date
         var recorder: AVAudioRecorder? = nil
         var end: RecorderEnd? = nil   // the recorder's delegate is weak
+        var pauses: [RecordingPause] = []
+        /// Seconds into the audio where it stands still now; nil while it records.
+        var pausedAt: TimeInterval? = nil
+        /// Seconds since the start, without the finished pauses.
+        func recorded(at date: Date) -> TimeInterval { date.timeIntervalSince(startedAt) - pauses.reduce(0) { $0 + $1.length } }
     }
     /// Only touched on `queue`.
     private var capture: Capture? { didSet { recordingNow.withLock { $0 = capture != nil } } }
@@ -56,8 +61,44 @@ final class AudioCapture: @unchecked Sendable {
     /// Calls back on the main queue when a recording is on but its recorder has ended by itself.
     func ifRecorderEnded(_ then: @escaping @MainActor @Sendable () -> Void) {
         queue.async {
-            guard let recorder = self.capture?.recorder, !recorder.isRecording else { return }
+            guard let capture = self.capture, capture.pausedAt == nil, let recorder = capture.recorder, !recorder.isRecording else { return }
             DispatchQueue.main.async { MainActor.assumeIsolated(then) }
+        }
+    }
+
+    /// Pauses the recording, or goes on in the same file. Returns the pauses so far; nil when nothing is recording or it
+    /// couldn't go on.
+    func setPaused(_ paused: Bool) async -> [RecordingPause]? {
+        await withCheckedContinuation { done in queue.async { done.resume(returning: self.setPausedOnQueue(paused)) } }
+    }
+
+    private func setPausedOnQueue(_ paused: Bool) -> [RecordingPause]? {
+        guard var capture else { return nil }
+        if paused, capture.pausedAt == nil {
+            capture.pausedAt = capture.recorder?.currentTime ?? capture.recorded(at: .now)
+            capture.recorder?.pause()
+        } else if !paused, let at = capture.pausedAt {
+            if let recorder = capture.recorder, !recorder.record() { return nil }
+            // Measured on the clock of the ink, so what is written next lies at the right place in the audio.
+            capture.pauses.append(RecordingPause(at: at, length: max(0, capture.recorded(at: .now) - at)))
+            capture.pausedAt = nil
+            // Beside the audio, for a sweep after a crash. Without it the recording is still whole, only its ink is out of step.
+            try? RecordingRecovery.savePauses(capture.pauses, of: capture.file, in: capture.url.deletingLastPathComponent())
+        }
+        self.capture = capture
+        return capture.pauses
+    }
+
+    /// How loud it is now, 0...1. The fake recorder hears the same sound all the time.
+    func level() async -> Double {
+        await withCheckedContinuation { done in
+            queue.async {
+                guard let capture = self.capture, capture.pausedAt == nil else { return done.resume(returning: 0) }
+                guard let recorder = capture.recorder else { return done.resume(returning: 0.6) }
+                recorder.updateMeters()
+                // Speech is about -40 to -10 dB.
+                done.resume(returning: min(1, max(0, (Double(recorder.averagePower(forChannel: 0)) + 50) / 45)))
+            }
         }
     }
 
@@ -105,6 +146,7 @@ final class AudioCapture: @unchecked Sendable {
             AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue,
         ])
         defer { if !started { recorder.deleteRecording() } }   // nothing was captured: leave no empty file behind
+        recorder.isMeteringEnabled = true   // the bar shows that the microphone hears something
         guard recorder.prepareToRecord() else { throw Failure.couldNotStart }
         // Drift contract (docs/study-ai.md): read the recorder's device clock and Date() back to back, then start
         // capture at a known device time, so startedAt is the first sample's time, not the button press.
@@ -139,7 +181,7 @@ final class AudioCapture: @unchecked Sendable {
                 #endif
             } else {
                 // ponytail: the fake caps a test recording at 10 minutes.
-                try Self.writeTone(to: url, seconds: min(600, max(1, Date().timeIntervalSince(startedAt))))
+                try Self.writeTone(to: url, seconds: min(600, max(1, capture.pausedAt ?? capture.recorded(at: .now))))
             }
             // Duration from the saved file, not a timer.
             let done: RecordingRecovery.Found
@@ -148,12 +190,12 @@ final class AudioCapture: @unchecked Sendable {
             } catch {
                 // Stopped right after the tap: nothing to keep. Otherwise the file stays for the user.
                 guard Date().timeIntervalSince(startedAt) < 1, RecordingRecovery.isTooShort(url) else { throw error }
-                try? FileManager.default.removeItem(at: url)
+                try? RecordingRecovery.remove(capture.file, at: url)
                 return nil
             }
             let duration = done.duration ?? 0
-            if duration < RecordingRecovery.shortest { try? FileManager.default.removeItem(at: done.url); return nil }
-            return Finished(file: done.file, url: done.url, startedAt: startedAt, duration: duration)
+            if duration < RecordingRecovery.shortest { try? RecordingRecovery.remove(done.file, at: done.url); return nil }
+            return Finished(file: done.file, url: done.url, startedAt: startedAt, duration: duration, pauses: capture.pauses)
         }
     }
 
@@ -237,7 +279,12 @@ final class AudioController {
     /// Asked to play while waiting: plays as soon as its audio arrives (`reload` runs after every sync merge).
     @ObservationIgnored private var playWhenDownloaded: UUID?
     /// Set while this notebook is recording.
-    private(set) var recordingSince: Date?
+    private(set) var recordingSince: Date? { didSet { pausedAt = nil; pausedTime = 0 } }
+    /// When the running recording was paused; nil while it records.
+    private(set) var pausedAt: Date?
+    /// Seconds of the pauses that are over.
+    private(set) var pausedTime: TimeInterval = 0
+    @ObservationIgnored private var switchingPause = false
     var micDenied = false
     var showList = false
     /// Record once the list has closed: an alert ("Microphone is off") can't open while a sheet is closing.
@@ -343,6 +390,30 @@ final class AudioController {
         if stopWhenStarted { stopRecording() }
     }
 
+    func togglePause() {
+        guard let since = recordingSince, !switchingPause else { return }
+        switchingPause = true
+        let pausing = pausedAt == nil
+        Task {
+            defer { switchingPause = false }
+            let pauses = await AudioCapture.shared.setPaused(pausing)
+            guard recordingSince == since else { return }   // stopped meanwhile
+            guard let pauses else {
+                if stopRecording() { notify("Recording couldn't go on, perhaps because something else uses the microphone. What was recorded is saved.") }
+                return
+            }
+            pausedTime = pauses.reduce(0) { $0 + $1.length }
+            pausedAt = pausing ? .now : nil
+            AccessibilityNotification.Announcement(pausing ? "Recording paused" : "Recording resumed").post()
+        }
+    }
+
+    /// Seconds recorded, without the pauses.
+    func recordedTime(at date: Date) -> TimeInterval {
+        guard let recordingSince else { return 0 }
+        return (pausedAt ?? date).timeIntervalSince(recordingSince) - pausedTime
+    }
+
     /// The recorder stopped by itself. Without this the bar would go on counting with nothing being recorded.
     private func recorderEnded(_ file: RecordingFile) {
         guard recordingSince != nil, recordingFile == file, stopRecording() else { return }
@@ -385,8 +456,8 @@ final class AudioController {
         // A notebook purged by sync while recording: the audio goes to its recovered copy instead.
         let title = document.notebook.title
         let saved = try library.saveRecording(notebookID: document.notebook.id, fileAt: done.url, startedAt: done.startedAt,
-                                              duration: done.duration, title: title, id: done.file.recordingID)
-        try? FileManager.default.removeItem(at: done.url)
+                                              duration: done.duration, pauses: done.pauses, title: title, id: done.file.recordingID)
+        try? RecordingRecovery.remove(done.file, at: done.url)
         if saved.recovered { notify("This notebook was deleted on another device. Your recording was kept in “\(title) (Recovered)”.") }
     }
 
@@ -437,6 +508,11 @@ final class AudioController {
     private func interruptionBegan(_ reason: AVAudioSession.InterruptionReason?) {
         guard recordingSince != nil else { return }
         if reason == .routeDisconnected { return endRecording("the microphone was disconnected") }
+        // A paused one doesn't start again by itself.
+        guard pausedAt == nil else {
+            if stopRecording(interrupted: true) { notify("Something else, like a phone call, needs the microphone. Your paused recording is saved.") }
+            return
+        }
         interrupted = (.now, reason == .builtInMicMuted)
         if stopRecording(interrupted: true) {
             notify("Something else, like a phone call, needs the microphone. The recording until now is saved, and a new one starts when the microphone is free.")
@@ -503,7 +579,29 @@ final class AudioController {
         reload()
     }
 
+    func rename(_ recording: AudioRecording, to title: String) {
+        do { try library.renameRecording(recording.id, in: document.notebook.id, to: title) } catch { report(error.localizedDescription) }
+        reload()
+        if let current, let renamed = recordings.first(where: { $0.id == current.id }) { self.current = renamed }
+    }
+
+    /// The numbers of the pages written on during each recording. A page at a time: a notebook can have hundreds.
+    func pagesWritten() async -> [UUID: [Int]] {
+        var found: [UUID: [Int]] = [:]
+        guard let oldest = recordings.map(\.startedAt).min() else { return found }
+        for (index, page) in document.notebook.pages.enumerated() where page.modifiedAt >= oldest {
+            guard !Task.isCancelled else { return found }
+            guard let content = try? await document.loadContentForThumbnail(for: page.id) else { continue }   // not kept in memory
+            let recordings = recordings
+            let written = await Task.detached(priority: .utility) { recordings.filter { AudioSync.isWritten(content, during: $0) }.map(\.id) }.value
+            for id in written { found[id, default: []].append(index + 1) }
+        }
+        return found
+    }
+
     // MARK: Playback
+
+    func skip(_ seconds: TimeInterval) { seek(to: time + seconds) }
 
     func open(_ recording: AudioRecording, at start: TimeInterval = 0, play: Bool = true) {
         // Playing would block writing and play into the microphone: finish the recording first.

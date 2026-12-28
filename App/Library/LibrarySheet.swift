@@ -5,7 +5,9 @@ import SwiftUI
 /// there is one place to ask. Not here: the import report (`ImportController` brings it back while an import runs), the
 /// file and camera pickers, and what the Mac draws inside its window (`LibraryOverlay`).
 enum LibrarySheet: Identifiable {
-    case tags(NotebookSummary), folders(FolderSheetRequest), export(NotebookSummary), flashcards(NotebookSummary)
+    /// The tags of these documents.
+    case tags(Set<UUID>)
+    case folders(FolderSheetRequest), export(NotebookSummary), flashcards(NotebookSummary)
     case print(UUID), info(UUID), saveCopy(UUID), template(UUID)
     /// nil: a new one.
     case smartFolder(SmartFolder?)
@@ -16,7 +18,7 @@ enum LibrarySheet: Identifiable {
 
     var id: String {
         switch self {
-        case .tags(let notebook): "tags-\(notebook.id)"
+        case .tags: "tags"
         case .folders(let request): "folders-\(request.id)"
         case .export(let notebook): "export-\(notebook.id)"
         case .flashcards(let notebook): "flashcards-\(notebook.id)"
@@ -39,12 +41,15 @@ enum LibrarySheet: Identifiable {
 /// What the library asks before it deletes something that can't be brought back.
 enum LibraryDeletion {
     case folder(Folder), smartFolder(SmartFolder), tag(Tag)
+    /// Documents in Recently Deleted, forever.
+    case documents(Set<UUID>)
 
     var question: String {
         switch self {
         case .folder(let folder): "Delete the folder “\(folder.name)”?"
         case .smartFolder(let folder): "Delete the smart folder “\(folder.name)”?"
         case .tag(let tag): "Delete the tag “\(tag.name)”?"
+        case .documents(let ids): ids.count == 1 ? "Delete this document forever?" : "Delete \(ids.count) documents forever?"
         }
     }
     @MainActor func consequence(in library: LibraryStore) -> String {
@@ -55,6 +60,8 @@ enum LibraryDeletion {
                 : "Its documents aren't deleted. They stay in your library, and in any other folder they are in."
         case .smartFolder: "The documents it shows stay where they are. This can't be undone."
         case .tag: "The tag comes off every document and page that has it. This can't be undone."
+        case .documents(let ids):
+            (ids.count == 1 ? library.trashedTitle(ids.first!).map { "“\($0)” goes" } ?? "It goes" : "They go") + " from all your devices. This can't be undone."
         }
     }
     var confirm: (title: String, identifier: String) {
@@ -62,6 +69,7 @@ enum LibraryDeletion {
         case .folder: ("Delete Folder", "")
         case .smartFolder: ("Delete Smart Folder", "confirmDeleteSmartFolder")
         case .tag: ("Delete Tag", "")
+        case .documents: ("Delete Forever", "confirmDeleteForever")
         }
     }
 }
@@ -70,11 +78,9 @@ extension LibraryView {
     @ViewBuilder func sheetContent(_ sheet: LibrarySheet) -> some View {
         Group {
             switch sheet {
-            case .tags(let notebook):
-                TagPickerView(library: session.library, selected: notebook.tagIDs) { tags in
-                    do { try session.library.setTags(notebook.id, tags); return true }
-                    catch { session.errorMessage = error.localizedDescription; return false }
-                }
+            case .tags(let ids):
+                // The iPhone has no room for the tag editor.
+                DocumentTagsSheet(session: session, ids: ids, manage: compact ? nil : { self.sheet = nil; session.openTagEditor() })
             case .folders(let request):
                 FolderSheet(session: session, request: request) { if selecting { endSelection() } }
             case .export(let notebook):
@@ -101,11 +107,11 @@ extension LibraryView {
                 if compact || typeSize.isAccessibilitySize && workspaceSize == .compact {
                     // iPhone and narrow windows: no room for the section list, so its pages under each other.
                     NavigationStack {
-                        ScrollView { SettingsStack(shared: session.shared).padding(16) }.background(DS.token.surfaceWindow).navigationTitle("Settings")
-                            .toolbar { Button("Done") { self.sheet = nil }.accessibilityIdentifier("settingsDone") }
+                        ScrollView { SettingsStack(shared: session.shared, openTour: openTourAfterSheet).padding(16) }
+                            .mSheetPage("Settings", confirm: { self.sheet = nil }, confirmIdentifier: "settingsDone")
                     }
                 } else {
-                    SettingsSheet(shared: session.shared) { self.sheet = nil }   // R5
+                    SettingsSheet(shared: session.shared, openTour: openTourAfterSheet) { self.sheet = nil }   // R5
                 }
             case .newNotebook:
                 NewNotebookSheet(session: session, folderID: folderID)
@@ -122,6 +128,12 @@ extension LibraryView {
         .windowSheet()
     }
 
+    /// The sheet goes first, then the tour opens (`openCreatedNotebook`).
+    private func openTourAfterSheet() {
+        session.perform { session.createdNotebookID = try session.tourNotebook() }
+        sheet = nil
+    }
+
     func delete(_ deletion: LibraryDeletion) {
         session.perform {
             switch deletion {
@@ -133,6 +145,9 @@ extension LibraryView {
             case .tag(let tag):
                 try session.library.deleteTag(tag.id)
                 if location == .tag(tag.id) { location = .home }
+            case .documents(let ids):
+                endSelection()
+                try session.library.purgeTrashed(ids)
             }
         }
     }

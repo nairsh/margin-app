@@ -39,8 +39,9 @@ import BackgroundTasks
 
     var running: Bool { task != nil }
 
-    /// Keeps access to `url` across launches, turns backups on and makes the first one.
-    func use(_ url: URL) {
+    /// Keeps access to `url` across launches and makes a backup there. `daily`: also turns the automatic ones on, which
+    /// makes the first. False for "Back Up Now", which is asked for once and changes no setting but the folder.
+    func use(_ url: URL, daily: Bool = true) {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         do {
@@ -53,14 +54,14 @@ import BackgroundTasks
         defaults.set(folderName, forKey: "MarginBackupFolderName")
         cancel()   // one that still writes into the folder used before
         status = BackupStatus()
-        setOn(true)
+        if daily { setOn(true) } else { change { $0.startedAt = isOn ? .now : nil }; run() }
     }
 
     #if DEBUG
-    func useTestFolder() {
+    func useTestFolder(daily: Bool = true) {
         let folder = library.rootURL.appending(path: "Picked Backups", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        use(folder)
+        use(folder, daily: daily)
     }
     #endif
 
@@ -218,23 +219,26 @@ struct BackupSettings: View {
     let shared: SharedLibrary
     @Bindable var backup: AutomaticBackup
     @State private var choosing = false
+    /// Whether the folder being chosen is for daily backups, or for "Back Up Now".
+    @State private var choosesDaily = true
     @State private var restoring: BackupSheetModel?
 
     var body: some View {
-        MSettingsGroup(title: "Automatic backup", footer: "Copies every document once a day into a folder you choose: on this device, in iCloud Drive or on a USB disk. It runs while Margin is open, or at night while charging. Recently Deleted and page history aren’t included.") {
-            MSettingsRow(title: "Back up automatically") {
+        MSettingsGroup(title: "Automatic backup", footer: "Copies every document once a day into a folder you choose: on this device, in iCloud Drive or on a USB disk. It runs while Margin is open, or at night while charging. Recently Deleted and page history aren’t included.\n\nA backup is a folder with one editable Margin file for each document, so it needs about as much space as your notes.") {
+            MSettingsRow(title: "Back up automatically", accessoryReadsTitle: true) {
                 Toggle("Back up automatically", isOn: Binding(get: { backup.isOn }, set: { on in
                     if on, backup.folderName == nil { choose() } else { backup.setOn(on) }
                 })).labelsHidden().toggleStyle(.marginSwitch).accessibilityIdentifier("backupToggle")
             }
-            Button { choose() } label: { MSettingsRow(title: "Location", value: backup.folderName ?? "Choose…", chevron: true) }
+            // Another folder for single backups doesn't turn the daily ones on.
+            Button { choose(daily: backup.isOn || backup.folderName == nil) } label: { MSettingsRow(title: "Location", value: backup.folderName ?? "Choose…", chevron: true) }
                 .buttonStyle(.plain).accessibilityIdentifier("backupLocation")
             MMenu {
                 ForEach(BackupSchedule.keepChoices, id: \.self) { count in
                     MMenuChoice(title: "Last \(count) backups", chosen: count == backup.keep) { backup.keep = count }
                 }
             } label: { MSettingsRow(title: "Keep", value: "Last \(backup.keep) backups", chevron: true) }
-                .buttonStyle(.plain).accessibilityIdentifier("backupKeep")
+                .buttonStyle(.plain).disabled(!keeps).opacity(keeps ? 1 : 0.45).accessibilityIdentifier("backupKeep")
             MSettingsRow(title: "Last backup", value: lastBackup)
                 .accessibilityElement(children: .ignore).accessibilityLabel("Last backup").accessibilityValue(lastBackup)
                 .accessibilityIdentifier("backupLast")
@@ -246,26 +250,30 @@ struct BackupSettings: View {
             }
         }
         HStack(spacing: 12) {
-            // Without a folder there is nothing to back up into: the rows above ask for one.
-            if backup.folderName != nil {
-                Button(backup.running ? "Backing Up…" : "Back Up Now") { backup.run() }
-                    .buttonStyle(.mSecondary).disabled(backup.running)
-                    .accessibilityIdentifier("backUpNow")
+            // Without a folder it asks for one first.
+            Button(backup.running ? "Backing Up…" : backup.folderName == nil ? "Back Up Now…" : "Back Up Now") {
+                if backup.folderName == nil { choose(daily: false) } else { backup.run() }
             }
+            .buttonStyle(.mSecondary).disabled(backup.running)
+            .accessibilityIdentifier("backUpNow")
             Button("Restore from Backup…") { restoring = BackupSheetModel(shared: shared) }
                 .buttonStyle(.mSecondary)
                 .accessibilityIdentifier("settingsRestoreBackup")
         }
         .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { result in
-            if case .success(let url) = result { backup.use(url) }
+            if case .success(let url) = result { backup.use(url, daily: choosesDaily) }
         }
         .sheet(item: $restoring) { model in RestoreBackupSheet(library: model) { restoring = nil }.windowSheet() }
     }
 
-    private func choose() {
+    /// "Back Up Now" deletes old backups too, so the number matters from the first folder on.
+    private var keeps: Bool { backup.isOn || backup.folderName != nil }
+
+    private func choose(daily: Bool = true) {
         #if DEBUG
-        if TestHooks.current.backupFolder { backup.useTestFolder(); return }
+        if TestHooks.current.backupFolder { backup.useTestFolder(daily: daily); return }
         #endif
+        choosesDaily = daily
         choosing = true
     }
 

@@ -10,11 +10,14 @@ public struct Citation: Hashable, Sendable, Codable {
     public var pageID: UUID
     /// Page points, origin top-left. nil = the whole page.
     public var rect: CGRect?
+    /// The first words of what is cited, for the button that shows it.
+    public var excerpt: String?
 
-    public init(notebookID: UUID, pageID: UUID, rect: CGRect? = nil) {
+    public init(notebookID: UUID, pageID: UUID, rect: CGRect? = nil, excerpt: String? = nil) {
         self.notebookID = notebookID
         self.pageID = pageID
         self.rect = rect
+        self.excerpt = excerpt
     }
 }
 
@@ -213,10 +216,18 @@ public enum AIRetrieval {
             }
             let boxes = window.map(\.rect).filter { $0 != .zero }.reduce(CGRect.null) { $0.union($1) }
             passages.append(Passage(number: passages.count + 1, text: text,
-                                    citation: Citation(notebookID: notebookID, pageID: page, rect: boxes.isNull ? nil : boxes)))
+                                    citation: Citation(notebookID: notebookID, pageID: page, rect: boxes.isNull ? nil : boxes, excerpt: excerpt(window.map(\.text), terms: terms))))
             used += text.count
         }
         return AIContext(passages: passages, truncated: truncated)
+    }
+
+    /// About eight words of a passage, from just before the first word the question asks for.
+    static func excerpt(_ words: [String], terms: [String]) -> String? {
+        let hit = words.firstIndex { word in terms.contains { word.folded.hasPrefix($0) } } ?? 0
+        let start = max(0, hit - 2), shown = words[start...].prefix(8)
+        guard !shown.isEmpty else { return nil }
+        return (start > 0 ? "…" : "") + shown.joined(separator: " ") + (shown.endIndex < words.endIndex ? "…" : "")
     }
 
     /// Question words of 3+ letters, folded like the index (case and accents ignored).

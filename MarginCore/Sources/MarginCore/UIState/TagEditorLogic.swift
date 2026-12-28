@@ -34,6 +34,12 @@ public enum TagPalette {
         tag.color.map(nearest(to:)) ?? defaultColor
     }
 
+    /// For a tag made without choosing a colour: the first palette colour no tag has yet, from the default on.
+    public static func next(after tags: [Tag]) -> ColorRGBA {
+        let used = Set(tags.filter { $0.deletedAt == nil }.map(color(for:)))
+        return (colors[5...] + colors[..<5]).first { !used.contains($0) } ?? defaultColor
+    }
+
     /// Closest palette colour by squared sRGB distance (red-mean weighted, so greens and blues weigh like people see them).
     private static func nearest(to color: ColorRGBA) -> ColorRGBA {
         var best = defaultColor, bestDistance = Int.max
@@ -47,18 +53,15 @@ public enum TagPalette {
     }
 }
 
-/// One tag as the T1 editor sees it: the tag, how many documents carry it, and whether the open document (when
-/// there is one) has it.
+/// One tag as the T1 editor sees it: the tag and how many documents carry it.
 public struct TagEditorRow: Identifiable, Hashable, Sendable {
     public var tag: Tag
     /// Documents with this tag.
     public var count: Int
-    /// The open document has this tag (marked in the list).
-    public var isOnDocument: Bool
     public var id: UUID { tag.id }
 
-    public init(tag: Tag, count: Int, isOnDocument: Bool) {
-        self.tag = tag; self.count = count; self.isOnDocument = isOnDocument
+    public init(tag: Tag, count: Int) {
+        self.tag = tag; self.count = count
     }
 }
 
@@ -72,7 +75,7 @@ public struct TagCreation: Equatable, Sendable {
     public var name: String
 }
 
-/// The editor's pure rules. State: the document's tags (document mode) or every tag (sidebar mode) is the list.
+/// The editor's pure rules.
 public enum TagEditorLogic {
     /// A tag name as stored: surrounding spaces and newlines trimmed.
     public static func trim(_ name: String) -> String {
@@ -104,9 +107,9 @@ public enum TagEditorLogic {
         return current == nil ? .create(name: trimmed) : .rename(to: trimmed)
     }
 
-    /// Every live tag for the sidebar's list: each with its document count, the open document's tags marked.
-    public static func libraryRows(tags: [Tag], onDocument: Set<UUID>, count: ([UUID]) -> Int) -> [TagEditorRow] {
-        ordered(tags).map { TagEditorRow(tag: $0, count: count([$0.id]), isOnDocument: onDocument.contains($0.id)) }
+    /// Every live tag with its document count.
+    public static func rows(tags: [Tag], counts: [UUID: Int]) -> [TagEditorRow] {
+        ordered(tags).map { TagEditorRow(tag: $0, count: counts[$0.id] ?? 0) }
     }
 
     /// Whether the editor should still be open after a change: the selected tag may have just been deleted (or a new
