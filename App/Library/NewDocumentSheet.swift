@@ -53,19 +53,28 @@ struct NewDocumentSheet: View {
         row {
             VStack(alignment: .leading, spacing: 6) {
                 MSectionLabel(title: "Name")
-                TextField("", text: $options.title, prompt: Text(defaultTitle).foregroundStyle(DS.token.textTertiary))
-                    .textFieldStyle(.plain)
-                    .mText(.body).foregroundStyle(DS.token.textPrimary)
-                    .focused($titleFocused)
-                    .submitLabel(.done)
-                    .onSubmit(create)
-                    .padding(.horizontal, 12)
+                HStack(spacing: 0) {
+                    TextField("", text: $options.title, prompt: Text(defaultTitle).foregroundStyle(DS.token.textTertiary))
+                        .textFieldStyle(.plain)
+                        .mText(.body).foregroundStyle(DS.token.textPrimary)
+                        .focused($titleFocused)
+                        .submitLabel(.done)
+                        .onSubmit(create)
+                        .accessibilityLabel("Name")
+                        .accessibilityIdentifier("notebookTitleField")
+                    if !options.title.isEmpty {
+                        Button { options.title = ""; titleFocused = true } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(DS.token.textTertiary)
+                                .frame(width: metrics.isMac ? 28 : 44, height: metrics.isMac ? 28 : 44).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain).accessibilityLabel("Clear name").accessibilityIdentifier("clearNotebookTitle")
+                    }
+                }
+                    .padding(.leading, 12).padding(.trailing, options.title.isEmpty ? 12 : 0)
                     .frame(minHeight: metrics.isMac ? 28 : 44)
                     .background(DS.token.surfaceRaised, in: fieldShape)
                     .overlay(fieldShape.strokeBorder(DS.token.borderSubtle))
                     .contentShape(fieldShape).onTapGesture { titleFocused = true }   // the field itself is one line of text high
-                    .accessibilityLabel("Name")
-                    .accessibilityIdentifier("notebookTitleField")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             VStack(alignment: .leading, spacing: 6) {

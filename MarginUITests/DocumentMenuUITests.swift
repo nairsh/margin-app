@@ -94,7 +94,8 @@ final class DocumentMenuUITests: XCTestCase {
         // The menu closes first, or the file picker can't open.
         pdf.waitAndTap()
         XCTAssertTrue(app.element("documentMoreMenu").waitForNonExistence(timeout: 5))
-        XCTAssertTrue(app.button(where: "label == 'Cancel' OR label == 'Close'").appears(timeout: 15), "the file picker")
+        // The system's picker comes from another process and took up to 15 s on a busy test machine.
+        XCTAssertTrue(app.button(where: "label == 'Cancel' OR label == 'Close'").appears(timeout: 40), "the file picker")
         shot("file picker", app)
     }
 

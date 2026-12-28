@@ -152,6 +152,8 @@ final class ZoomRotateUITests: XCTestCase {
         zoomStep("Zoom In", app)
         let canvas = app.pageCanvas
         waitStill(canvas)
+        // Closing the menu taps the pen. Its options, open over the page, would take the first strokes.
+        XCTAssertFalse(app.element("penPopover").exists, "the pen's options are open")
         let before = canvas.frame, from = CGPoint(x: app.frame.width * 0.4, y: app.frame.height * 0.45)
         // Six strokes of 8 pt, 0.15 s apart, close together: UIKit would call each pair a double tap.
         var strokes: [Fingers.Path] = []
@@ -171,6 +173,39 @@ final class ZoomRotateUITests: XCTestCase {
         XCTAssertTrue(waitCount(12, canvas), "\(canvas.value ?? "")")
         XCTAssertEqual(canvas.frame.width, before.width, accuracy: 1, "the zoom stays")
         shot("Quick short finger strokes", app)
+    }
+
+    /// Two fingers in turn: one lifts at the moment the next lands, five times. Each stroke is ink, the first of a pair too.
+    func testAStrokeIsKeptWhenTheNextFingerLandsAsItLifts() {
+        let app = launchApp(Seed.demoNoPages, canvasTimeout: 10)
+        let canvas = app.pageCanvas
+        let y = app.frame.height * 0.45
+        for round in 0..<5 {
+            // `Fingers` lifts 0.01 s after a path's last point.
+            let x = app.frame.width * 0.35 + 24 * CGFloat(round)
+            Fingers.play([
+                [(0, CGPoint(x: x, y: y)), (0.03, CGPoint(x: x, y: y + 10)), (0.06, CGPoint(x: x, y: y + 20))],
+                [(0.07, CGPoint(x: x + 90, y: y + 60)), (0.10, CGPoint(x: x + 90, y: y + 70)), (0.13, CGPoint(x: x + 90, y: y + 80))],
+            ])
+            XCTAssertTrue(waitCount(6 + 2 * round, canvas), "round \(round + 1): \(canvas.value ?? "")")
+        }
+    }
+
+    /// The app hangs for a second at the end of a stroke, and six short ones are written meanwhile: all of them are ink.
+    func testStrokesWrittenWhileTheAppHangsAreKept() {
+        let app = launchApp(Seed.demoNoPages + ["-MarginStallsMidStroke", "YES"], canvasTimeout: 10)
+        let canvas = app.pageCanvas
+        let from = CGPoint(x: app.frame.width * 0.35, y: app.frame.height * 0.45)
+        // The hang starts 0.75 s into this stroke.
+        var strokes: [Fingers.Path] = [(0...17).map { (0.05 * Double($0), CGPoint(x: from.x + 10 * CGFloat($0), y: from.y)) }]
+        for stroke in 0..<6 {
+            let start = 0.95 + 0.12 * Double(stroke), x = from.x + 20 * CGFloat(stroke)
+            var path: Fingers.Path = []
+            for step in 0...4 { path.append((start + 0.015 * Double(step), CGPoint(x: x, y: from.y + 60 + 4 * CGFloat(step)))) }
+            strokes.append(path)
+        }
+        Fingers.play(strokes)
+        XCTAssertTrue(waitCount(11, canvas), "seven strokes more than the page's four: \(canvas.value ?? "")")
     }
 
     /// While fingers only scroll, two taps fit the page.
