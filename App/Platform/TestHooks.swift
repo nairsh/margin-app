@@ -64,6 +64,7 @@ struct TestHooks {
     // Stand-ins and switches.
     /// `-MarginTestPDFPages <n>` (≤ 500): Import offers a generated PDF; 500 is the benchmark.
     var pdfPages = 0
+    var lockedPDF = false            // -MarginLockedPDF: that PDF opens only with the password "orchard"
     var testImage = false
     var scan = false                 // -MarginScanFixture: Scan gives two fixture pages instead of opening the camera
     /// `-MarginBackupTestFolder YES` (not the name of the stored folder: an argument hides a setting): choosing it takes one in the test library instead of the Files picker.
@@ -138,6 +139,7 @@ extension TestHooks {
         recoveredNotice = on("MarginRecoveredNoticeTest"); recoveredNoticeCount = d.integer(forKey: "MarginRecoveredNoticeCount")
         syncFixture = d.string(forKey: "MarginSyncFixture")
         pdfPages = min(500, max(0, d.integer(forKey: "MarginTestPDFPages")))
+        lockedPDF = on("MarginLockedPDF")
         testImage = on("MarginTestImage"); scan = on("MarginScanFixture"); backupFolder = on("MarginBackupTestFolder")
         mixedImport = on("MarginMixedImportFixture")
         transferTest = on("MarginTransferTest")

@@ -23,6 +23,24 @@ final class AccessibilitySizesUITests: XCTestCase {
         }
     }
 
+    /// Upright, beside the sidebar, the controls take a second row.
+    func testHomeControlsAtAX5InPortrait() {
+        let app = launchApp(["-MarginScreenshotState", "library-home", "-UIPreferredContentSizeCategoryName", ax5], canvasTimeout: nil)
+        XCTAssertTrue(app.staticTexts["homeTitle"].appears(timeout: 15))
+        for id in ["libraryFilterButton", "selectButton", "sortButton", "customizeHomeButton", "homeNewButton"] {
+            XCTAssertTrue(app.buttons[id].appears(timeout: 5) && app.buttons[id].isHittable, id)
+            inside(app, app.buttons[id])
+        }
+        shot("home-ax5-portrait", app)
+        app.buttons["customizeHomeButton"].tap()
+        XCTAssertTrue(app.switches["homeSection_pinnedFolders"].appears(timeout: 5))
+        shot("home-ax5-portrait-customize", app)
+        app.staticTexts["homeTitle"].point(0.5, 0.5).tap()
+        app.buttons["sortButton"].tap()
+        XCTAssertTrue(app.buttons["Name"].firstMatch.appears(timeout: 5))
+        shot("home-ax5-portrait-sort", app)
+    }
+
     func testHomeReturnsToGridAtLarge() {
         let app = launchHome(size: nil, changesLive: true)
         let button = app.buttons["changeTestTextSize"]
@@ -122,6 +140,8 @@ final class AccessibilitySizesUITests: XCTestCase {
         for _ in 0..<5 where !ai.isHittable { general.swipeUp() }
         XCTAssertTrue(ai.isHittable, "AI is reachable by scrolling the section list")
         shot("Settings at AX5", app)
+        // The page starts beside the column of names. That the sidebar's colour reaches it too (THE-159) shows in the picture above.
+        XCTAssertLessThan(app.buttons["settingsSection_appearance"].frame.maxX, app.staticTexts["settingsPageTitle"].frame.minX)
         ai.tap()
         XCTAssertTrue(ai.isSelected)
     }
@@ -159,11 +179,18 @@ final class AccessibilitySizesUITests: XCTestCase {
         assertInsideWindow(app, app.staticTexts["currentPageLabel"])
         shot("editor large text")
         // Not everyone can pinch: the More menu keeps zoom.
-        tapMoreItem("zoomMenu", app)
-        let zoomIn = app.buttons["Zoom In"].firstMatch
-        XCTAssertTrue(zoomIn.appears(timeout: 5))
-        XCTAssertTrue(app.buttons["Zoom Out"].exists)
+        openMoreMenu(at: "zoomInMenuButton", app)
+        let menu = app.element("documentMoreMenu"), zoomIn = app.buttons["zoomInMenuButton"]
+        revealDocumentItem(zoomIn, app)
+        XCTAssertTrue(app.buttons["zoomOutMenuButton"].exists)
+        // Nothing of a row is cut off at the card's sides.
+        XCTAssertGreaterThanOrEqual(app.buttons["zoomOutMenuButton"].frame.minX, menu.frame.minX)
+        XCTAssertLessThanOrEqual(zoomIn.frame.maxX, menu.frame.maxX)
+        assertInsideWindow(app, menu)
+        shot("more menu large text")
         zoomIn.tap()
+        // At a zoom that fits neither the width nor the page, the control still says what it is.
+        XCTAssertTrue(wait("label == 'Fit'", app.buttons["segmentedMenu"]))
         dismissDocumentMenu(app)
         XCTAssertTrue(app.buttons["libraryHomeButton"].appears(timeout: 5))
         tapHome(app)
@@ -222,6 +249,10 @@ final class AccessibilitySizesUITests: XCTestCase {
             inside(app, element)
         }
         if accessible {
+            for id in ["selectButton", "sortButton", "customizeHomeButton", "homeNewButton"] {
+                XCTAssertTrue(app.buttons[id].isHittable, "\(id) has a button of its own at \(name)")
+                inside(app, app.buttons[id])
+            }
             XCTAssertEqual(notebook.frame.height, expectedType == "accessibility5" ? 119 : 105, accuracy: 12)
         } else {
             XCTAssertGreaterThan(notebook.frame.height, notebook.frame.width * 1.4, "a card is an upright page")

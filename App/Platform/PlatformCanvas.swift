@@ -57,6 +57,8 @@ struct PlatformCanvas {
     let drawWithFinger: Bool
     let activity: (Bool) -> Void
     let fitWidth: () -> Void
+    /// What a highlight with these points becomes on the text of this PDF page; nil when it doesn't follow text.
+    let textHighlight: (([StrokePoint]) -> [Stroke]?)?
     let finish: (FinishedStroke) -> Void
     let tapText: (CGPoint) -> Void
     /// iOS only (Mac clicks reach `finish`): a finger tap (page points) while finger drawing is off, when the canvas
@@ -69,6 +71,8 @@ struct PlatformCanvas {
     /// scrolling, and how far it is dragged (nil: the drag was cut off).
     let fingerDragTarget: (CGPoint) -> Bool
     let fingerDrag: (_ by: CGPoint?, _ ended: Bool) -> Void
+    /// iOS only: a finger held still on the page (page points).
+    let openMenu: (CGPoint) -> Void
     /// VoiceOver: "Page 3 of 30", the OCR and PDF words on the page, and a page turn that returns what to announce.
     let pageLabel: String
     let pageText: String
@@ -130,6 +134,8 @@ extension PlatformCanvas: UIViewRepresentable {
     func makeUIView(context: Context) -> TouchCanvas { TouchCanvas() }
     func updateUIView(_ view: TouchCanvas, context: Context) { view.configure(self) }
     static func dismantleUIView(_ view: TouchCanvas, coordinator: ()) { view.releasePDF() }
+    /// Fingers draw when the user chose so, or when the tool places something with a tap.
+    fileprivate var fingersDraw: Bool { drawWithFinger || [.text, .sticky, .laser].contains(input.tool) }
 }
 
 final class TouchCanvas: UIView, UIGestureRecognizerDelegate {
@@ -138,35 +144,54 @@ final class TouchCanvas: UIView, UIGestureRecognizerDelegate {
     private var config: PlatformCanvas?
     /// The page the Pencil is writing on, in any window.
     private(set) static weak var pencilCanvas: TouchCanvas?
+    private static var pencilLifted: TimeInterval = 0
     /// The page a Pencil or a finger is writing on.
     private static weak var canvasInUse: TouchCanvas?
     static func isWriting(in scroll: UIScrollView) -> Bool { canvasInUse?.enclosingScrollView === scroll }
     private var activeTouch: UITouch? {
         didSet {
+            if oldValue?.type == .pencil { Self.pencilLifted = ProcessInfo.processInfo.systemUptime }
             if activeTouch?.type == .pencil { Self.pencilCanvas = self } else if Self.pencilCanvas === self { Self.pencilCanvas = nil }
             if activeTouch != nil { Self.canvasInUse = self; PagePlace.land(in: enclosingScrollView) } else if Self.canvasInUse === self { Self.canvasInUse = nil }
         }
     }
+    /// Two taps fit the page. Off while fingers write: two short strokes in a row are a "t" or an "i", not a double tap.
+    private let fit = UITapGestureRecognizer()
     private let fingerTap = UITapGestureRecognizer()
     /// Moves the tapped line while the Pencil goes on writing: only fingers, and only on the line (THE-150).
     private let fingerDrag = UIPanGestureRecognizer()
     /// Where that finger landed, in page points.
     private var fingerDragStart = CGPoint.zero
+    private lazy var feedback = UICanvasFeedbackGenerator(view: self)
+    /// Opens the page's menu while the Pencil draws. Fingers that draw do it in `touchesEnded`.
+    private let fingerHold = UILongPressGestureRecognizer()
+    private var fingerHoldStart = CGPoint.zero
 
     init() {
         super.init(frame: .zero)
         isMultipleTouchEnabled = true
         isOpaque = true
         for sublayer in drawing.layers { layer.addSublayer(sublayer) }
+        // Felt in a Pencil Pro, and in the iPhone.
+        gesture.snappedAt = { [weak self] point in
+            guard let self, let config = self.gesture.canvas else { return }
+            let size = config.page.size
+            self.feedback.alignmentOccurred(at: CGPoint(x: point.x * self.bounds.width / size.width, y: point.y * self.bounds.height / size.height))
+        }
         isAccessibilityElement = true
         accessibilityIdentifier = "pageCanvas"
         // No `.allowsDirectInteraction`: with it, a VoiceOver flick across the page would draw or erase ink.
         // Page turns use the actions below, the three-finger swipe and the rotor.
         accessibilityCustomActions = [
             UIAccessibilityCustomAction(name: "Next page") { [weak self] _ in self?.turn(1) ?? false },
-            UIAccessibilityCustomAction(name: "Previous page") { [weak self] _ in self?.turn(-1) ?? false }
+            UIAccessibilityCustomAction(name: "Previous page") { [weak self] _ in self?.turn(-1) ?? false },
+            UIAccessibilityCustomAction(name: "Insert or paste") { [weak self] _ in
+                guard let self, let config = self.config else { return false }
+                config.openMenu(self.pagePoint(CGPoint(x: self.bounds.midX, y: self.bounds.midY)))
+                return true
+            }
         ]
-        let fit = UITapGestureRecognizer(target: self, action: #selector(fitPage))
+        fit.addTarget(self, action: #selector(fitPage))
         fit.numberOfTapsRequired = 2
         fit.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
         fit.delaysTouchesBegan = false
@@ -190,6 +215,29 @@ final class TouchCanvas: UIView, UIGestureRecognizerDelegate {
         fingerDrag.cancelsTouchesInView = false
         fingerDrag.delegate = self
         addGestureRecognizer(fingerDrag)
+        fingerHold.addTarget(self, action: #selector(holdWithFinger))
+        fingerHold.allowedTouchTypes = fingerTap.allowedTouchTypes
+        fingerHold.minimumPressDuration = Self.holdTime
+        fingerHold.cancelsTouchesInView = false
+        fingerHold.delegate = self
+        addGestureRecognizer(fingerHold)
+    }
+    /// How long, and within how many points, a finger must stay to open the page's menu.
+    private static let holdTime = 0.5, holdSlack: CGFloat = 6
+    /// Opens when the finger lifts, and only if it never moved: a stroke or a scroll that starts slowly stays one.
+    @objc private func holdWithFinger(_ hold: UILongPressGestureRecognizer) {
+        let now = hold.location(in: self)
+        if hold.state == .began { fingerHoldStart = now }
+        guard hold.state == .ended, hypot(now.x - fingerHoldStart.x, now.y - fingerHoldStart.y) <= Self.holdSlack, !Self.pencilIsNear else { return }
+        config?.openMenu(pagePoint(now))
+    }
+    /// Someone is writing with the Pencil: what rests on the page is a palm.
+    private static var pencilIsNear: Bool { pencilCanvas != nil || ProcessInfo.processInfo.systemUptime - pencilLifted < 2 }
+    /// A finger that draws, held where it landed: a dot nobody meant.
+    private func isHold(_ touch: UITouch, on config: PlatformCanvas) -> Bool {
+        touch.type == .direct && [.pen, .pencil, .highlighter, .lasso, .shapes].contains(config.input.tool)
+            && gesture.offset(of: touch.timestamp) >= Float(Self.holdTime)
+            && gesture.travel * bounds.width / max(1, config.page.size.width) <= Self.holdSlack
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
     @objc private func fitPage() { cancelStroke(); config?.fitWidth() }
@@ -219,9 +267,11 @@ final class TouchCanvas: UIView, UIGestureRecognizerDelegate {
         let prev = self.config
         self.config = config
         if prev == nil, let opening = config.opening { drawing.endOnFirstTile(opening, pdf: config.page.pdfBacking != nil) }
+        fit.isEnabled = !config.fingersDraw
         // Fingers that draw (or place text) reach `finish` already.
         fingerTap.isEnabled = !config.drawWithFinger && config.input.tool != .text
-        fingerDrag.isEnabled = !config.drawWithFinger && ![.text, .sticky, .laser].contains(config.input.tool)
+        fingerDrag.isEnabled = !config.fingersDraw
+        fingerHold.isEnabled = !config.fingersDraw
         if prev?.pageLabel != config.pageLabel { accessibilityLabel = config.pageLabel }
         let needsVisualUpdate = config.needsRedraw(after: prev)
         // Only the page under the VoiceOver cursor: UIKit hears of its new value. Any other is asked when the cursor gets there.
@@ -298,12 +348,22 @@ final class TouchCanvas: UIView, UIGestureRecognizerDelegate {
     /// The first finger of a possible tap must land on something to tap; a second finger (a pinch, a two-finger
     /// tap) is let in so the one-finger tap fails.
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        if gestureRecognizer === fingerHold {
+            // Not a palm beside the Pencil, and not a finger that stops a moving page. A wide touch is a resting hand only for
+            // someone who writes with a Pencil: the reported size differs between devices, and a thumb can be wide too.
+            let mayBePalm = Self.pencilLifted > 0 && touch.majorRadius >= 30
+            return !mayBePalm && !Self.pencilIsNear && enclosingScrollView?.isDecelerating != true && config?.fingerTapTarget(location(touch)) == false
+        }
         guard gestureRecognizer === fingerTap || gestureRecognizer === fingerDrag else { return true }
         if gestureRecognizer.numberOfTouches > 0 { return true }
         guard let config else { return false }
         guard gestureRecognizer === fingerDrag else { return config.fingerTapTarget(location(touch)) }
         fingerDragStart = location(touch)
         return config.fingerDragTarget(fingerDragStart)
+    }
+    /// The hold never stops a scroll or a pinch that follows it.
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        gestureRecognizer === fingerHold
     }
     private func location(_ touch: UITouch) -> CGPoint {
         pagePoint(touch.location(in: self))
@@ -330,15 +390,13 @@ final class TouchCanvas: UIView, UIGestureRecognizerDelegate {
     }
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let config else { return }
-        // Fingers draw when the user chose so, or when the tool places something with a tap.
-        let fingersDraw = config.drawWithFinger || [.text, .sticky, .laser].contains(config.input.tool)
         let down = (event?.allTouches ?? touches).filter { $0.phase != .ended && $0.phase != .cancelled }
         let pencil = touches.first { $0.type == .pencil }
         // Two touches are a pinch, or the Pencil and a palm, on this page or two: neither drags the line.
         if down.count > 1 { for case let canvas as TouchCanvas in down.map(\.view) { canvas.cancelFingerDrag() } }
         switch TouchLanding(pencilDrawing: down.subtracting(touches).contains { $0.type == .pencil },
                             pencilLanded: pencil != nil,
-                            fingers: fingersDraw ? down.filter { $0.type != .pencil }.count : 0) {
+                            fingers: config.fingersDraw ? down.filter { $0.type != .pencil }.count : 0) {
         case .ignore: return
         case .cancel: cancelStrokes(of: down); return
         case .draw: cancelStrokes(of: down)
@@ -357,6 +415,12 @@ final class TouchCanvas: UIView, UIGestureRecognizerDelegate {
     }
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard let activeTouch, touches.contains(activeTouch), let config = gesture.canvas else { return }
+        if isHold(activeTouch, on: config) {
+            let point = location(activeTouch)
+            cancelStroke()
+            config.openMenu(point)
+            return
+        }
         if let stroke = gesture.finish(at: location(activeTouch), time: activeTouch.timestamp, lastSamples: { samples(activeTouch, event) }) {
             config.finish(stroke)
         }
@@ -408,6 +472,7 @@ final class MouseCanvas: NSView {
         wantsLayer = true
         layer?.isGeometryFlipped = true
         for sublayer in drawing.layers { layer?.addSublayer(sublayer) }
+        gesture.snappedAt = { _ in NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
         setAccessibilityElement(true)
         setAccessibilityIdentifier("pageCanvas")
         setAccessibilityCustomActions([

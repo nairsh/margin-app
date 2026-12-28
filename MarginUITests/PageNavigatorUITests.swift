@@ -94,11 +94,37 @@ final class PageNavigatorUITests: XCTestCase {
         app.buttons["allPagesUndoButton"].waitAndTap()
         XCTAssertTrue(waitForOrder(duplicated, app))
 
-        // Done twice: back to the page.
-        app.buttons["allPagesSelectDone"].tap()
+        // Deleting ended the selection: Done goes back to the page.
+        XCTAssertFalse(app.buttons["allPagesSelectDone"].exists)
         app.buttons["allPagesDone"].tap()
         XCTAssertTrue(app.pageCanvas.appears(timeout: 5))
         XCTAssertTrue(wait("exists == false", app.element("allPages")))
+    }
+
+    /// Deleting another page and Undo, both in All Pages: the page the person was on is still the one they go back to.
+    func testUndoInAllPagesKeepsThePageBeingRead() {
+        useLandscape()
+        let app = launchApp(Seed.tabs + ["-MarginShowPages", "NO"])
+        let label = app.staticTexts["currentPageLabel"].firstMatch
+        label.tap()
+        app.buttons["stripPage_3"].waitAndTap()
+        XCTAssertTrue(wait("label == 'Page 3 of 3'", label))
+        app.buttons["showAllPagesButton"].waitAndTap()
+        app.buttons["managePagesSelect"].waitAndTap()
+        app.buttons["allPagesSelectAll"].tap()
+        XCTAssertEqual(app.staticTexts["allPagesSelectionCount"].label, "3 selected")
+        app.buttons["allPagesSelectAll"].tap()
+        XCTAssertEqual(app.staticTexts["allPagesSelectionCount"].label, "0 selected")
+        app.buttons["pageThumb_1"].tap()
+        app.buttons["actionBar_delete"].tap()
+        XCTAssertTrue(app.alerts.staticTexts["You can undo this, or restore it later from Deleted Pages."].appears(timeout: 5))
+        tapAlertButton("confirmDeletePages", app)
+        XCTAssertTrue(wait("label == '2 pages'", app.staticTexts["allPagesCount"]))
+        app.buttons["allPagesUndoButton"].waitAndTap()
+        XCTAssertTrue(wait("label == '3 pages'", app.staticTexts["allPagesCount"]))
+        app.buttons["allPagesDone"].tap()
+        XCTAssertTrue(app.element("allPages").waitForNonExistence(timeout: 5))
+        XCTAssertTrue(wait("label == 'Page 3 of 3'", label), label.label)
     }
 
     func testFiveHundredPagePDFThumbnailsStayLazyWhenScrolling() {
@@ -167,16 +193,6 @@ final class PageNavigatorUITests: XCTestCase {
         return (probe.value as? String ?? "").split(separator: ",").map(String.init)
     }
 
-    /// Taps an alert button at its centre: on the iOS 27 simulator XCUITest computes no hit point for alert buttons
-    /// ({-1, -1}), so a plain `tap()` lands nowhere and the alert stays open.
-    private func tapAlertButton(_ identifier: String, _ app: XCUIApplication) {
-        let button = app.alerts.buttons[identifier].firstMatch
-        XCTAssertTrue(button.appears(timeout: 5), "no alert button \(identifier)")
-        let frame = button.frame
-        app.point(0, 0).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
-        XCTAssertTrue(wait("exists == false", button), "the alert stayed open after \(identifier)")
-    }
-
     /// THE-149: in the page sidebar a dragged page lands above the page it is dropped on from its top half, and below it
     /// from its bottom half or the gap under it. The bookmark tells which page it is.
     func testDraggingInThePageSidebarDropsAboveOrBelowTheTarget() {
@@ -187,10 +203,10 @@ final class PageNavigatorUITests: XCTestCase {
         tapMoreItem("bookmarkPageButton", app)
         XCTAssertTrue(wait("value CONTAINS 'Bookmarked'", pages[0]))
         waitStill(pages[2])
-        pages[0].point(0.5, 0.5).press(forDuration: 0.6, thenDragTo: pages[2].point(0.5, 0.2), withVelocity: .slow, thenHoldForDuration: 0.5)
+        pages[0].point(0.5, 0.5).press(forDuration: 1, thenDragTo: pages[2].point(0.5, 0.2), withVelocity: .slow, thenHoldForDuration: 0.5)
         XCTAssertTrue(wait("value CONTAINS 'Bookmarked'", pages[1]), "above page 3")
         waitStill(pages[1])
-        pages[1].point(0.5, 0.5).press(forDuration: 0.6, thenDragTo: pages[2].point(0.5, 0.98), withVelocity: .slow, thenHoldForDuration: 0.5)   // the frame includes the gaps
+        pages[1].point(0.5, 0.5).press(forDuration: 1, thenDragTo: pages[2].point(0.5, 0.98), withVelocity: .slow, thenHoldForDuration: 0.5)   // the frame includes the gaps
         XCTAssertTrue(wait("value CONTAINS 'Bookmarked'", pages[2]), "below the last page")
         // A long press without a drag still opens the page's menu.
         waitStill(pages[0])
@@ -206,12 +222,13 @@ final class PageNavigatorUITests: XCTestCase {
         else { tapMoreItem("pageSidebarButton", app) }
         XCTAssertTrue(app.buttons["pageThumbnail1"].appears(timeout: 5))
         if app.windows.firstMatch.horizontalSizeClass == .regular {
-            // The page stays centred between the sidebar and the window edge.
+            // The sidebar is on the right, under its button, and the page stays centred in what it leaves free.
             waitStill(app.buttons["pageThumbnail1"])   // the sidebar slides in
             let page = app.pageCanvas.frame, thumb = app.buttons["pageThumbnail1"].frame
             let window = app.windows.firstMatch.frame
-            let sidebarEdge = thumb.midX + 109 // sidebar is 218 pt wide, thumbnail centred in it
-            XCTAssertEqual(page.minX - sidebarEdge, window.maxX - page.maxX, accuracy: 6, "page \(page) window \(window)")
+            let sidebarEdge = thumb.midX - 109 // sidebar is 218 pt wide, thumbnail centred in it
+            XCTAssertEqual(sidebarEdge + 218, window.maxX, accuracy: 6, "sidebar on the right: \(thumb) window \(window)")
+            XCTAssertEqual(page.midX, (window.minX + sidebarEdge) / 2, accuracy: 6, "page \(page) window \(window)")
         }
         shot("Page navigation in dark appearance", app)
     }

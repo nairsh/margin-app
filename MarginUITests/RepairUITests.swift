@@ -8,11 +8,12 @@ final class RepairUITests: XCTestCase {
         let app = launchApp(Seed.folders)
         relaunch(app, ["-MarginDamagedFiles", "YES"])
 
-        let alert = app.alerts["Something went wrong"]
-        XCTAssertTrue(alert.appears(timeout: 15), "the damage is told at launch")
-        alert.buttons["OK"].tap()
         let library = app.buttons["repairLibraryButton"], notebooks = app.buttons["repairNotebooksButton"]
-        XCTAssertTrue(library.appears(timeout: 8))
+        XCTAssertTrue(library.appears(timeout: 15), "the damage is told at launch")
+        XCTAssertFalse(app.alerts["Something went wrong"].exists, "once, not in an alert too")
+        XCTAssertTrue(app.element("libraryUnreadable").exists)
+        XCTAssertFalse(app.staticTexts["Room for your next idea"].exists, "it doesn't look like an empty library")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "“Welcome to Margin”")).firstMatch.exists, "the notebook is named")
         XCTAssertTrue(notebooks.exists)
         XCTAssertFalse(app.buttons["sidebarFolder_School"].exists)
         shot("Damaged files", app)

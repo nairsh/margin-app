@@ -26,8 +26,7 @@ struct SelectionOutline {
             touchArea = Self.capsule(line, radius: max(22, radius))
             self.line = line
         } else {
-            // Padded 5 pt (a link made from it uses the same padding, ADR-019).
-            var box = editor.selectionBounds.insetBy(dx: -5, dy: -5).applying(toView)
+            var box = editor.paddedSelectionBounds.applying(toView)
             box.size = CGSize(width: max(20, box.width), height: max(20, box.height))
             path = Path(roundedRect: box, cornerRadius: DS.radius.row)
             touchArea = Path(box)
@@ -39,6 +38,15 @@ struct SelectionOutline {
         let dx = line.end.x - line.start.x, dy = line.end.y - line.start.y
         return Path(roundedRect: CGRect(x: -radius, y: -radius, width: hypot(dx, dy) + 2 * radius, height: 2 * radius), cornerRadius: radius, style: .circular)
             .applying(CGAffineTransform(translationX: line.start.x, y: line.start.y).rotated(by: atan2(dy, dx)))
+    }
+}
+
+extension EditorState {
+    /// The box around the selection, in page points: 5 pt clear of ink and words (a link made from it uses the same padding,
+    /// ADR-019), and on the edges of one image.
+    var paddedSelectionBounds: CGRect {
+        if selection.count == 1, case .image? = selection.first { return selectionBounds }
+        return selectionBounds.insetBy(dx: -5, dy: -5)
     }
 }
 
@@ -84,14 +92,12 @@ struct LassoSelectionOverlay: View {
         }
     }
 
-    /// The selection's bounds in page points, padded 5 pt (a link made from it uses the same padding, ADR-019).
-    private var bounds: CGRect {
-        editor.selectionBounds.insetBy(dx: -5, dy: -5)
-    }
+    private var bounds: CGRect { editor.paddedSelectionBounds }
 
     var body: some View {
         // Moved or resized with the finger. Let go, the selection already has the change.
         let moved = lift.flatMap { $0.landsAt == nil ? $0.transform : nil } ?? .identity
+        let dragged = lift.map { $0.landsAt == nil } ?? false
         let outline = SelectionOutline(of: editor, scale: scale, moved: moved)
         ZStack(alignment: .topLeading) {
             // Over a tapped line the pen in hand goes on writing, so this lets it through and the canvas moves the line
@@ -104,6 +110,8 @@ struct LassoSelectionOverlay: View {
             menu(outline.line == nil ? outline.path.boundingRect : handles.reduce(outline.path.boundingRect) {
                 $0.union(CGRect(x: $1.centre.x - 22, y: $1.centre.y - 22, width: 44, height: 44))
             })
+                // It would run along under the finger, over what is being placed.
+                .opacity(dragged ? 0 : 1).allowsHitTesting(!dragged)
         }
         .frame(width: page.size.width * scale, height: page.size.height * scale, alignment: .topLeading)
         .onGeometryChange(for: CGRect?.self) { $0.bounds(of: .scrollView) } action: { visibleCanvas = $0 }
@@ -340,7 +348,7 @@ struct SelectionActionItems: View {
 struct SelectionColourAndResize: View {
     let editor: EditorState
     var body: some View {
-        MSubmenu("Color") { SelectionColourItems(editor: editor) }
+        if editor.selectionTakesColor { MSubmenu("Color") { SelectionColourItems(editor: editor) } }
         MSubmenu("Resize") {
             Button("Smaller (80%)") { editor.resizeSelection(by: 0.8) }
             Button("Larger (125%)") { editor.resizeSelection(by: 1.25) }

@@ -132,12 +132,6 @@ public struct Notebook: Identifiable, Codable, Hashable, Sendable {
         for i in sync?.trashedPages.indices ?? 0..<0 where sync!.trashedPages[i].tagIDs.contains(id) { sync!.trashedPages[i].tagIDs.remove(id) }
     }
 
-    /// Takes a tag off the notebook's live pages only (the T1 tag editor's "remove from this document"); the
-    /// notebook's own tags and trashed pages are left as they are.
-    mutating func removeTagFromPages(_ id: Tag.ID) {
-        for i in pages.indices where pages[i].tagIDs.contains(id) { pages[i].tagIDs.remove(id) }
-    }
-
     /// Re-points merged tags (`LibraryStore.applyTagAliases`), on the notebook and every page.
     mutating func replaceTagIDs(_ tags: [Tag.ID: Tag.ID]) {
         func map(_ s: Set<UUID>) -> Set<UUID> { Set(s.map { tags[$0] ?? $0 }) }

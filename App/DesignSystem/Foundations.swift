@@ -276,11 +276,13 @@ extension View {
     /// The V3.5 floating material: focus toolbar, page pill, popover chrome. Never behind content or menu text.
     /// Native Liquid Glass on iOS/macOS 26 and later. The opaque `glass/solid` fallback is used on older systems,
     /// in dark mode, with Reduce Transparency, and with Increase Contrast (where the Figma glass tint is opaque).
-    func mGlass<S: Shape>(in shape: S) -> some View { modifier(MGlassModifier(shape: shape)) }
+    /// `opaque`: always the fallback, for small text over anything that can be on a page.
+    func mGlass<S: Shape>(in shape: S, opaque: Bool = false) -> some View { modifier(MGlassModifier(shape: shape, opaque: opaque)) }
 }
 
 private struct MGlassModifier<S: Shape>: ViewModifier {
     let shape: S
+    let opaque: Bool
     @Environment(\.mReduceTransparency) private var reduceTransparency
     @Environment(\.mStroke) private var stroke
     @Environment(\.colorSchemeContrast) private var contrast
@@ -289,7 +291,7 @@ private struct MGlassModifier<S: Shape>: ViewModifier {
     func body(content: Content) -> some View {
         // Reduce Transparency and Increase Contrast both use the opaque `glass/solid` token (handoff, "Materials"). Dark
         // mode too: the paper under it stays white, which makes system glass light and the white text on it unreadable.
-        if reduceTransparency || scheme == .dark || contrast == .increased || stroke.increasedContrast {
+        if opaque || reduceTransparency || scheme == .dark || contrast == .increased || stroke.increasedContrast {
             solid(content)
         } else if #available(iOS 26.0, macOS 26.0, *) {
             content.glassEffect(.regular, in: shape)
@@ -320,6 +322,34 @@ extension View {
     /// the tappable shape grows past the visual edge, centred on it. For controls whose Figma size is under 44 pt
     /// (32 pt pop-up button, 34 pt segment track).
     func mHitOutset() -> some View { modifier(MHitOutsetModifier()) }
+
+    /// The same size for VoiceOver only, where touches are handled another way (a switch).
+    func mAccessibilityOutset() -> some View { contentShape(.accessibility, MHitShape(minSide: MPlatformMetrics.current.hitTarget)) }
+
+    /// With Increase Contrast, an edge around a control that is otherwise only a pale fill (a field, a pop-up button).
+    func mContrastEdge(_ shape: some InsettableShape) -> some View { modifier(MContrastEdgeModifier(shape: shape)) }
+
+    /// With Increase Contrast, a line around a slider's track: the system draws the empty part very pale.
+    func mContrastTrack() -> some View { modifier(MContrastTrackModifier()) }
+}
+
+private struct MContrastEdgeModifier<S: InsettableShape>: ViewModifier {
+    let shape: S
+    @Environment(\.mStroke) private var stroke
+    func body(content: Content) -> some View {
+        content.overlay {
+            if stroke.increasedContrast { shape.strokeBorder(DS.token.borderSubtle, lineWidth: stroke.hairlineWidth).allowsHitTesting(false) }
+        }
+    }
+}
+
+private struct MContrastTrackModifier: ViewModifier {
+    @Environment(\.mStroke) private var stroke
+    func body(content: Content) -> some View {
+        content.background {
+            if stroke.increasedContrast { Capsule().fill(DS.token.borderSubtle).frame(height: 9) }
+        }
+    }
 }
 
 private struct MFocusRingModifier<S: InsettableShape>: ViewModifier {

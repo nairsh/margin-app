@@ -101,8 +101,7 @@ final class TransfersUITests: XCTestCase {
 
     /// The top-bar button in wide windows; More → Export… in narrow ones (scrolled to at large text sizes).
     private func openExport(_ app: XCUIApplication) {
-        let toolbar = app.buttons["exportToolbarButton"]
-        if toolbar.exists && toolbar.isHittable { toolbar.tap() } else { tapMoreItem("exportMenuButton", app) }
+        tapMoreItem("exportMenuButton", app)
         // Regular width: the V3.5 sheet, Export… in its header. Compact width: the form, scrolled to Export.
         let sheet = app.buttons["exportConfirm"], formStart = app.buttons["startExportButton"]
         XCTAssertTrue(waitFor { sheet.exists || formStart.exists })

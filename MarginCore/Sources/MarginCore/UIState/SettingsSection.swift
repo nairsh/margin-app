@@ -44,4 +44,8 @@ public enum FirstLaunch {
     public static func showsWelcome(documentCount: Int, folderCount: Int, damaged: Bool = false) -> Bool {
         documentCount == 0 && folderCount == 0 && !damaged
     }
+
+    /// The tour and the import stay in reach on Home after the first document, until the person closes the row or has
+    /// clearly settled in (UX-025).
+    public static func showsGettingStarted(documentCount: Int, closed: Bool) -> Bool { !closed && (1...5).contains(documentCount) }
 }

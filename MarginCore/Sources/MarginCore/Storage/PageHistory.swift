@@ -16,6 +16,15 @@ public struct PageVersion: Identifiable, Hashable, Sendable {
     public let at: Date
     public let reason: VersionReason
     public let elementCount: Int
+
+    /// Each version's time, "5:35 AM"; with seconds for those that would look the same on one day.
+    public static func times(_ versions: [PageVersion]) -> [UUID: String] {
+        func short(_ v: PageVersion) -> String { v.at.formatted(date: .omitted, time: .shortened) }
+        let sameMinute = Dictionary(grouping: versions) { "\(Calendar.current.startOfDay(for: $0.at).timeIntervalSinceReferenceDate) \(short($0))" }
+        return Dictionary(sameMinute.values.flatMap { group in
+            group.map { ($0.id, group.count > 1 ? $0.at.formatted(date: .omitted, time: .standard) : short($0)) }
+        }, uniquingKeysWith: { first, _ in first })   // versions.json isn't checked for repeated ids
+    }
 }
 
 public struct VersionContent: Sendable {

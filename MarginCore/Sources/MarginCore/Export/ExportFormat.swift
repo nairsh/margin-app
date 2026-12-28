@@ -88,6 +88,10 @@ enum ExportFormat {
         var startedAt: String
         /// Seconds.
         var duration: Double
+        /// The person's name for it.
+        var title: String? = nil
+        /// Where recording was paused: `at` seconds into the audio, for `length` seconds.
+        var pauses: [RecordingPause]? = nil
         /// Sorted by `at`.
         var strokes: [TimedStrokeDTO]
     }
@@ -374,7 +378,7 @@ enum ExportFormat {
         // Recordings whose audio file came with the bundle. Strokes keep `startedAt`, so replay lines up again.
         let recordings = (timeline?.recordings ?? []).compactMap { r -> AudioRecording? in
             guard let asset = assets[r.asset], let start = date(r.startedAt), r.duration.isFinite, r.duration >= 0 else { return nil }
-            return AudioRecording(assetID: asset, startedAt: start, duration: r.duration)
+            return AudioRecording(assetID: asset, startedAt: start, duration: r.duration, pauses: r.pauses ?? [], title: r.title)
         }
         // Flashcards with their schedules; sources follow the new page ids. Untrusted numbers are clamped.
         let cards = try (deck?.cards ?? []).map { c -> CardState in
