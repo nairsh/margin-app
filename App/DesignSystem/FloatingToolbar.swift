@@ -12,6 +12,8 @@ import SwiftUI
 struct MFloatingToolbar: View {
     @Bindable var editor: EditorState
     let dock: FocusDock
+    /// How much of the tools shows, along the dock's axis, when the window is too small for all: the rest scrolls.
+    var toolsLength: CGFloat? = nil
     /// Drag translation owned by the overlay that positions this toolbar.
     @Binding var drag: CGSize
     var onDragEnded: (CGSize) -> Void
@@ -29,8 +31,8 @@ struct MFloatingToolbar: View {
         Group {
             if dock == .minimised { minimised } else { expanded.showsRequestedToolOptions(editor, in: $optionsTool) }
         }
-        .padding(vertical ? EdgeInsets(top: 14, leading: 8, bottom: 14, trailing: 8)
-                          : EdgeInsets(top: 8, leading: 14, bottom: 8, trailing: 14))
+        .padding(vertical ? .vertical : .horizontal, Self.endPadding)
+        .padding(vertical ? .horizontal : .vertical, 8)
         .mGlass(in: RoundedRectangle(cornerRadius: 30))
         .shadow(color: .black.opacity(0.12), radius: 6, y: 3)
         .animation(DS.motion.standard, value: dock)
@@ -42,27 +44,45 @@ struct MFloatingToolbar: View {
 
     // MARK: Expanded (the full pill, along its dock axis)
 
+    private static let endPadding: CGFloat = 14, dividerLength: CGFloat = 17
+    /// The grip along the dock's axis: its dots, and the gap to the tools.
+    private static func gripLength(vertical: Bool, isMac: Bool) -> (dots: CGFloat, gap: CGFloat) {
+        isMac ? (44, 0) : (vertical ? 14 : 16, 10)
+    }
+    /// What the pill needs besides its tools: the room at its ends, the grip, a divider and Exit (44).
+    static func lengthWithoutTools(vertical: Bool, isMac: Bool) -> CGFloat {
+        let grip = gripLength(vertical: vertical, isMac: isMac)
+        return 2 * endPadding + grip.dots + grip.gap + dividerLength + 44
+    }
+
     private var expanded: some View {
         axis {
             grip
-            toolButton(.pen)
-            toolButton(.highlighter)
-            toolButton(.eraser)
-            toolButton(.lasso)
-            toolButton(.shapes)
-            divider
-            if metrics.isMac { colours } else { presets }
-            divider
-            MToolButton(symbol: "arrow.uturn.backward", label: "Undo", shortcut: "⌘Z") { editor.undo() }
-                .disabled(!editor.document.canUndo).keyboardShortcut("z", modifiers: .command)
-                .accessibilityIdentifier("undoButton")
-            MToolButton(symbol: "arrow.uturn.forward", label: "Redo", shortcut: "⇧⌘Z") { editor.redo() }
-                .disabled(!editor.document.canRedo).keyboardShortcut("z", modifiers: [.command, .shift])
-                .accessibilityIdentifier("redoButton")
+            if let toolsLength {
+                ScrollView(vertical ? .vertical : .horizontal, showsIndicators: false) { axis { tools } }
+                    .frame(width: vertical ? nil : toolsLength, height: vertical ? toolsLength : nil)
+            } else { tools }
             divider
             MToolButton(symbol: "arrow.down.right.and.arrow.up.left", label: "Exit Focus Mode") { onExit() }
                 .accessibilityIdentifier("exitFocusModeButton")
         }
+    }
+
+    @ViewBuilder private var tools: some View {
+        toolButton(.pen)
+        toolButton(.highlighter)
+        toolButton(.eraser)
+        toolButton(.lasso)
+        toolButton(.shapes)
+        divider
+        if metrics.isMac { colours } else { presets }
+        divider
+        MToolButton(symbol: "arrow.uturn.backward", label: "Undo", shortcut: "⌘Z") { editor.undo() }
+            .disabled(!editor.document.canUndo).undoShortcut()
+            .accessibilityIdentifier("undoButton")
+        MToolButton(symbol: "arrow.uturn.forward", label: "Redo", shortcut: "⇧⌘Z") { editor.redo() }
+            .disabled(!editor.document.canRedo).undoShortcut(redo: true)
+            .accessibilityIdentifier("redoButton")
     }
 
     /// The same buttons the editor toolbar renders: selecting a tool, and
@@ -120,16 +140,17 @@ struct MFloatingToolbar: View {
         // Darker than a hairline: the glass lets the page through.
         Rectangle().fill(DS.token.textTertiary)
             .frame(width: vertical ? 26 : 1, height: vertical ? 1 : 26)
-            .frame(width: vertical ? 44 : 17, height: vertical ? 17 : 44)
+            .frame(width: vertical ? 44 : Self.dividerLength, height: vertical ? Self.dividerLength : 44)
             .accessibilityHidden(true)
     }
 
     /// The drag grip (`118:1182`): six dots. Dragging it moves the toolbar; its menu is the
     /// same dock choices as the VoiceOver actions.
     private var grip: some View {
-        MGripDots()
-        .frame(width: vertical || metrics.isMac ? 44 : 16, height: !vertical || metrics.isMac ? 44 : 14)
-        .padding(vertical ? .bottom : .trailing, metrics.isMac ? 0 : 10)
+        let length = Self.gripLength(vertical: vertical, isMac: metrics.isMac)
+        return MGripDots()
+        .frame(width: vertical ? 44 : length.dots, height: vertical ? length.dots : 44)
+        .padding(vertical ? .bottom : .trailing, length.gap)
         .contentShape(Rectangle())
         .gesture(dragGesture)
         .contextMenu {
@@ -190,6 +211,7 @@ struct FocusModeOverlay: View {
     @State private var measured: CGSize? = nil
 
     @Environment(\.mMetrics) private var metrics
+    @Environment(\.mWindowButtons) private var windowButtons
 
     private var state: FocusToolbarState { session.focusToolbarState }
 
@@ -199,13 +221,16 @@ struct FocusModeOverlay: View {
             // own real size measured: `position` would measure it against the whole container.
             // While the size is unknown (the first frame) it sits hidden until it measures.
             let size = measured ?? Self.estimate(for: state.dock)
-            let origin = state.dock == .minimised && !metrics.isMac
+            let docked = state.dock == .minimised && !metrics.isMac
                 ? CGPoint(x: max(0, geometry.size.width - size.width), y: max(0, (geometry.size.height - size.height) / 2))
                 : state.origin(container: geometry.size, toolbarSize: size)
+            // In a small window it would cover the window's buttons in the corner, so it stays below them.
+            let room = CGSize(width: geometry.size.width, height: geometry.size.height - (windowButtons > 0 ? 40 : 0))
+            let origin = windowButtons > 0 && docked.x < windowButtons + 12 ? CGPoint(x: docked.x, y: max(40, docked.y)) : docked
             Color.clear
                 .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
                 .overlay(alignment: .topLeading) {
-                    MFloatingToolbar(editor: editor, dock: state.dock, drag: $drag,
+                    MFloatingToolbar(editor: editor, dock: state.dock, toolsLength: Self.toolsLength(state.dock, in: room, isMac: metrics.isMac), drag: $drag,
                                      onDragEnded: { translation in snapped(container: geometry.size, origin: origin, size: size, translation: translation) },
                                      onDock: { session.focusToolbarState.dock(to: $0) },
                                      onExpand: { session.focusToolbarState.expand() },
@@ -240,6 +265,17 @@ struct FocusModeOverlay: View {
                              y: origin.y + size.height / 2 + Double(translation.height))
         let dock = FocusDock.snap(center: center, container: container, previous: state.dock)
         session.focusToolbarState.dock(to: dock)
+    }
+
+    /// nil when the whole toolbar fits, with 16 pt to spare around it.
+    private static func toolsLength(_ dock: FocusDock, in container: CGSize, isMac: Bool) -> CGFloat? {
+        let whole = estimate(for: dock)
+        let rest = MFloatingToolbar.lengthWithoutTools(vertical: dock != .horizontal, isMac: isMac) + 16
+        switch dock {
+        case .horizontal: return whole.width + 16 > container.width ? max(88, container.width - rest) : nil
+        case .leading, .trailing: return whole.height + 16 > container.height ? max(88, container.height - rest) : nil
+        case .minimised: return nil
+        }
     }
 
     /// Before the first measurement.

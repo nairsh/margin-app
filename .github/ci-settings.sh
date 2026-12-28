@@ -3,7 +3,7 @@
 # (IN_<KEY>), or .github/ci-request.env on a pushed ci-run/* branch. Writes them to $GITHUB_OUTPUT.
 set -euo pipefail
 export LC_ALL=C
-keys="test_filter sync_seeds sync_streams run_core build_app xcode ui_test_classes ipad"
+keys="test_filter sync_seeds sync_streams run_core build_app xcode ui_test_classes ipad mac_ui_tests"
 trim() { local x=$1; x=${x#"${x%%[![:space:]]*}"}; printf '%s' "${x%"${x##*[![:space:]]}"}"; }
 lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 upper() { printf '%s' "$1" | tr '[:lower:]' '[:upper:]'; }
@@ -11,7 +11,7 @@ set_key() { printf -v "S_$1" '%s' "$2"; }
 get_key() { local v="S_$1"; printf '%s' "${!v}"; }
 
 for k in $keys; do set_key "$k" ""; done
-set_key run_core true; set_key build_app true
+set_key run_core true; set_key build_app true; set_key mac_ui_tests false
 
 case "$EVENT" in
     pull_request) set_key ui_test_classes affected ;;
@@ -33,7 +33,7 @@ fi
 
 # Only plain values reach the jobs (they are passed through env, never pasted into scripts). `*` only in the Xcode
 # glob: elsewhere the shell would expand it to file names.
-for k in run_core build_app; do
+for k in run_core build_app mac_ui_tests; do
     set_key "$k" "$(lower "$(trim "$(get_key "$k")")")"
     case "$(get_key "$k")" in true|false) ;; *) echo "$(upper "$k") must be true or false, not '$(get_key "$k")'" >&2; exit 1;; esac
 done

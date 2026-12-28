@@ -275,12 +275,14 @@ extension LibraryStore {
     }
 
     /// Edits front, back and source.
+    /// A card that was deleted meanwhile (another window or device) comes back as a new one: the words are the user's.
     public func updateCard(_ card: Card, in notebookID: UUID) throws {
-        try updateSidecarItem(card.id, in: notebookID) { (item: inout CardState) in
+        let found: Void? = try updateSidecarItem(card.id, in: notebookID) { (item: inout CardState) in
             item.card.front = card.front
             item.card.back = card.back
             item.card.source = card.source
         }
+        if found == nil { try addCards([Card(front: card.front, back: card.back, source: card.source)], to: notebookID) }
     }
 
     /// Records an answer and returns the new schedule (nil if the card is gone).

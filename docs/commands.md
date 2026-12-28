@@ -51,7 +51,8 @@ Commands on the canvas and commands in the library may share a key, because a pa
 | ⌘F | Find in Document; Find in the library | ⌃⌘S | Show or Hide Sidebar |
 | ⌘R | Rename | ⌘D | Duplicate |
 | ⇧⌘E | Share or Export… | ⌘⌫ | Move to Recently Deleted |
-| ⌘W | Close Tab | ⌃⇥ / ⌃⇧⇥ | Next / previous tab |
+| ⇧⌘W | Close Window (Mac) | ⌥⌘W | Close All (Mac) |
+| ⌘W | Close Tab; the window when no notebook is open (Mac) | ⌃⇥ / ⌃⇧⇥ | Next / previous tab |
 | ⌘= ⌘- ⌘0 | Zoom in, out, fit width | E H V L P 2 S N T | Tools (canvas focus only) |
 
 Reserved for later phases, already in the catalog:

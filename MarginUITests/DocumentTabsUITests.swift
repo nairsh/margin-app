@@ -205,19 +205,21 @@ final class DocumentTabsUITests: XCTestCase {
     }
 }
 
-/// A narrow iPad window (compact width): no tabs, the page navigator in a sheet. Its own class keeps the window size
+/// A narrow iPad window: the tabs scroll and the overflow lists them all, the page navigator comes in a sheet. Its own class keeps the window size
 /// out of others.
 @MainActor
 final class NarrowWindowNavigationUITests: XCTestCase {
-    func testNarrowWindowHidesTabsAndShowsNavigatorSheet() {
+    func testNarrowWindowSwitchesTabsAndShowsNavigatorSheet() {
         // The seed turns the sidebar on; in compact width that would open the sheet at launch.
         let app = launchApp(Seed.tabs + ["-MarginOutlineTest", "YES", "-MarginShowPages", "NO"])
         narrowWindow(app)
-        XCTAssertFalse(app.documentTab("Welcome to Margin").exists, "tabs cost too much height in a narrow window")
+        XCTAssertTrue(app.documentTab("Welcome to Margin").isHittable, "the open document's tab")
         shot("narrow editor")
-        app.buttons["editorMoreButton"].tap()
-        XCTAssertTrue(app.buttons["switchNotebookMenu"].appears(timeout: 5), "no tab bar, so the menu switches notebooks")
-        app.buttons["bookmarkPageButton"].tap()
+        chooseInOverflow("Chemistry", app)
+        XCTAssertTrue(wait("isSelected == true", app.documentTab("Chemistry")), "the overflow switches documents")
+        chooseInOverflow("Welcome to Margin", app)
+        XCTAssertTrue(wait("isSelected == true", app.documentTab("Welcome to Margin")))
+        tapMoreItem("bookmarkPageButton", app)
         tapMoreItem("pageSidebarButton", app)
         XCTAssertTrue(app.buttons["Outline"].appears(timeout: 5))
         app.buttons["Bookmarks"].tap()
@@ -227,7 +229,16 @@ final class NarrowWindowNavigationUITests: XCTestCase {
         app.buttons["outline_Results"].waitAndTap()
         XCTAssertTrue(wait("label == 'Page 2 of 4'", app.staticTexts["currentPageLabel"]))
         tapHome(app)
-        XCTAssertTrue(app.buttons["libraryMoreButton"].appears(timeout: 10)) // the iPhone layout's library
+        XCTAssertTrue(app.buttons["librarySearchButton"].appears(timeout: 10))
         shot("narrow library")
+    }
+
+    /// Not `tapMenuItem`: the document's own tab, scrolled out of the row, has the same name.
+    private func chooseInOverflow(_ title: String, _ app: XCUIApplication) {
+        app.buttons["tabOverflowButton"].tap()
+        let item = app.button(where: "label == %@ AND NOT identifier BEGINSWITH 'documentTab_'", title)
+        XCTAssertTrue(item.appears(timeout: 5), title)
+        waitStill(item)
+        item.tap()
     }
 }

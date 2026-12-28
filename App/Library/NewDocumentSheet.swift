@@ -17,6 +17,8 @@ struct NewDocumentSheet: View {
     @State private var own: PaperTemplate?
     @State private var creating: Task<Void, Never>?
     @FocusState private var titleFocused: Bool
+    @Environment(\.mPhoneLayout) private var phoneLayout
+    @State private var paperWidth: CGFloat = 0
 
     /// The remembered settings live with the app's other preferences (`Prefs`), so a UI test
     /// reset clears them like it clears the rest.
@@ -47,7 +49,8 @@ struct NewDocumentSheet: View {
 
     @ViewBuilder private var fields: some View {
         // First, so the keyboard never covers what is typed (UX-112).
-        HStack(alignment: .top, spacing: 12) {
+        let row = phoneLayout ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12)) : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+        row {
             VStack(alignment: .leading, spacing: 6) {
                 MSectionLabel(title: "Name")
                 TextField("", text: $options.title, prompt: Text(defaultTitle).foregroundStyle(DS.token.textTertiary))
@@ -100,7 +103,10 @@ struct NewDocumentSheet: View {
 
     // MARK: Paper (the shared TemplateGrid previews, in N6's six-template row)
 
-    private let paperColumns = Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: 6)
+    private var paperColumns: [GridItem] {
+        // On a phone in portrait two rows of three.
+        Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: phoneLayout && paperWidth < 552 ? 3 : 6)
+    }
 
     private var paperRow: some View {
         LazyVGrid(columns: paperColumns, alignment: .leading, spacing: 12) {
@@ -109,6 +115,7 @@ struct NewDocumentSheet: View {
             }
         }
         .padding(.bottom, 2)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { paperWidth = $0 }
     }
 
     private func paperTile(_ pattern: PaperStyle.Pattern) -> some View {
@@ -147,12 +154,11 @@ struct NewDocumentSheet: View {
 
     // MARK: Options
 
-    private func optionRow<Control: View>(_ title: String, @ViewBuilder control: () -> Control) -> some View {
-        HStack(spacing: 8) {
-            Text(title).mText(.body).foregroundStyle(DS.token.textPrimary)
-                .accessibilityHidden(true)
-            Spacer(minLength: 8)
-            control()
+    private func optionRow<Control: View>(_ title: String, @ViewBuilder control: @escaping () -> Control) -> some View {
+        let label = Text(title).mText(.body).foregroundStyle(DS.token.textPrimary).accessibilityHidden(true)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) { label; Spacer(minLength: 8); control() }
+            VStack(alignment: .leading, spacing: 6) { label; control() }   // a narrow window
         }
         .frame(minHeight: metrics.isMac ? 30 : 34)
     }
@@ -255,3 +261,14 @@ struct NewDocumentSheet: View {
         if made { close() }
     }
 }
+
+#if os(iOS)
+extension View {
+    /// How N6 sits in its system sheet.
+    func newDocumentPresentation() -> some View {
+        frame(idealWidth: 600)
+            .presentationBackground(DS.token.surfaceRaised)
+            .presentationSizing(.form.fitted(horizontal: true, vertical: true))
+    }
+}
+#endif

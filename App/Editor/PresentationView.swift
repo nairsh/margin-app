@@ -261,13 +261,61 @@ final class ExternalDisplaySceneDelegate: UIResponder, UIWindowSceneDelegate {
 import AppKit
 
 struct PresentationFullScreenWindow: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSView { FullScreenView() }
-    func updateNSView(_ nsView: NSView, context: Context) {}
-    private final class FullScreenView: NSView {
+    /// The window can stay behind a presentation, so the next one starts in the same view.
+    let presenting: Bool
+    func makeNSView(context: Context) -> FullScreenView { FullScreenView() }
+    func updateNSView(_ view: FullScreenView, context: Context) { view.presenting = presenting }
+
+    final class FullScreenView: NSView {
+        var presenting = false {
+            didSet {
+                guard presenting != oldValue else { return }
+                filling?.cancel(); filling = nil
+                filled = false
+                fillScreen()
+            }
+        }
+        /// Once for each presentation: leaving full screen by hand is left alone.
+        private var filled = false
+        private var filling: Task<Void, Never>?
+        private var observers: [any NSObjectProtocol] = []
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            guard let window, !window.styleMask.contains(.fullScreen) else { return }
-            Task { @MainActor [weak window] in window?.toggleFullScreen(nil) }
+            for observer in observers { NotificationCenter.default.removeObserver(observer) }
+            observers = []
+            guard let window else { return }
+            observers = [
+                NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: nil) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.fillScreen() }
+                },
+                NotificationCenter.default.addObserver(forName: NSWindow.willEnterFullScreenNotification, object: window, queue: nil) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.filled = true }
+                }
+            ]
+            fillScreen()
+        }
+        private func fillScreen() {
+            // Next turn, and only once it is on screen. While a window is still opening, macOS can ignore the request without
+            // a word, so ask again until it has begun.
+            // Never twice at once: a second request would turn it off again.
+            guard presenting, !filled, filling == nil else { return }
+            filling = Task { @MainActor [weak self] in
+                for pause in [0, 1, 1.5, 2] {
+                    try? await Task.sleep(for: .seconds(pause))
+                    guard !Task.isCancelled, let self else { return }
+                    guard !filled else { break }
+                    guard let window, window.isVisible else { continue }
+                    if window.styleMask.contains(.fullScreen) { filled = true; break }
+                    // A single window isn't always allowed a full screen of its own.
+                    window.collectionBehavior.subtract([.fullScreenNone, .fullScreenAuxiliary])
+                    window.collectionBehavior.insert(.fullScreenPrimary)
+                    window.toggleFullScreen(nil)
+                }
+                // One second after the last request at the earliest.
+                try? await Task.sleep(for: .seconds(1))
+                if !Task.isCancelled { self?.filling = nil }
+            }
         }
     }
 }

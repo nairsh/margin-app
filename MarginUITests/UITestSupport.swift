@@ -166,18 +166,23 @@ extension XCTestCase {
     /// Attaches a screenshot of `app` (or the whole screen) to the test result and saves it as
     /// `.build/ui-shots/<TestClass>/<name>.jpg` in the repository.
     func shot(_ name: String, _ app: XCUIApplication? = nil) {
-        let screenshot = app?.screenshot() ?? XCUIScreen.main.screenshot()
-        let attachment = XCTAttachment(screenshot: screenshot)
+        var image = XCUIScreen.main.screenshot().image
+        if let app {
+            // `app.screenshot()` takes its size from the window but starts at the screen's corner.
+            let window = app.windows.firstMatch.frame, full = image
+            image = UIGraphicsImageRenderer(size: window.size).image { _ in full.draw(at: CGPoint(x: -window.minX, y: -window.minY)) }
+        }
+        let attachment = XCTAttachment(image: image)
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent(".build/ui-shots/\(type(of: self))", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try? screenshot.image.jpegData(compressionQuality: 0.8)?.write(to: dir.appendingPathComponent("\(name).jpg"))
+        try? image.jpegData(compressionQuality: 0.8)?.write(to: dir.appendingPathComponent("\(name).jpg"))
     }
 
-    /// Drags the iPad window down to compact width (≤ 520 pt, the iPhone layout). The system remembers the size
+    /// Drags the iPad window down to compact width (≤ 520 pt). The system remembers the size
     /// across launches, so teardown widens it again for later classes. `left` is where the corner is dragged to.
     func narrowWindow(_ app: XCUIApplication, left: CGFloat = 0.49) {
         let window = app.windows.firstMatch
@@ -265,7 +270,6 @@ func numbers(after key: String, in value: String, separator: Character = ",") ->
 extension XCTestCase {
     /// Shows the library's documents with the New button.
     func showLibrary(_ app: XCUIApplication) {
-        if !app.buttons["newButton"].appears(timeout: 2) { app.buttons["Documents"].tap() }
         XCTAssertTrue(app.buttons["newButton"].appears(timeout: 10))
     }
 
@@ -316,8 +320,9 @@ extension XCTestCase {
 
 /// Shows the workspace sidebar unless it is already there (hidden with the toggle, the tab row shows the toggle).
 @MainActor func showSidebar(_ app: XCUIApplication) {
-    if !app.buttons["newButton"].exists { app.buttons["toggleSidebarButton"].firstMatch.tap() }
-    XCTAssertTrue(app.buttons["newButton"].appears(timeout: 5))
+    // Settings is only there; New is on a narrow window's page too.
+    if !app.buttons["settingsButton"].exists { app.buttons["toggleSidebarButton"].firstMatch.tap() }
+    XCTAssertTrue(app.buttons["settingsButton"].appears(timeout: 5))
 }
 
 /// A SwiftUI Toggle in a Form: tap the switch itself, not the row.

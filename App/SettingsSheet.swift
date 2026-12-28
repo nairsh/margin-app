@@ -30,7 +30,7 @@ struct SettingsSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Settings").mText(.titleMedium).foregroundStyle(DS.token.textPrimary)
                         .accessibilityAddTraits(.isHeader).padding(.horizontal, 8).padding(.top, 22).padding(.bottom, 14)
-                    ForEach(SettingsSection.shown) { item in
+                    ForEach(SettingsSection.allCases) { item in
                         MSidebarRow(title: item.title(shared), selected: item == section, action: { section = item }) {
                             Image(systemName: item.symbol(shared)).font(.system(size: large ? CGFloat(typeMetrics.sidebarIconSize) - 4 : 15)).foregroundStyle(DS.token.textPrimary)
                         }
@@ -84,13 +84,6 @@ struct SettingsSheet: View {
 }
 
 extension SettingsSection {
-    /// The iPhone's library and editor have no sidebar, tabs, start screen or quick creation: General would be empty.
-    @MainActor static var shown: [SettingsSection] {
-        #if os(iOS)
-        if UIDevice.current.userInterfaceIdiom == .phone { return allCases.filter { $0 != .general } }
-        #endif
-        return allCases
-    }
     /// "Sync & backup" is only about backups while sync isn't available.
     @MainActor func title(_ shared: SharedLibrary) -> String { self == .sync && shared.syncStatus() == .off ? "Backup" : title }
     @MainActor func symbol(_ shared: SharedLibrary) -> String { self == .sync && shared.syncStatus() == .off ? "archivebox" : symbol }
@@ -103,7 +96,7 @@ struct SettingsStack: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 28) {
-            ForEach(SettingsSection.shown) { section in
+            ForEach(SettingsSection.allCases) { section in
                 VStack(alignment: .leading, spacing: 12) {
                     Text(section.title(shared)).mText(.headline).foregroundStyle(DS.token.textPrimary).accessibilityAddTraits(.isHeader)
                     SettingsPage(shared: shared, section: section, openTour: openTour)

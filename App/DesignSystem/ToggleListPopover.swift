@@ -17,6 +17,8 @@ struct ToggleListPopover<Item: RawRepresentable & Hashable & Identifiable>: View
     let reset: (() -> Void)?
     let save: (_ order: [Item], _ enabled: Set<Item>) -> Void
 
+    @Environment(\.mPhoneLayout) private var phoneLayout
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
@@ -56,7 +58,7 @@ struct ToggleListPopover<Item: RawRepresentable & Hashable & Identifiable>: View
                 .overlay(alignment: .top) { DS.token.borderSeparator.frame(height: 1) }
         }
         .padding(.bottom, 8)
-        .frame(width: MPlatformMetrics.current.isMac ? 280 : 320)
+        .frame(width: MPlatformMetrics.current.isMac || phoneLayout ? 280 : 320)
         .accessibilityElement(children: .contain).accessibilityIdentifier(identifier)
         .presentationBackground(DS.token.surfaceRaised)
         .presentationCompactAdaptation(.popover)

@@ -80,6 +80,8 @@ public final class NotebookDocument {
     @ObservationIgnored var undoFileBudget = 8 << 20
     /// Stamps local edits for sync. Set by `LibraryStore.openNotebook`.
     @ObservationIgnored var tracker: SyncTracker?
+    /// How often each page has left the cache, so a slow read can tell that its page came and went (`loadContent(for:)`).
+    @ObservationIgnored private var cacheExits: [UUID: UInt64] = [:]
     /// Per page: a revision counter, so SwiftUI views (`PageView`, `PageThumbnail`) only reload the page that changed, and
     /// what the last change covered, so `CanvasLayers` skips O(elements) dictionary diffing.
     private var pageRevisions: [UUID: (revision: UInt64, dirtyRect: CGRect?)] = [:]
@@ -193,12 +195,18 @@ public final class NotebookDocument {
         guard listed() else { throw StorageError.pageNotFound(pageID) }
         if let cached = cache[pageID] { return cached }
         let url = Layout.pageFile(packageURL, pageID)
-        let loaded = try await Task.detached(priority: .userInitiated) {
-            try Self.readContent(at: url, pageID: pageID)
-        }.value
-        try Task.checkCancellation()
-        guard listed() else { throw StorageError.pageNotFound(pageID) }
-        return cache[pageID] ?? keep(loaded)
+        while true {
+            let exits = cacheExits[pageID]
+            let read = await Task.detached(priority: .userInitiated) {
+                Result { try Self.readContent(at: url, pageID: pageID) }
+            }.value
+            try Task.checkCancellation()
+            guard listed() else { throw StorageError.pageNotFound(pageID) }
+            if let cached = cache[pageID] { return cached }
+            // Loaded, changed, saved and dropped again meanwhile: what was read can be older than the file, and the
+            // next save would write the page without the newer ink. Read it again.
+            if cacheExits[pageID] == exits { return keep(try read.get()) }
+        }
     }
 
     /// Loads a page's content for thumbnail rendering without polluting the document's in-memory page cache.
@@ -387,7 +395,9 @@ public final class NotebookDocument {
     /// Drops cached content for pages not in `keeping`. Unsaved pages stay cached.
     public func trimCache(keeping: Set<PageInfo.ID>) {
         let kept = cache.filter { keeping.contains($0.key) || dirtyPages.contains($0.key) }
-        writer.forget(Set(cache.keys).subtracting(kept.keys))
+        let dropped = Set(cache.keys).subtracting(kept.keys)
+        for id in dropped { cacheExits[id, default: 0] &+= 1 }
+        writer.forget(dropped)
         cache = kept
     }
 

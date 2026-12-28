@@ -698,6 +698,7 @@ struct MSheetHeader: View {
     var confirmOnReturn = true
     @Environment(\.mMetrics) private var metrics
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.mPhoneLayout) private var phoneLayout
 
     var body: some View {
         let mac = metrics.isMac
@@ -714,10 +715,13 @@ struct MSheetHeader: View {
                 }
             } else {
                 HStack(spacing: 8) {
-                    // The stacks keep their half when a button is missing, so the title stays in the middle.
-                    HStack(spacing: 0) { cancelButton }.frame(maxWidth: .infinity, alignment: .leading)
-                    titleBlock(mac: mac).layoutPriority(1)
-                    HStack(spacing: 0) { confirmButton }.frame(maxWidth: .infinity, alignment: .trailing)
+                    // The stacks keep their half when a button is missing, so the title stays in the middle. A narrow sheet shortens
+                    // the title, not the buttons.
+                    HStack(spacing: 0) { cancelButton }.fixedSize(horizontal: phoneLayout, vertical: false)
+                        .frame(maxWidth: phoneLayout ? nil : .infinity, alignment: .leading)
+                    titleBlock(mac: mac).frame(maxWidth: phoneLayout ? .infinity : nil).layoutPriority(phoneLayout ? 0 : 1)
+                    HStack(spacing: 0) { confirmButton }.fixedSize(horizontal: phoneLayout, vertical: false)
+                        .frame(maxWidth: phoneLayout ? nil : .infinity, alignment: .trailing)
                 }
             }
         }

@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 struct LibraryView: View {
     let session: AppSession
     /// What the main area shows when no notebook is open. Kept in the session so the sidebar can change it while a
-    /// notebook is open. nil: nothing picked in the iPhone's list; the page is Home.
+    /// notebook is open. nil is Home.
     var location: LibraryRoute? {
         get { session.location }
         nonmutating set { session.location = newValue }
@@ -101,8 +101,7 @@ struct LibraryView: View {
         if let selectedTag { return LibraryQuery(rules: [.tagsAny([selectedTag.id])]) }
         return selectedSmart?.query
     }
-    /// The page's name; the iPhone calls Home "Documents".
-    var title: String { page.title(in: session.library, home: compact ? "Documents" : "Home") }
+    var title: String { page.title(in: session.library) }
     var notebooks: [NotebookSummary] {
         lists.notebooks(page.scope, in: session.library, sort: LibrarySort(stored: sort), newestFirst: newestFirst)
     }
@@ -112,155 +111,10 @@ struct LibraryView: View {
     }
 
     var body: some View {
-        #if os(macOS)
         presentations(workspaceRoot)
-        #else
-        if compact { presentations(iosRoot) } else { presentations(workspaceRoot) }
-        #endif
     }
 
-    #if os(iOS)
-    /// iPhone and narrow windows (see `MarginScene`): `compact` is always true here.
-    var iosRoot: some View {
-        NavigationSplitView {
-            List(selection: Binding(get: { location }, set: { location = $0 })) {
-                NavigationLink(value: LibraryRoute.home) { Label("Documents", systemImage: "doc.on.doc") }
-                NavigationLink(value: LibraryRoute.favorites) { Label("Favorites", systemImage: "star") }
-                NavigationLink(value: LibraryRoute.trash) { Label("Recently Deleted", systemImage: "trash") }
-                Section("Folders") {
-                    ForEach(session.library.folders) { folder in
-                        NavigationLink(value: LibraryRoute.folder(folder.id)) { Label(folder.name, systemImage: folder.symbol ?? "folder") }
-                    }
-                }
-                Section("Tags") {
-                    ForEach(session.library.tags) { tag in
-                        NavigationLink(value: LibraryRoute.tag(tag.id)) {
-                            Label { Text(tag.name) } icon: { Image(systemName: "tag.fill").foregroundStyle((tag.color ?? .inkBlue).swiftUIColor) }
-                        }.accessibilityIdentifier("sidebarTag_\(tag.name)")
-                            .contextMenu { tagMenu(tag) }
-                    }
-                }
-                Section("Smart Folders") {
-                    ForEach(session.library.smartFolders) { folder in
-                        NavigationLink(value: LibraryRoute.smart(folder.id)) { Label(folder.name, systemImage: "folder.badge.gearshape") }
-                            .accessibilityIdentifier("sidebarSmart_\(folder.name)")
-                            .contextMenu { smartFolderMenu(folder) }
-                    }
-                    Button("New Smart Folder", systemImage: "plus") { sheet = .smartFolder(nil) }.accessibilityIdentifier("newSmartFolderButton")
-                }
-            }.navigationTitle("Margin")
-                // Large text: room for "Documents" and "Recently Deleted" without breaking words.
-                .navigationSplitViewColumnWidth(min: 190, ideal: typeSize.isAccessibilitySize ? 340 : 230)
-        } detail: {
-            ScrollView {
-                indexingStatus.padding(.horizontal, 16)
-                if !search.trimmedQuery.isEmpty {
-                    LazyVStack(alignment: .leading) {
-                        let documents = SearchGrouping.byDocument(search.hits, page: search.pageNumber(ofPage:))
-                        let hits = (documents.exact + documents.similar).flatMap(\.hits)
-                        ForEach(Array(hits.enumerated()), id: \.offset) { _, hit in
-                            Button { session.openFromLibrary(hit) } label: {
-                                SearchResultRow(hit: hit, summary: session.library.summary(hit.notebookID), pageNumber: search.pageNumber(of: hit))
-                            }.buttonStyle(.plain).accessibilityIdentifier("librarySearchResult")
-                                .contextMenu { searchHitMenu(hit) }
-                            Divider()
-                        }
-                        if search.hits.isEmpty && search.answered { Text(noResultsTitle).foregroundStyle(.secondary).padding() }
-                    }.padding(24)
-                } else if let savedQuery {
-                    LibraryMatchesView(session: session, query: savedQuery, matches: $matches) { docs in
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 140, maximum: 220), spacing: 16)], alignment: .leading, spacing: 24) {
-                            ForEach(docs) { compactTile($0, matched: true) }
-                        }
-                    }
-                    .id(location).padding(16)
-                } else {
-                    if let folder = shownFolder {
-                        Button {
-                            location = folder.parentID.map(LibraryRoute.folder) ?? .home
-                        } label: {
-                            Label(folder.parentID.flatMap { session.library.folder(for: $0) }?.name ?? "Documents", systemImage: "chevron.left")
-                        }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 30).padding(.top, 16)
-                            .accessibilityIdentifier("folderBackButton")
-                    }
-                    RepairBanner(session: session)
-                    if location == .trash {
-                        Text("Items are deleted permanently after \(TrashRetention.days) days.").mText(.footnote).foregroundStyle(DS.token.textSecondary)
-                            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.top, 8)
-                    }
-                    LazyVGrid(columns: showsList ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 140, maximum: 220), spacing: 16)], alignment: .leading, spacing: 20) {
-                        ForEach(folders) { folder in
-                            Button { location = .folder(folder.id) } label: {
-                                FolderTile(folder: folder, session: session, listMode: showsList)
-                            }.buttonStyle(.plain).accessibilityLabel("\(folder.name), folder").accessibilityIdentifier("folderTile_\(folder.name)")
-                                .accessibilityValue(FolderStyle.name(for: folder.symbol ?? "book.closed"))
-                                .contextMenu { folderMenu(folder) }
-                        }
-                        ForEach(notebooks) { compactTile($0) }
-                    }.padding(16)
-                    if notebooks.isEmpty && folders.isEmpty {
-                        switch location {
-                        case .trash: WSEmpty(symbol: "trash", title: "Nothing deleted", message: "Documents you delete show up here.")
-                        case .favorites: WSEmpty(symbol: "star", title: "No favorites yet", message: "Add a document to Favorites from its menu to find it here.")
-                        default: LibraryEmpty(library: session.library, title: "Room for your next idea", message: "Create a notebook to start writing.")
-                        }
-                    }
-                }
-            }
-            .background(.primary.opacity(0.025))
-            // Above the scrolling content, so it stays in view until it is answered.
-            .safeAreaInset(edge: .top, spacing: 0) { recoveryBanner }
-            .navigationTitle(title)
-            .onAppear { session.shared.refreshDue() }   // cards fall due as time passes
-            .onChange(of: notebooks.map(\.id)) { session.shared.refreshDue() }   // duplicated or imported decks
-            .searchable(text: $search.query, prompt: "Search all notes")
-            .dropDestination(for: URL.self) { urls, _ in importDropped(urls) }
-            .toolbar {
-                // One item per control, so each gets a full toolbar tap area and the bar can make room on iPhone.
-                ToolbarItemGroup(placement: .primaryAction) {
-                    if session.shared.syncStatus().needsAttention { SyncIndicator(shared: session.shared) }
-                    MMenu {
-                        CommandButton(id: .newNotebook, handlers: commandHandlers)
-                        CommandButton(id: .newDocument, handlers: commandHandlers)
-                        Button("Folder", systemImage: "folder.badge.plus") { sheet = .newFolder(parent: folderID) }.accessibilityIdentifier("newFolderMenuItem")
-                        Button("Import PDF", systemImage: "square.and.arrow.down") { importPDF = true }.accessibilityIdentifier("importPDFButton")
-                        CommandButton(id: .scanDocument, handlers: commandHandlers)
-                        Button("Import Margin File", systemImage: "square.and.arrow.down.on.square") { importMargin = true }.accessibilityIdentifier("importMarginButton")
-                        Button("Smart Folder", systemImage: "folder.badge.gearshape") { sheet = .smartFolder(nil) }
-                        #if DEBUG
-                        fixtureImportButtons
-                        #endif
-                    } label: {
-                        // The symbol alone: the bar has no room for the word, and cut it off.
-                        Image(systemName: "plus").fontWeight(.semibold).frame(width: 36, height: 32)
-                            .foregroundStyle(DS.token.textOnAccent).background(DS.token.accentFill, in: RoundedRectangle(cornerRadius: 9))
-                    }.buttonStyle(.plain).accessibilityLabel("New").accessibilityIdentifier("newButton")
-                    // Sort, layout and Settings share one menu so the title keeps its room.
-                    MMenu {
-                        MSubmenu("Sort by", systemImage: "arrow.up.arrow.down") {
-                            librarySortMenuItems(sort: $sort, newestFirst: $newestFirst, style: .buttons)
-                        }
-                        Button(listMode ? "Grid view" : "List view", systemImage: listMode ? "square.grid.2x2" : "list.bullet") { listMode.toggle() }
-                            .accessibilityIdentifier("libraryLayoutButton")
-                        Button("Settings", systemImage: "gearshape") { sheet = .settings }.accessibilityIdentifier("settingsButton")
-                    } label: { Image(systemName: "ellipsis.circle") }
-                        .accessibilityLabel("More options").accessibilityIdentifier("libraryMoreButton")
-                }
-            }
-            .overlay(alignment: .bottom) { importStatus }
-        }
-    }
-
-    private func compactTile(_ notebook: NotebookSummary, matched: Bool = false) -> some View {
-        documentItem(notebook, matched: matched) {
-            NotebookTile(summary: notebook, session: session, listMode: showsList && !matched)
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint(notebook.deletedAt != nil ? "Use actions to restore it" : "")
-    }
-    #endif
-
-    /// Presentations shared by the iOS split view and the Mac layout.
+    /// What the library presents over itself.
     func presentations<Content: View>(_ root: Content) -> some View {
         root
         .fileImporter(isPresented: $importPDF, allowedContentTypes: [.pdf, .image], allowsMultipleSelection: true) { result in

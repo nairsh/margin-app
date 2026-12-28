@@ -51,7 +51,7 @@ extension LibraryView {
     func documentCommands(for notebook: NotebookSummary) -> CommandHandlers {
         var h = CommandHandlers()
         let id = notebook.id
-        if session.library.trashedNotebooks.contains(where: { $0.id == id }) {
+        if session.library.trashedTitle(id) != nil {
             h.add(.restore) { session.restore([id]) }
             return h
         }
@@ -70,7 +70,7 @@ extension LibraryView {
         if session.library.showsAI { h.add(.askAI) { askAI(about: notebook) } }
         h.add(.print) { sheet = .print(id) }
         h.add(.documentInfo) { sheet = .info(id) }
-        h.add(.openInSplit, enabled: session.split?.contains(id) != true) { session.openInSplit(id) }
+        if !compact { h.add(.openInSplit, enabled: session.split?.contains(id) != true) { session.openInSplit(id) } }
         h.add(.showInFolder) { select(session.library.primaryFolder(in: notebook.folderIDs).map { LibraryRoute.folder($0.id) } ?? .home) }
         h.add(.moveToRecentlyDeleted) { session.moveToRecentlyDeleted([id]) }
         // The groups of the card's menu.

@@ -41,8 +41,6 @@ struct MTypeFilterPopUp: View {
 enum LibrarySortMenuStyle {
     /// "Date Modified / Date Created / Name", then the order, the current ones checked: the iPad folder header.
     case choices
-    /// Plain buttons (Date Modified, Date Created, Name): the iPhone menu.
-    case buttons
     /// The Mac header's Sort tool button: the current sort with its direction ticked, the same reversed, the rest.
     case toggle
 }
@@ -60,10 +58,6 @@ enum LibrarySortMenuStyle {
                 newestFirst.wrappedValue = newest
             }
         }
-    case .buttons:
-        Button("Date Modified") { sort.wrappedValue = "modified" }.accessibilityIdentifier("sortModified")
-        Button("Date Created") { sort.wrappedValue = "created" }.accessibilityIdentifier("sortCreated")
-        Button("Name") { sort.wrappedValue = "name" }.accessibilityIdentifier("sortName")
     case .toggle:
         librarySortToggleItems(sort: sort, newestFirst: newestFirst)
     }

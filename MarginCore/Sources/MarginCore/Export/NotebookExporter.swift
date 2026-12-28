@@ -245,7 +245,7 @@ public enum NotebookExporter {
 
     /// "<title>.marginexport", or "<title> 2.marginexport", … when taken. Slashes, colons and a leading dot are replaced.
     static func freeName(for title: String, in directory: URL) -> URL {
-        var base = String(title.map { $0 == "/" || $0 == ":" ? "-" : $0 }.prefix(100)).trimmingCharacters(in: .whitespacesAndNewlines)
+        var base = ExportFileName.fitting(title.map { $0 == "/" || $0 == ":" ? "-" : $0 }.prefix(100)).trimmingCharacters(in: .whitespacesAndNewlines)
         if base.hasPrefix(".") { base = "-" + base.dropFirst() }
         if base.isEmpty { base = "Notebook" }
         func url(_ name: String) -> URL {
@@ -330,13 +330,21 @@ extension LibraryStore {
     @discardableResult
     public func importBundle(at url: URL, folderID: Folder.ID? = nil,
                              progress: @Sendable (_ done: Int, _ total: Int) -> Void = { _, _ in }) async throws -> ImportResult {
+        try await importBundle(at: url, folderID: folderID, salvage: false, progress: progress)
+    }
+
+    /// `salvage` (a backup: perhaps the only copy): a damaged or missing page comes in blank and is listed in
+    /// `unreadablePages`, or in `partialPages` without its damaged parts. A damaged `cards.json` or `audio.json` is left
+    /// out, and named in `unreadableFiles`; so is one with single damaged values. Without it they refuse the bundle, which may just not have finished downloading.
+    func importBundle(at url: URL, folderID: Folder.ID?, salvage: Bool,
+                      progress: @Sendable (_ done: Int, _ total: Int) -> Void = { _, _ in }) async throws -> ImportResult {
         let id = UUID()
         let staging = Layout.staging(rootURL, ".import-", id)
         importing.insert(id)
         defer { importing.remove(id) }
         var createdTags: [Tag.ID] = []
         do {
-            let prepared = try await ExportFormat.prepareImport(bundle: url, notebookID: id, staging: staging, progress: progress)
+            let prepared = try await ExportFormat.prepareImport(bundle: url, notebookID: id, staging: staging, salvage: salvage, progress: progress)
             try Task.checkCancellation()
             // Main actor from here: tags, stamps and pending keys. Tags only now, so a bundle that fails above creates none.
             var tagIDs: [String: Tag.ID] = [:]
@@ -370,7 +378,8 @@ extension LibraryStore {
             // No suspension between the cancellation check and the rename.
             try Task.checkCancellation()
             try place(doc)
-            return ImportResult(notebook: summaries[id]!, unreadablePages: prepared.unreadablePages, missingFiles: prepared.missingFiles)
+            return ImportResult(notebook: summaries[id]!, unreadablePages: prepared.unreadablePages, missingFiles: prepared.missingFiles,
+                                unreadableFiles: prepared.unreadableFiles, partialPages: prepared.partialPages)
         } catch {
             // Tags this import made would outlive it. Tombstoned, not dropped: sync may already have sent them.
             for tag in createdTags { try? deleteTag(tag) }
@@ -390,4 +399,9 @@ public struct ImportResult: Sendable {
     public let unreadablePages: [Int]
     /// PDFs, images and recordings the bundle says it holds but doesn't.
     public let missingFiles: Int
+    /// "cards.json", "audio.json": damaged, so left out; with " (part)", only some values in it. "assets/<id>": imported, but changed since the export, so perhaps
+    /// damaged. Only when restoring a backup.
+    let unreadableFiles: [String]
+    /// 1-based positions of pages that came in without a damaged element or link. Only when restoring a backup.
+    let partialPages: [Int]
 }

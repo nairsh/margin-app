@@ -149,7 +149,6 @@ final class CaptureJourneys: CaptureCase {
         tap(app.buttons["libraryHomeButton"], "library")
         pause(1.5)
         step("home with 300 notebooks")
-        if app.buttons["Documents"].exists { tap(app.buttons["Documents"], "documents"); pause(1); step("documents") }
         for i in 0..<4 { mark("fling \(i)"); app.swipeUp(velocity: .fast) }
         pause(1)
         step("scrolled")
@@ -204,7 +203,7 @@ final class CaptureJourneys: CaptureCase {
         tap(app.buttons["closeSplitTab_right"].firstMatch, "close the right side"); pause(1); step("split closed")
         narrowWindow(app)
         pause(1); step("narrow window")
-        tap(app.buttons["backToLibraryButton"], "library in the narrow window"); pause(1); step("narrow library")
+        tap(app.buttons["libraryHomeButton"], "library in the narrow window"); pause(1); step("narrow library")
         mark("widen"); restoreFullScreen(app); pause(1); step("wide again")
     }
 

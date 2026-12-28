@@ -42,12 +42,13 @@ public enum BackupSchedule {
     }
 
     /// Changes whenever a backup would: a document edited, renamed, moved, added or deleted, a recording or a flashcard
-    /// added, or a folder or tag changed.
+    /// added, or a folder or tag changed. The file dates cover what doesn't touch the notebook's own date: ink that
+    /// arrives from another device after its page did, a tag taken off a page, recordings and flashcards.
     @MainActor public static func stamp(of library: LibraryStore) -> String {
         var sha = SHA256()
         for n in library.notebooks.sorted(by: { $0.id.uuidString < $1.id.uuidString }) {
             sha.update(data: Data("\(n.id) \(n.modifiedAt.timeIntervalSinceReferenceDate) \(n.title) \(n.folderIDs.map(\.uuidString).sorted()) \(n.tagIDs.map(\.uuidString).sorted()) \(n.isFavorite)".utf8))
-            for file in [RecordingState.fileName, CardState.fileName] {   // these don't touch the notebook's own date
+            for file in ["notebook.json", RecordingState.fileName, CardState.fileName] {
                 let url = Layout.package(library.rootURL, n.id).appending(path: file)
                 let changed = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
                 sha.update(data: Data(" \(changed?.timeIntervalSinceReferenceDate ?? 0)\n".utf8))

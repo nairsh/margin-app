@@ -142,10 +142,25 @@ public enum ExportFileName {
 
     /// Slashes and colons become "-", a leading dot is replaced, at most 120 characters; "Notebook" when empty.
     static func clean(_ name: String) -> String {
-        var base = String(name.map { $0 == "/" || $0 == ":" || $0 == "\\" ? "-" : $0 }.prefix(120))
+        var base = fitting(name.map { $0 == "/" || $0 == ":" || $0 == "\\" ? "-" : $0 }.prefix(120))
             .trimmingCharacters(in: .whitespacesAndNewlines)
         if base.hasPrefix(".") { base = "-" + base.dropFirst() }
         return base.isEmpty ? "Notebook" : base
+    }
+
+    /// The characters that fit in a file name: 255 bytes on most disks, and `writeAtomically` adds about 55 to it, " 2"
+    /// and the like not counted. 100 characters of Chinese are 300 bytes. Accents are counted apart, as Apple's file
+    /// functions write them.
+    /// Control characters are replaced: C file functions end a path at the character 0, so the file could be looked for in
+    /// the wrong place, and other disks refuse the rest.
+    static func fitting(_ name: some Sequence<Character>) -> String {
+        var bytes = 0
+        return String(name.lazy.map { c -> Character in
+            c.isNewline ? " " : c.unicodeScalars.contains { $0.properties.generalCategory == .control } ? "-" : c
+        }.prefix {
+            bytes += String($0).decomposedStringWithCanonicalMapping.utf8.count
+            return bytes <= 190
+        })
     }
 }
 

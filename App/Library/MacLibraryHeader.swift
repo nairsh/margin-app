@@ -23,7 +23,7 @@ extension LibraryView {
         HStack(spacing: 12) {
             macTitle
             Spacer(minLength: 8)
-            if selecting { selectionControls(.macBody) } else { macActions }
+            if selecting { selectionControls(.macBody) } else { macActions.layoutPriority(1) }   // in a narrow window the title gives way
         }
         .padding(.leading, 20).padding(.trailing, 14)
         .frame(minHeight: typeSize.isAccessibilitySize ? 56 : 52)

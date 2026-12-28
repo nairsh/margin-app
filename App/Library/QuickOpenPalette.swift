@@ -56,11 +56,12 @@ struct QuickOpenPalette: View {
         let available = handlers.available.subtracting([.quickOpen])
         return Array(CommandPalette.rank(query, in: AppCommands.catalog, available: available).prefix(6))
     }
-    private var rows: [QuickOpenRow] { documents.map(QuickOpenRow.document) + commands.map(QuickOpenRow.command) }
 
     var body: some View {
         let mac = metrics.isMac
-        let rows = rows
+        // Once for the whole body: each ranks the entire library.
+        let documents = documents, commands = commands
+        let rows = documents.map(QuickOpenRow.document) + commands.map(QuickOpenRow.command)
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").foregroundStyle(DS.token.textSecondary).accessibilityHidden(true)
@@ -118,7 +119,8 @@ struct QuickOpenPalette: View {
             }
             .hidden().accessibilityHidden(true)
         }
-        .onAppear { focused = true }
+        // Next turn: on the Mac the page behind keeps the keys otherwise, and letters pick its tools.
+        .onAppear { DispatchQueue.main.async { focused = true } }
         .onChange(of: query) { selection = 0 }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("quickOpenPalette")

@@ -10,7 +10,10 @@ struct MakeCardsSheet: View {
     /// Only these highlighter strokes (lasso); nil = every highlight on the page.
     let strokeIDs: Set<UUID>?
     @Environment(\.dismiss) private var dismiss
-    private struct Draft: Identifiable { let id = UUID(); var front: String; var back = ""; var keep = true; let source: CardSource }
+    private struct Draft: Identifiable {
+        let id = UUID(); let highlight: String; var front: String; var back = ""; var keep = true; let source: CardSource
+        var isEdited: Bool { front != highlight || !back.isEmpty }
+    }
     @State private var drafts: [Draft]?
     /// The drafts are the page's own lines, not highlights.
     @State private var fromText = false
@@ -51,6 +54,8 @@ struct MakeCardsSheet: View {
             .messageAlert("Cards couldn't be added", message: $error)
         }
         .macSheetFrame(minWidth: 360, minHeight: 360)
+        // Typed answers don't go with a swipe; Cancel still closes it.
+        .interactiveDismissDisabled(drafts?.contains(where: \.isEdited) == true)
         .task { await load() }
     }
 
@@ -66,7 +71,7 @@ struct MakeCardsSheet: View {
             let highlights = HighlightCards.candidates(pageID: pageID, elements: elements, words: words)
             fromText = highlights.isEmpty && strokeIDs == nil
             let found = fromText ? PageTextCards.candidates(pageID: pageID, elements: elements, words: words) : highlights
-            drafts = found.map { Draft(front: $0.text, keep: !fromText, source: $0.source) }
+            drafts = found.map { Draft(highlight: $0.text, front: $0.text, keep: !fromText, source: $0.source) }
         } catch { self.error = error.localizedDescription; drafts = [] }
     }
 
@@ -159,8 +164,8 @@ struct StudyDeckView: View {
             .navigationDestination(isPresented: $studying) {
                 ReviewSessionView(session: session, notebookID: notebookID, practice: practicing, showOnPage: showOnPage) { dismiss() }
             }
-            .sheet(item: $editing) { card in CardEditor(title: "Edit Card", card: card) { save($0) }.windowSheet() }
-            .sheet(isPresented: $adding) { CardEditor(title: "New Card", card: Card(front: "")) { add($0) }.windowSheet() }
+            .sheet(item: $editing) { card in CardEditor(title: "Edit Card", card: card) { try save($0) }.windowSheet() }
+            .sheet(isPresented: $adding) { CardEditor(title: "New Card", card: Card(front: "")) { try add($0) }.windowSheet() }
             .sheet(isPresented: $making, onDismiss: reload) {
                 if let page { MakeCardsSheet(session: session, document: page.document, pageID: page.id, strokeIDs: nil).windowSheet() }
             }
@@ -185,16 +190,17 @@ struct StudyDeckView: View {
         if let source = state.card.source { Button("Show on Page", systemImage: "doc.text.magnifyingglass") { showOnPage(source) }.contextMenuIcon() }
         Button("Delete", systemImage: "trash", role: .destructive) { delete(state.card.id) }.contextMenuIcon(destructive: true)
     }
-    private func add(_ card: Card) {
-        do { try library.addCards([card], to: notebookID); session.shared.studyRevision += 1 } catch { self.error = error.localizedDescription }
+    private func add(_ card: Card) throws {
+        try library.addCards([card], to: notebookID)
+        session.shared.studyRevision += 1
         reload()
     }
     private func delete(_ id: UUID) {
         do { try library.deleteCard(id, in: notebookID); session.shared.studyRevision += 1 } catch { self.error = error.localizedDescription }
         reload()
     }
-    private func save(_ card: Card) {
-        do { try library.updateCard(card, in: notebookID) } catch { self.error = error.localizedDescription }
+    private func save(_ card: Card) throws {
+        try library.updateCard(card, in: notebookID)
         reload()
     }
 }
@@ -202,8 +208,10 @@ struct StudyDeckView: View {
 private struct CardEditor: View {
     let title: String
     @State var card: Card
-    let save: (Card) -> Void
+    let save: (Card) throws -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var original: Card?
+    @State private var error: String?
     var body: some View {
         NavigationStack {
             Form {
@@ -212,8 +220,14 @@ private struct CardEditor: View {
             }
             .mSheetPage(title, cancel: { dismiss() }, confirmTitle: "Save",
                         confirmDisabled: card.front.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                        confirm: { save(card); dismiss() }, confirmIdentifier: "saveCardButton")
+                        confirm: {
+                            // A failed save keeps the editor open: closing it would throw the words away.
+                            do { try save(card); dismiss() } catch { self.error = error.localizedDescription }
+                        }, confirmIdentifier: "saveCardButton")
+            .messageAlert("The card couldn't be saved", message: $error)
         }.macSheetFrame(minWidth: 340, minHeight: 300)
+            .onAppear { if original == nil { original = card } }
+            .interactiveDismissDisabled(original != nil && card != original)
     }
 }
 

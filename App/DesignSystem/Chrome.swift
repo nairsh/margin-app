@@ -23,6 +23,7 @@ private struct MTitleMenuLabel: View {
     let title: String
     let pdf: Bool
     @Environment(\.mWidthClass) private var widthClass
+    @Environment(\.mPhoneLayout) private var phoneLayout   // the title takes the room its row has left
     var compact = false
     /// False drops the visible title (icon and chevron stay) so a narrow bar has room for the lasso actions.
     var showsTitle = true
@@ -32,7 +33,7 @@ private struct MTitleMenuLabel: View {
             MDocIcon(pdf: pdf).foregroundStyle(DS.token.textSecondary)
             if showsTitle { Text(title).mText(.toolbarTitle).foregroundStyle(DS.token.textPrimary)
                 .lineLimit(1).truncationMode(.tail)
-                .frame(maxWidth: compact ? (widthClass == .compact ? 92 : 140) : 280, alignment: .leading).fixedSize(horizontal: !compact, vertical: false) }
+                .frame(maxWidth: compact ? (phoneLayout ? 200 : widthClass == .compact ? 92 : 140) : 280, alignment: .leading).fixedSize(horizontal: !compact, vertical: false) }
             Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold)).frame(width: 14, height: 14)
                 .foregroundStyle(DS.token.textSecondary).accessibilityHidden(true)
         }
@@ -109,7 +110,7 @@ private struct MTitleMenuStyle: ButtonStyle {
 // MARK: - Workspace context for the editor
 
 /// What the editor's toolbar needs from the workspace: the sidebar toggle, Home, and the library's commands for the
-/// open document (its sheets live in the library). Set by the workspace; the iPhone layout leaves it nil.
+/// open document (its sheets live in the library). Set by the workspace.
 struct WorkspaceChrome {
     var sidebarHidden: Bool
     var toggleSidebar: () -> Void

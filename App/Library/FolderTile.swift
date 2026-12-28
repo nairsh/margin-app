@@ -110,46 +110,6 @@ enum FolderStyle {
 }
 
 #if os(iOS)
-struct FolderTile: View {
-    let folder: Folder
-    let session: AppSession
-    let listMode: Bool
-    @Environment(\.dynamicTypeSize) private var typeSize
-    private var large: Bool { typeSize.isAccessibilitySize }
-
-    var body: some View {
-        HStack(spacing: large ? 12 : 16) {
-            if listMode {
-                icon.frame(width: large ? 88 : 58, height: large ? 108 : 64)
-                details
-                Spacer(minLength: 0)
-            } else {
-                VStack(alignment: .leading, spacing: 12) {
-                    icon.frame(height: 140)
-                    details
-                }
-                Spacer(minLength: 0)
-            }
-        }
-        .folderDrop(folder, session: session)
-    }
-
-    private var icon: some View {
-        // The tile's label says "folder"; its style is the tile's value.
-        WSFolderIcon(folder: folder, width: listMode ? (large ? 72 : 52) : 120).frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-    private var details: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(folder.name).mText(.headline).foregroundStyle(DS.token.textPrimary)
-                .lineLimit(large ? nil : 2)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(folder.modifiedAt ?? folder.createdAt, style: .date).mText(.caption).foregroundStyle(DS.token.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
 struct NewFolderSheet: View {
     let session: AppSession
     let parentID: UUID?

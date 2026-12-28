@@ -177,8 +177,7 @@ extension EnvironmentValues {
     /// inset: iPadOS 26 draws them over the app while its window is smaller than the screen (Figma B1: 82 pt from the
     /// edge). 0 full screen, and for whatever isn't in that corner. Set with the width class.
     @Entry var mWindowButtons: CGFloat = 0
-    /// iPhone, or an iPad window under `WidthClass.workspaceMinimum`: the library and the editor swap places instead of
-    /// sharing the workspace. Set once by `MarginScene`. The only other width rule is `mWidthClass`; a view never reads
+    /// iPhone, or an iPad window under `WidthClass.workspaceMinimum`: the workspace's narrow layouts. Set once by `MarginScene`. The only other width rule is `mWidthClass`; a view never reads
     /// `horizontalSizeClass`, which iPadOS reports as compact for windows that do get the workspace.
     @Entry var mPhoneLayout = false
     /// Stroke widths for the system Contrast setting (V3.5 freeze: 1.5 → 2 pt tool ring, 2 → 3 pt active pane edge and

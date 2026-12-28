@@ -120,6 +120,7 @@ final class SharedLibrary {
 
     /// Notices whose copy is still a live notebook, with its current title (it may have been renamed or deleted since).
     var visibleRecoveryNotices: [RecoveryNotice] {
+        guard !recoveryNotices.isEmpty else { return [] }
         let titles = liveTitles()
         return recoveryNotices.compactMap { notice in
             titles[notice.copyID].map { RecoveryNotice(id: notice.id, copyID: notice.copyID, copyTitle: $0) }
@@ -185,7 +186,17 @@ final class SharedLibrary {
 
     func register(_ session: AppSession) { sessions.add(session) }
     /// The Mac's Settings window has no library of its own to show the tour in.
-    func openTour() { sessions.allObjects.first { $0.window.isOpen }?.openTour() }
+    #if os(macOS)
+    /// Asked for in Settings while no notebook window was open: the next one shows it.
+    @ObservationIgnored var tourIsWanted = false
+    /// The tour, in an open window that comes forward. False without one.
+    func openTour() -> Bool {
+        guard let session = sessions.allObjects.first(where: { $0.window.isOpen }) else { return false }
+        session.window.comeForward {}
+        session.openTour()
+        return true
+    }
+    #endif
     /// The other open window that has this notebook on screen.
     func window(showing id: UUID, besides session: AppSession) -> AppSession? {
         sessions.allObjects.first { $0 !== session && $0.window.isOpen && $0.pane(showing: id) != nil }

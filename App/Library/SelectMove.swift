@@ -2,7 +2,6 @@ import MarginCore
 import SwiftUI
 
 /// Phase 4b: T3a "Select several", T3b "Move to folder" and N14 "Recently Deleted" on the iPad and Mac workspace.
-/// iPhone (compact width) keeps its own library.
 extension LibraryView {
     // MARK: T3a selection
 
@@ -40,14 +39,24 @@ extension LibraryView {
         let onTitleBarPage = false
         #endif
         let count = Text("\(selectedDocs.count) selected")
-        return HStack(spacing: 8) {
-            (onTitleBarPage ? count.monospacedDigit() : count).mText(countStyle).foregroundStyle(DS.token.textSecondary)
-                .accessibilityIdentifier("selectionCount")
-                .accessibilityAddTraits(.isHeader)
+        let label = (onTitleBarPage ? count.monospacedDigit() : count).mText(countStyle).foregroundStyle(DS.token.textSecondary)
+            .accessibilityIdentifier("selectionCount")
+            .accessibilityAddTraits(.isHeader)
+        let buttons = HStack(spacing: 8) {
             Button(allSelected ? "Deselect all" : "Select all") { selectedDocs = allSelected ? [] : all }
                 .buttonStyle(onTitleBarPage ? .mSecondary : .mPlain).accessibilityIdentifier("selectAllButton")
             Button("Done", action: endSelection)
                 .buttonStyle(.mSecondary).accessibilityIdentifier("selectDoneButton")
+        }
+        return Group {
+            if compact {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) { label; buttons }
+                    VStack(alignment: .leading, spacing: 4) { label; buttons }   // large text
+                }
+            } else {
+                HStack(spacing: 8) { label; buttons }
+            }
         }
     }
 
@@ -102,18 +111,21 @@ extension LibraryView {
     /// Figma N14 `136:42966`: 30-day retention, selection, expiry labels, and Restore.
     @ViewBuilder var trashPage: some View {
         let docs = notebooks
-        HStack(alignment: .center, spacing: 12) {
+        pageHeaderRow(stacked: compact) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Recently Deleted").mText(.titleLarge).foregroundStyle(DS.token.textPrimary).accessibilityAddTraits(.isHeader)
                 Text("Items are deleted permanently after \(TrashRetention.days) days.").mText(.footnote).foregroundStyle(DS.token.textSecondary)
             }
-            Spacer(minLength: 12)
+        } trailing: {
             if selecting {
                 selectionControls()
             } else if !docs.isEmpty {
-                Button("Delete All…") { deletion = .documents(Set(docs.map(\.id))) }
-                    .buttonStyle(.mSecondary).accessibilityIdentifier("deleteAllButton")
-                selectToolButton()
+                HStack(spacing: 6) {
+                    if compact { sortMenu }
+                    Button("Delete All…") { deletion = .documents(Set(docs.map(\.id))) }
+                        .buttonStyle(.mSecondary).fixedSize().accessibilityIdentifier("deleteAllButton")
+                    selectToolButton()
+                }
             }
         }
         .frame(minHeight: 44)
@@ -121,7 +133,7 @@ extension LibraryView {
             WSEmpty(symbol: "trash", title: "Nothing deleted", message: "Documents you delete show up here.")
                 .containerRelativeFrame(.vertical, alignment: .center) { height, _ in max(250, height - 160) }
         } else {
-            VStack(spacing: 0) {
+            LazyVStack(spacing: 0) {
                 ForEach(Array(docs.enumerated()), id: \.element.id) { index, notebook in
                     trashRow(notebook).transition(DS.motion.fade)
                     if index < docs.count - 1 { DS.token.borderSeparator.frame(height: 1) }
@@ -164,7 +176,8 @@ extension LibraryView {
                 .accessibilityIdentifier("notebookTile_\(notebook.title)")
         } else {
             // VoiceOver reading order: the document (title, folder, deleted when, days left), then its actions.
-            HStack(spacing: 0) {
+            let row = compact ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+            row {
                 content.accessibilityElement(children: .ignore).accessibilityLabel(label)
                     .accessibilityIdentifier("notebookTile_\(notebook.title)")
                     .accessibilityHint("Double-tap for actions")
@@ -172,7 +185,7 @@ extension LibraryView {
                 Button("Restore") { session.restore([notebook.id]) }
                     .buttonStyle(.mSecondary)
                     .accessibilityLabel("Restore \(notebook.title)").accessibilityIdentifier("restoreButton_\(notebook.title)")
-                    .padding(.trailing, 14)
+                    .padding(.trailing, 14).padding(.bottom, compact ? 10 : 0)
             }
         }
     }

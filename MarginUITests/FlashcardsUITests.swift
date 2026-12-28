@@ -12,6 +12,10 @@ final class FlashcardsUITests: XCTestCase {
         XCTAssertEqual(front.value as? String, "A little room")
         let back = app.textFields["cardBackField"].firstMatch
         back.enter("A tiny space")
+        let title = app.staticTexts["Make Flashcards"].firstMatch.point(0.5, 0.5)
+        title.press(forDuration: 0.05, thenDragTo: title.withOffset(CGVector(dx: 0, dy: 600)))
+        XCTAssertFalse(back.waitForNonExistence(timeout: 2), "a swipe down doesn't throw typed answers away")
+        XCTAssertEqual(back.value as? String, "A tiny space")
         shot("make flashcards", app)
         app.buttons["addCardsButton"].tap()
         tapMoreItem("flashcardsButton", app)

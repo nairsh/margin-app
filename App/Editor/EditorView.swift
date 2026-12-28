@@ -105,9 +105,15 @@ struct EditorView: View {
     /// Set in the iPad and Mac workspace: sidebar, Home and the library's commands for this document.
     @Environment(\.workspaceChrome) var chrome
     @Environment(\.mPhoneLayout) private var phoneLayout
-    /// The V3.5 workspace (always on the Mac): toolbar, tabs, banners, page pill and toasts. The phone layout, also
-    /// used by the narrowest iPad windows, keeps its navigation bar and tool row.
-    var inWorkspace: Bool { !phoneLayout }
+    @Environment(\.mWindowButtons) private var windowButtons
+    #if os(iOS)
+    /// Whether Redo has its own button in the toolbar; else it is in the "…" menu.
+    var toolbarShowsRedo: Bool {
+        guard phoneLayout, windowWidth < WidthClass.workspaceMinimum else { return workspaceSize != .compact }   // a phone on its side has one row
+        let syncError = chrome?.sidebarHidden == true && session.shared.syncStatus(notebook: editor.document.notebook.id).isError
+        return NarrowToolbar.showsRedo(room: NarrowToolbar.room(width: windowWidth, corner: chrome?.showsTabs == true ? 0 : windowButtons, syncError: syncError))
+    }
+    #endif
     /// No room for a page sidebar or strip beside the page: the phone layout, or a small workspace window. A full-screen
     /// iPad mini in portrait (744 pt) keeps them.
     /// The Mac toolbar moves extra buttons into its own overflow menu.
@@ -137,9 +143,8 @@ struct EditorView: View {
     }
     /// Find's visibility lives in the editor's find model, so it survives resizing and tab switches.
     var searching: Bool { editor.find.isOpen }
-    /// Focus mode (phase 6): only the page, the page pill and the floating toolbar. Regular-width
-    /// workspace screens only; compact keeps its current chrome.
-    private var showsFocus: Bool { session.focusMode && inWorkspace && session.split == nil }
+    /// Focus mode (phase 6): only the page, the page pill and the floating toolbar.
+    private var showsFocus: Bool { session.focusMode && session.split == nil }
     /// Opens the page sidebar on Bookmarks. Focus mode hides that sidebar, so it ends focus first (the PDF page pill
     /// still opens Go to page in focus mode).
     func openBookmarks() {
@@ -185,7 +190,7 @@ struct EditorView: View {
         VStack(spacing: 0) {
             #if os(iOS)
             // Outside the navigation stack, which would clip it to this pane.
-            if let splitToolbar, inWorkspace { sharedToolbar(splitToolbar).zIndex(1) }
+            if let splitToolbar { sharedToolbar(splitToolbar).zIndex(1) }
             #endif
             navigation
         }
@@ -202,18 +207,8 @@ struct EditorView: View {
     }
     #endif
 
-    /// Only the phone layout has a navigation bar. In the workspace the stack's hidden bar came back at times, over the tabs
-    /// and with a second set of buttons; without a stack there is none to come back.
-    private var usesNavigationStack: Bool {
-        #if os(iOS)
-        !inWorkspace
-        #else
-        true
-        #endif
-    }
-
     private var navigation: some View {
-        PhoneNavigationStack(isOn: usesNavigationStack) {
+        MacNavigationStack {
             editorWithSheets
                 .onAppear { explainFingerOnce() }
             .confirmationDialog("Insert Image", isPresented: $imageMenu, titleVisibility: .visible) { imageSources { $0() } }
@@ -290,6 +285,7 @@ struct EditorView: View {
                 if editor.commitText() { document.checkpoint() }
                 editor.pdfRenderer.removeAll()
                 // Keep ThumbnailCache warm across editor close (thumbnails are keyed by modifiedAt).
+                Task { await ThumbnailCache.shared.closePDFs() }
                 Task { await editor.saveNow() }
             }
         }
@@ -302,24 +298,17 @@ struct EditorView: View {
                 #if os(macOS)
                 macTopBar
                 #else
-                if inWorkspace {
-                    iPadTopBar.zIndex(1).transition(DS.motion.bar)   // over the page
-                } else {
-                    EditorToolbar(editor: editor) { imageTarget = currentPageID; imageMenu = true }
-                    Rectangle().fill(DS.token.borderSeparator).frame(height: DS.line.hairline).accessibilityHidden(true)
-                }
+                iPadTopBar.zIndex(1).transition(DS.motion.bar)   // over the page
                 #endif
             }
             VStack(spacing: 0) {
                 if let since = editor.audio.recordingSince { RecordingBar(audio: editor.audio, since: since) }
-                else if !inWorkspace || session.focusMode, let other = session.inactiveSplitEditor, let since = other.audio.recordingSince {
+                else if phoneLayout || session.focusMode, let other = session.inactiveSplitEditor, let since = other.audio.recordingSince {
                     // A narrow window and Focus Mode hide the other split pane; its recording goes on and can still be stopped.
                     RecordingBar(audio: other.audio, since: since, title: other.document.notebook.title)
                 }
                 if searching && !searchInSidebar && !showsFocus {
-                    // Regular width: the find bar (T4). Compact width keeps the old top bar (owner decision 5).
-                    if compact { NotebookSearch(editor: editor, session: session) { editor.endFind() } }
-                    else { FindBar(editor: editor, session: session, dismiss: { editor.endFind() }) }
+                    FindBar(editor: editor, session: session, dismiss: { editor.endFind() })
                 }
             }
             .zIndex(1)
@@ -343,9 +332,8 @@ struct EditorView: View {
             }
             if let recording = editor.audio.current { PlayerBar(audio: editor.audio, recording: recording, editor: editor) }
             #if os(iOS) && DEBUG
-            if inWorkspace { BenchmarkMemory(editor: editor).font(.caption) }
+            BenchmarkMemory(editor: editor).font(.caption)
             #endif
-            if !inWorkspace { compactNoticeArea }
         }
         #if os(macOS)
         // Frame M1: the toolbar is the title bar (the traffic lights sit in the sidebar, or in the toolbar's leading space).
@@ -378,29 +366,13 @@ struct EditorView: View {
         #endif
     }
 
-    @ViewBuilder private var compactNoticeArea: some View {
-        if let notice = editor.notice {
-            ViewThatFits(in: .horizontal) {
-                HStack { noticeText(notice); Spacer(); noticeButtons }
-                VStack(alignment: .leading, spacing: 4) { noticeText(notice); HStack { Spacer(); noticeButtons } }
-            }.padding(.horizontal, 10).background(.bar).accessibilityElement(children: .contain).accessibilityIdentifier("editorNotice")
-        }
-        if !editor.syncTrashNotices.isEmpty {
-            ViewThatFits(in: .horizontal) {
-                HStack { syncTrashText; Spacer(); syncTrashButtons }
-                VStack(alignment: .leading, spacing: 4) { syncTrashText; HStack { Spacer(); syncTrashButtons } }
-            }.padding(.horizontal, 12).padding(.vertical, 2).background(.bar)
-        }
-    }
-
     /// Commands only the editor can run; the library adds the document commands (CommandRouting.swift).
     var editorCommands: CommandHandlers {
         var h = editor.titleCommands
         h.add(.zoomIn) { commandZoom(EditorZoom.zoomIn(zoom)) }
         h.add(.zoomOut) { commandZoom(EditorZoom.zoomOut(zoom)) }
         h.add(.fitWidth) { commandZoom(1) }
-        // Focus mode (⇧⌘F): the command exists in the catalog; only the workspace editor can run it.
-        if inWorkspace { h.add(.focusMode, active: session.focusMode) { session.setFocusMode(!session.focusMode) } }
+        h.add(.focusMode, active: session.focusMode) { session.setFocusMode(!session.focusMode) }   // ⇧⌘F
         h.add(.undo, enabled: document.canUndo) { editor.undo() }
         h.add(.redo, enabled: document.canRedo) { editor.redo() }
         for tool in EditorTool.allCases {
@@ -423,8 +395,6 @@ struct EditorView: View {
             .onChange(of: editor.renameRequested) { _, requested in
                 if requested { startRenaming(); editor.renameRequested = false }
             }
-            #else
-            .toolbar { if !inWorkspace { editorToolbar } }
             #endif
             .selectsAlertText(while: renaming)
             .alert("Rename Notebook", isPresented: $renaming) {
@@ -511,7 +481,8 @@ struct EditorView: View {
                 guard let pdf = try await prepare(), !editor.dropsImport(in: session) else { return }
                 inserted = editor.commitAndChange {
                     let first = try document.insertPDFPages(pdf, after: after)[0].id
-                    if after == nil || currentPageID == after { editor.scrollRequest = first }   // still there: show what was added
+                    // Still there: show what was added. Not to someone who is writing: the next letter would land there.
+                    if !editor.isDrawing, after == nil || currentPageID == after { editor.scrollRequest = first }
                 }
                 // The notebook may have been closed meanwhile: save now rather than rely on its autosave.
                 if inserted { _ = await editor.saveNow() }
@@ -566,7 +537,7 @@ struct EditorView: View {
     @ViewBuilder var statusBanners: some View {
         let status = session.shared.syncStatus(notebook: document.notebook.id)
         #if os(iOS)
-        let device = "iPad"
+        let device = UIDevice.current.userInterfaceIdiom == .phone ? "iPhone" : "iPad"
         let storage = { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }
         let iCloud = storage
         #else
@@ -628,22 +599,6 @@ struct EditorView: View {
         ForEach(EditorZoom.presets, id: \.self) { (level: CGFloat) in
             MMenuChoice(title: EditorZoom.label(level), chosen: abs(zoom - level) < 0.005) { zoomTo(level) }.accessibilityIdentifier("zoomPreset\(Int(level * 100))")
         }
-    }
-
-    private func noticeText(_ notice: EditorNotice) -> some View { Text(notice.text).font(.callout).fixedSize(horizontal: false, vertical: true) }
-    @ViewBuilder private var noticeButtons: some View {
-        if let notice = editor.notice, notice.kind == .undoable || notice.undo != nil {
-            Button { editor.undoNotice() } label: { Text("Undo").tapTarget() }
-                .disabled(notice.undo == nil && !document.canUndo).accessibilityIdentifier("noticeUndoButton")
-        }
-        Button { editor.notice = nil } label: { Image(systemName: "xmark").tapTarget() }.accessibilityLabel("Dismiss message")
-    }
-    private var syncTrashText: some View {
-        Text("Pages with changes were deleted on another device.").font(.callout).fixedSize(horizontal: false, vertical: true)
-    }
-    @ViewBuilder private var syncTrashButtons: some View {
-        Button("Review & Restore") { editor.panel = .deleted }.accessibilityIdentifier("syncTrashRestoreButton")
-        Button { editor.syncTrashNotices = [] } label: { Image(systemName: "xmark").tapTarget() }.accessibilityLabel("Dismiss deleted page notice")
     }
 
     func askAboutPage() {
@@ -721,15 +676,15 @@ struct EditorView: View {
         if pinch.engaged { showPinch(size: size); return }
         var offset = pinch.landing ?? pinch.scrolled
         let changed = old.ids != new.ids || old.stack.pageSizes != new.stack.pageSizes
-        // A jump to a page that is gone (Undo took it away) goes nowhere.
-        let jumping = [requestedPage, pendingJump?.pageID].contains { id in id.map { new.ids.contains($0) } ?? false }
+        // A jump to a page that is gone (Undo took it away) goes nowhere, and one that waits for the pen goes later.
+        let jumping = !editor.isDrawing && [requestedPage, pendingJump?.pageID].contains { id in id.map { new.ids.contains($0) } ?? false }
         guard changed, !jumping, old.stack.pageWidth == new.stack.pageWidth, new.stack.direction == old.stack.direction else {
             buildPages(at: pinch.scrolled, in: new.stack)
             return
         }
         cancelJumpCheck()
-        // The page being read stays where it is on screen when pages above it change.
-        if let id = currentPageID, let before = old.ids.firstIndex(of: id), let after = new.ids.firstIndex(of: id) {
+        // The page being written on, or else read, stays where it is on screen when pages above it change.
+        if let id = editor.isDrawing ? editor.drawnPageID : currentPageID, let before = old.ids.firstIndex(of: id), let after = new.ids.firstIndex(of: id) {
             let to = new.stack.origin(ofPage: after), from = old.stack.origin(ofPage: before)
             if hypot(to.x - from.x, to.y - from.y) > 0.5 {
                 offset = new.stack.clamped(CGPoint(x: offset.x + to.x - from.x, y: offset.y + to.y - from.y))
@@ -752,7 +707,7 @@ struct EditorView: View {
     private func barsResized(by height: CGFloat, size: CGSize) {
         #if os(iOS)
         let stack = pageStack(size, zoom: zoom)
-        guard abs(height) > 0.5, stack.direction == .vertical || stack.scrollsDown, !pinch.engaged, !jumpPending, requestedPage == nil else { return }
+        guard abs(height) > 0.5, stack.direction == .vertical || stack.scrollsDown, !pinch.engaged, !jumpPending, !jumpDue else { return }
         let offset = pinch.landing ?? pinch.scrolled
         let target = stack.clamped(CGPoint(x: offset.x, y: offset.y + height))
         buildPages(at: target, in: stack, landing: true)
@@ -769,7 +724,7 @@ struct EditorView: View {
             scrollToPage(jump.pageID, anchor: UnitPoint(x: jump.anchor.x, y: jump.anchor.y), size: size)
             return
         }
-        guard requestedPage == nil, old.ids == document.notebook.pages.map(\.id) else { buildPages(at: offset, in: stack); return }
+        guard !jumpDue, old.ids == document.notebook.pages.map(\.id) else { buildPages(at: offset, in: stack); return }
         // Left to right a page fills the view, so another width moves them all: the one being read stays.
         if stack.direction == .horizontal, stack.pageWidth + 2 * stack.padding <= stack.viewport.width + 0.5 {
             // From the old layout: `currentPageID` may already follow the new one, where the old offset lies on another page.
@@ -924,7 +879,7 @@ struct EditorView: View {
             Button(EditorZoom.wholeTitle) { commandZoom(1) }.keyboardShortcut("0", modifiers: .command)
             Button("Zoom Out") { zoomAboutCentre(to: EditorZoom.zoomOut(zoom), size: size) }.keyboardShortcut("-", modifiers: .command)
             #endif
-            Button("Zoom In") { zoomAboutCentre(to: EditorZoom.zoomIn(zoom), size: size) }.keyboardShortcut("+", modifiers: .command)
+            Button("Zoom In") { zoomAboutCentre(to: EditorZoom.zoomIn(zoom), size: size) }.paneShortcut("+", modifiers: .command)
         }.hidden()
     }
 
@@ -996,6 +951,7 @@ struct EditorView: View {
                     #endif
                 }
                 .onChange(of: editor.scrollRequest, initial: true) { runScrollRequest(size: geometry.size) }
+                .background { PenLifted(editor: editor) { runScrollRequest(size: geometry.size) } }
                 .sheet(isPresented: $showPagesSheet, onDismiss: {
                     if let id = deferredDeletePage { pendingDeletePage = id; deferredDeletePage = nil }
                     if let panel = deferredPanel { editor.panel = panel; deferredPanel = nil }
@@ -1009,14 +965,14 @@ struct EditorView: View {
                         }.mSheetPage("Pages", confirm: { showPagesSheet = false })
                     }.macSheetFrame(minWidth: 340, minHeight: 480).presentationDetents([.medium, .large]).windowSheet()
                 }
-                .background(inWorkspace ? AnyShapeStyle(DS.token.surfaceCanvas) : AnyShapeStyle(.primary.opacity(0.07)))
+                .background(DS.token.surfaceCanvas)
                 .overlay(alignment: .bottom) { pageStripLayer }
                 .overlay(alignment: .bottom) { canvasCapsules }
                 #if os(iOS)
                 .overlay(alignment: pageDirection == .vertical ? .bottom : .trailing) { PagePullHint(pull: pull, direction: pageDirection).padding(20) }
                 #endif
                 // "Page deleted" · Undo, floating above the bottom of the canvas.
-                .mToast(inWorkspace ? editor.noticeToast(undo: "noticeUndoButton", "editorNotice") : nil, bottom: noticeBottom) { editor.notice = nil }
+                .mToast(editor.noticeToast(undo: "noticeUndoButton", "editorNotice"), bottom: noticeBottom) { editor.notice = nil }
                 #if os(iOS)
                 .gesture(PagePinch { pinched(spread: $0, at: $1, size: geometry.size) } ended: { endPinch(size: geometry.size) })
                 #else
@@ -1070,77 +1026,56 @@ struct EditorView: View {
     /// accessibility tree: UI tests and VoiceOver read the page number there.
     @ViewBuilder private var canvasCapsules: some View {
         let count = document.notebook.pages.count
-        if inWorkspace {
+        #if os(iOS)
+        let canGoToPage = !compact && workspaceSize != .compact && UIDevice.current.userInterfaceIdiom == .pad
+        let pdfNavigation = canGoToPage && document.notebook.pages.contains { $0.pdfBacking != nil }
+        #else
+        let pdfNavigation = false
+        #endif
+        ZoomReader(pinch: pinch, zoom: zoom) { shown in MPagePill(page: currentPageNumber, count: count, zoomLabel: EditorZoom.label(shown),
+                  showsZoom: !EditorZoom.isFitWidth(shown), fit: { zoomTo(1) },
+                  showPages: {
+                      #if os(iOS)
+                      if pdfNavigation { openGoToPage(); return }
+                      #endif
+                      togglePageStrip()
+                  }, pagesLabel: pdfNavigation ? "Go to page" : "Show pages", turn: pageDirection == .horizontal ? { showPage(at: currentPageNumber - 1 + $0) } : nil) {
             #if os(iOS)
-            let canGoToPage = !compact && workspaceSize != .compact && UIDevice.current.userInterfaceIdiom == .pad
-            let pdfNavigation = canGoToPage && document.notebook.pages.contains { $0.pdfBacking != nil }
-            #else
-            let pdfNavigation = false
-            #endif
-            ZoomReader(pinch: pinch, zoom: zoom) { shown in MPagePill(page: currentPageNumber, count: count, zoomLabel: EditorZoom.label(shown),
-                      showsZoom: !EditorZoom.isFitWidth(shown), fit: { zoomTo(1) },
-                      showPages: {
-                          #if os(iOS)
-                          if pdfNavigation { openGoToPage(); return }
-                          #endif
-                          togglePageStrip()
-                      }, pagesLabel: pdfNavigation ? "Go to page" : "Show pages", turn: pageDirection == .horizontal ? { showPage(at: currentPageNumber - 1 + $0) } : nil) {
-                #if os(iOS)
-                if canGoToPage {
-                    if pdfNavigation {
-                        Button("Show Pages", systemImage: "square.grid.2x2") { setStrip(true) }
-                            .accessibilityIdentifier("showPagesButton")
-                    } else if count > 1 {
-                        Button("Go to Page…", systemImage: "arrow.right.square") { openGoToPage() }
-                            .accessibilityIdentifier("goToPageButton")
-                    }
-                    Divider()
+            if canGoToPage {
+                if pdfNavigation {
+                    Button("Show Pages", systemImage: "square.grid.2x2") { setStrip(true) }
+                        .accessibilityIdentifier("showPagesButton")
+                } else if count > 1 {
+                    Button("Go to Page…", systemImage: "arrow.right.square") { openGoToPage() }
+                        .accessibilityIdentifier("goToPageButton")
                 }
-                #endif
-                Button(EditorZoom.wholeTitle, systemImage: EditorZoom.wholeSymbol) { zoomTo(1) }
-                #if os(macOS)
-                Button("Fit Width", systemImage: "arrow.left.and.right") { zoomTo(fitWidthZoom) }
-                #endif
-                Button("Zoom In", systemImage: "plus.magnifyingglass") { zoomTo(EditorZoom.zoomIn(zoom)) }
-                Button("Zoom Out", systemImage: "minus.magnifyingglass") { zoomTo(EditorZoom.zoomOut(zoom)) }
                 Divider()
-                zoomLevelPicker
-            } }
-            #if os(iOS)
-            .popover(isPresented: $showGoToPage, arrowEdge: .bottom) {
-                GoToPagePopover(editor: editor, currentPage: currentPageNumber, toggleBookmark: { toggleBookmark() }) { openBookmarks() }
             }
             #endif
-            #if DEBUG
-            // The workspace pill replaces the status strip that carries the index probe.
-            .background { SearchIndexProbe(search: session.shared.search) }
+            Button(EditorZoom.wholeTitle, systemImage: EditorZoom.wholeSymbol) { zoomTo(1) }
+            #if os(macOS)
+            Button("Fit Width", systemImage: "arrow.left.and.right") { zoomTo(fitWidthZoom) }
             #endif
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .padding(.trailing, MPlatformMetrics.current.pagePillInset).padding(.bottom, MPlatformMetrics.current.isMac ? 14 : 20)
-            #if os(iOS)
-            .opacity(showStrip && !compact ? 0 : 1)
-            .allowsHitTesting(!showStrip || compact)
-            .accessibilityHidden(showStrip && !compact)
-            #endif
-        } else {
-            let sideways = pageDirection == .horizontal
-            HStack(spacing: 0) {
-                if sideways { PageTurnButton(delta: -1, enabled: currentPageNumber > 1) { showPage(at: currentPageNumber - 2) } }
-                DSPageCapsule(text: "\(currentPageNumber) / \(count)", label: "Page \(currentPageNumber) of \(count)", identifier: "currentPageLabel") { showPagesSheet = true }
-                if sideways { PageTurnButton(delta: 1, enabled: currentPageNumber < count) { showPage(at: currentPageNumber) } }
-            }
-                .overlay(alignment: .trailing) {
-                    // Stays while zoomed, so "back to fit" is always one tap away.
-                    ZoomReader(pinch: pinch, zoom: zoom) { shown in
-                        DSZoomCapsule(text: EditorZoom.label(shown), shown: !EditorZoom.isFitWidth(shown)) { zoomTo(1) }
-                    }
-                        .fixedSize().alignmentGuide(.trailing) { $0[.leading] - DS.space.xs }
-                }
-                #if DEBUG && os(iOS)
-                .background { SearchIndexProbe(search: session.shared.search) }
-                #endif
-                .padding(.bottom, 14)
+            Button("Zoom In", systemImage: "plus.magnifyingglass") { zoomTo(EditorZoom.zoomIn(zoom)) }
+            Button("Zoom Out", systemImage: "minus.magnifyingglass") { zoomTo(EditorZoom.zoomOut(zoom)) }
+            Divider()
+            zoomLevelPicker
+        } }
+        #if os(iOS)
+        .popover(isPresented: $showGoToPage, arrowEdge: .bottom) {
+            GoToPagePopover(editor: editor, currentPage: currentPageNumber, toggleBookmark: { toggleBookmark() }) { openBookmarks() }
         }
+        #endif
+        #if DEBUG
+        .background { SearchIndexProbe(search: session.shared.search) }
+        #endif
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.trailing, MPlatformMetrics.current.pagePillInset).padding(.bottom, MPlatformMetrics.current.isMac ? 14 : 20)
+        #if os(iOS)
+        .opacity(showStrip && !compact ? 0 : 1)
+        .allowsHitTesting(!showStrip || compact)
+        .accessibilityHidden(showStrip && !compact)
+        #endif
     }
 
     /// A picker, so the pill's menu marks the level the page is at.
@@ -1360,9 +1295,12 @@ struct EditorView: View {
     }
     #endif
 
-    /// Goes to the page asked for (a new page, a search hit, the page to open on). Waits until the view has a size.
+    /// A jump is about to happen. One that waits for the pen isn't: until then the page stays under it.
+    private var jumpDue: Bool { requestedPage != nil && !editor.isDrawing }
+    /// Goes to the page asked for (a new page, a search hit, the page to open on). Waits until the view has a size,
+    /// and until the pen is up: a jump would bend the stroke, or lose it with its page. An import can end at any moment.
     private func runScrollRequest(size: CGSize) {
-        guard let id = requestedPage, size.width > 0, size.height > 0 else { return }
+        guard let id = requestedPage, !editor.isDrawing, size.width > 0, size.height > 0 else { return }
         if let page = document.notebook.pages.first(where: { $0.id == id }) {
             if let hit = editor.searchHit, hit.pageID == id, let rect = hit.matchRects.first {
                 scrollToPage(id, anchor: UnitPoint(x: min(1, max(0, rect.midX / page.size.width)), y: min(1, max(0, rect.midY / page.size.height))), size: size)
@@ -1506,7 +1444,7 @@ struct EditorView: View {
             #if os(iOS)
             // Focus mode's shortcut (⇧⌘F); the Mac menu bar binds it instead, so it is not registered twice.
             Button("Focus Mode") { session.setFocusMode(!session.focusMode) }
-                .keyboardShortcut("f", modifiers: [.command, .shift]).disabled(!inWorkspace)
+                .keyboardShortcut("f", modifiers: [.command, .shift])
             #endif
             Button("Clear selection") { editor.clearSelection() }.keyboardShortcut(.escape, modifiers: [])
                 .disabled(!keys.reachSelection)   // otherwise it takes Esc from the ⌘K palette or the find bar
@@ -1517,6 +1455,17 @@ struct EditorView: View {
         #if DEBUG
         .overlay { SelectionKeysProbe(title: document.notebook.title, reachSelection: keys.reachSelection) }
         #endif
+    }
+}
+
+/// Runs `action` when the pen lifts. A view of its own: read in the editor's body, `isDrawing` would lay out the whole page
+/// area again at each pen-down.
+private struct PenLifted: View {
+    let editor: EditorState
+    let action: () -> Void
+    var body: some View {
+        Color.clear.onChange(of: editor.isDrawing) { _, drawing in if !drawing { action() } }
+            .allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
@@ -1559,18 +1508,29 @@ private func mostVisiblePage(_ pages: [UUID], frames: [UUID: CGRect], viewport: 
 
 extension EnvironmentValues {
     @Entry var paneCommandsEnabled = true
+    /// Mac: a form or the ⌘K palette is drawn over the window's pages, which leave the keyboard alone until it closes.
+    @Entry var windowIsCovered = false
 }
 
 private struct PaneShortcut: ViewModifier {
     @Environment(\.paneCommandsEnabled) private var enabled
+    @Environment(\.windowIsCovered) private var covered
     let shortcut: KeyboardShortcut
 
     func body(content: Content) -> some View {
-        content.keyboardShortcut(enabled ? shortcut : nil)
+        content.keyboardShortcut(enabled && !covered ? shortcut : nil)
     }
 }
 
 extension View {
+    /// ⌘Z or ⇧⌘Z. On the Mac the Edit menu has them (MarginCommands), so they undo typing while someone types.
+    @ViewBuilder func undoShortcut(redo: Bool = false) -> some View {
+        #if os(iOS)
+        paneShortcut("z", modifiers: redo ? [.command, .shift] : .command)
+        #else
+        self
+        #endif
+    }
     func paneShortcut(_ key: KeyEquivalent, modifiers: EventModifiers) -> some View {
         modifier(PaneShortcut(shortcut: KeyboardShortcut(key, modifiers: modifiers)))
     }
@@ -1580,10 +1540,15 @@ extension View {
     }
 }
 
-private struct PhoneNavigationStack<Content: View>: View {
-    let isOn: Bool
+/// On iOS the stack's hidden bar came back at times, over the tabs and with a second set of buttons; without a stack there is
+/// none to come back.
+private struct MacNavigationStack<Content: View>: View {
     @ViewBuilder let content: () -> Content
     var body: some View {
-        if isOn { NavigationStack(root: content) } else { content() }
+        #if os(macOS)
+        NavigationStack(root: content)
+        #else
+        content()
+        #endif
     }
 }

@@ -41,7 +41,6 @@ private struct ToolPopupColumn<Mode: View, Rows: View>: View {
 private struct PenPopup: View {
     @Bindable var editor: EditorState
     @State private var editingPresets = false
-    /// The iPhone's tool row has no pens of its own: there they are only saved.
     @Environment(\.mPhoneLayout) private var phoneLayout
     @Environment(\.colorScheme) private var scheme
     @Environment(\.mMetrics) private var metrics
@@ -56,14 +55,14 @@ private struct PenPopup: View {
             MSectionLabel(title: "Color")
             InkColourGrid(editor: editor)
             HStack {
-                MSectionLabel(title: phoneLayout ? "Saved pens" : "Pens in toolbar")
+                MSectionLabel(title: "Pens in toolbar")
                 Spacer(minLength: 8)
                 Button(editingPresets ? "Done" : "Edit") { editingPresets.toggle() }
                     .buttonStyle(MPressStyle())
                     .mText(.footnoteMedium).foregroundStyle(DS.token.accentBlue)
                     .mHitOutset()
                     .accessibilityLabel(editingPresets ? "Done editing pens" : "Edit pens")
-                    .accessibilityHint(editingPresets ? "Stops removing pens" : phoneLayout ? "Tap a pen to remove it" : "Tap a pen to remove it from the toolbar")
+                    .accessibilityHint(editingPresets ? "Stops removing pens" : "Tap a pen to remove it from the toolbar")
                     .accessibilityIdentifier("penPresetsEdit")
             }
             presetsRow
@@ -127,7 +126,7 @@ private struct PenPopup: View {
             .mHitOutset()   // 36 pt chip: 44 pt hit region on iPad
             .disabled(editingPresets)
             .opacity(editingPresets ? 0.4 : 1)
-            .accessibilityLabel(phoneLayout ? "Save this pen" : "Add pen to the toolbar")
+            .accessibilityLabel("Add pen to the toolbar")
             .accessibilityIdentifier("penPresetAdd")
         }
         .padding(.horizontal, (36 - cell) / 2)
@@ -218,8 +217,8 @@ private struct EraserPopup: View {
 // MARK: - T2b Highlighter pop-up
 
 /// Figma: ✓ 3.5·T2b "Highlighter pop-up" `137:70375`. Header (title + Freehand / Straight), a preview of
-/// the current colour over text on paper, the six highlighter colours, the width and "Snap to text lines (PDF)". The
-/// iPhone layout adds the custom and saved colours its tool row shows. The frame's "Draw behind ink" isn't a choice:
+/// the current colour over text on paper, the six highlighter colours, the width and "Snap to text lines (PDF)".
+/// iPhone and narrow windows add custom and saved colours. The frame's "Draw behind ink" isn't a choice:
 /// highlights always do (ADR-038).
 private struct HighlighterPopup: View {
     @Bindable var editor: EditorState

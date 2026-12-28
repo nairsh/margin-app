@@ -49,7 +49,7 @@ final class VersionHistoryUITests: XCTestCase {
     }
 }
 
-/// A narrow iPad window keeps Version History in the More menu; the bar has Undo and Redo. A separate class keeps its window size out of others;
+/// A narrow iPad window has Version History in the "…" menu too; the bar has Undo and Redo. A separate class keeps its window size out of others;
 /// teardown restores it.
 @MainActor
 final class CompactVersionHistoryUITests: XCTestCase {
@@ -58,16 +58,16 @@ final class CompactVersionHistoryUITests: XCTestCase {
         let window = app.windows.firstMatch
         narrowWindow(app, left: 0.35)
         // The toolbar takes its narrow layout some frames after the window has its new size.
-        XCTAssertTrue(waitFor { app.buttons["backToLibraryButton"].isHittable && app.buttons["redoButton"].isHittable }, app.debugDescription)
+        XCTAssertTrue(waitFor { app.buttons["libraryHomeButton"].isHittable && app.buttons["redoButton"].isHittable }, app.debugDescription)
         XCTAssertTrue(waitFor { app.buttons["editorMoreButton"].isHittable })
         let canvas = app.pageCanvas
         shot("Compact iPad editor")
         XCTAssertTrue(waitFor(timeout: 5) {
             abs((canvas.frame.minX - window.frame.minX) - (window.frame.maxX - canvas.frame.maxX)) < 6
         }, "Window \(window.frame), page \(canvas.frame)")
-        // The pen button: at this width the toolbar is tight and "Draw with finger" moves to the More menu.
+        // The page starts a little below the toolbar's second row.
         XCTAssertGreaterThanOrEqual(canvas.frame.minY - app.buttons["toolPen"].frame.maxY, 20)
-        tapMoreItem("Version History", app)
+        tapMoreItem("pageHistoryItem", app)
         app.buttons.matching(identifier: "historyVersion").matching(NSPredicate(format: "label CONTAINS %@", "4 items")).firstMatch.waitAndTap(timeout: 10)
         shot("Compact iPad history preview")
         XCTAssertTrue(wait("enabled == true", app.buttons["restoreVersionButton"], timeout: 10))
@@ -75,7 +75,6 @@ final class CompactVersionHistoryUITests: XCTestCase {
         XCTAssertTrue(wait("value BEGINSWITH '4 elements'", app.pageCanvas))
         app.buttons["undoButton"].tap()
         tapHome(app)
-        if !app.buttons["newButton"].appears(timeout: 2), app.buttons["Documents"].exists { app.buttons["Documents"].tap() }
         XCTAssertTrue(app.buttons["newButton"].appears(timeout: 10))
         shot("Compact iPad library")
     }

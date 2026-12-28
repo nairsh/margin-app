@@ -18,6 +18,16 @@ final class UndoNoticesUITests: XCTestCase {
         XCTAssertTrue(waitFor { !app.buttons["noticeUndoButton"].exists })
     }
 
+    func testOpeningATextBoxClearsTheUndoNotice() {
+        let app = launchApp(Seed.transfers)
+        deletePage(app)
+        XCTAssertTrue(app.buttons["noticeUndoButton"].appears(timeout: 5))
+        app.buttons["toolText"].tap()
+        app.pageCanvas.point(0.3, 0.62).tap()
+        // Its Undo would take back the words typed here, not the delete.
+        XCTAssertTrue(waitFor(timeout: 4) { !app.buttons["noticeUndoButton"].exists }, "before it goes by itself, after 10 s")
+    }
+
     func testDeleteUndoSurvivesRelaunch() {
         let app = launchApp(Seed.transfers)
         deletePage(app)
