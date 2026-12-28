@@ -23,8 +23,7 @@ final class GlideInkUITests: XCTestCase {
     func testStrokesDrawnWhileFocusModeEnds() throws {
         launch(Seed.tabs + ["-MarginShowPages", "NO"])
         for delay in [0, 0.3] {
-            app.buttons["editorMoreButton"].tap()
-            app.buttons["focusModeButton"].waitAndTap()
+            tapMoreItem("focusModeButton", app)
             let exit = app.buttons["exitFocusModeButton"]
             XCTAssertTrue(exit.appears(timeout: 5)); waitStill(exit, timeout: 30)
             try drawAfterTapping(exit, delay, "focus mode ending, with tabs", down: true)
@@ -104,17 +103,30 @@ final class GlideInkUITests: XCTestCase {
         let top = try settledPage()
         for (open, close) in [("pageSidebarButton", "pageSidebarButton"), ("toggleSidebarButton", "toggleSidebarButton"), ("toolbarFocusModeButton", "exitFocusModeButton")] {
             for id in [open, close] {
-                let toggle = app.buttons[id].firstMatch
-                XCTAssertTrue(toggle.appears(timeout: 5), id); waitStill(toggle)
-                let place = CGPoint(x: toggle.frame.midX, y: toggle.frame.midY)
-                Fingers.play([[(0, place), (0.04, place)]])
-                Thread.sleep(forTimeInterval: 0.4)
-                let gliding = greys()
-                Thread.sleep(forTimeInterval: 3)
-                let still = greys()
+                func tap(_ id: String) -> Date {
+                    let toggle = app.buttons[id].firstMatch
+                    XCTAssertTrue(toggle.appears(timeout: 5), id); waitStill(toggle)
+                    let place = CGPoint(x: toggle.frame.midX, y: toggle.frame.midY)
+                    Fingers.play([[(0, place), (0.04, place)]])
+                    return Date()
+                }
+                var gliding = ([UInt8](), [UInt8]()) as (page: [UInt8], sidebar: [UInt8]), still = gliding
                 func moved(_ part: KeyPath<(page: [UInt8], sidebar: [UInt8]), [UInt8]>) -> Double {
                     let still = still[keyPath: part]
-                    return Double(zip(gliding[keyPath: part], still).filter { abs(Int($0) - Int($1)) > 25 }.count) / Double(still.count)
+                    return Double(zip(gliding[keyPath: part], still).filter { abs(Int($0) - Int($1)) > 25 }.count) / Double(max(still.count, 1))
+                }
+                // A busy Mac can take the screenshot after the glide, which says nothing: back, and once more. One taken in time counts.
+                for attempt in 1...3 {
+                    let tapped = tap(id)
+                    Thread.sleep(forTimeInterval: 0.4)
+                    gliding = greys(pages: open == "pageSidebarButton")
+                    let late = Date().timeIntervalSince(tapped)
+                    Thread.sleep(forTimeInterval: 3)
+                    still = greys(pages: open == "pageSidebarButton")
+                    guard late > 1.5, moved(\.page) <= 0.01, attempt < 3 else { break }
+                    print("GLIDE \(id): screenshot only after \(late) s, again")
+                    _ = tap(id == open ? close : open)
+                    Thread.sleep(forTimeInterval: 3)
                 }
                 print("GLIDE \(id): \(moved(\.page)) of the page, \(moved(\.sidebar)) of the sidebar differs")
                 XCTAssertGreaterThan(moved(\.page), 0.01, "\(id): the page is on its way")
@@ -124,8 +136,8 @@ final class GlideInkUITests: XCTestCase {
             XCTAssertEqual(try settledPage().minY, top.minY, accuracy: 1, "\(close): the page is where it was, at the top of the notebook")
         }
     }
-    /// Grey values right of both sidebars, and where they are. The second screenshot: the first one after a pause can miss ink tiles.
-    private func greys() -> (page: [UInt8], sidebar: [UInt8]) {
+    /// Grey values between both sidebars, and where the library's or the page sidebar is. The second screenshot: the first one after a pause can miss ink tiles.
+    private func greys(pages: Bool) -> (page: [UInt8], sidebar: [UInt8]) {
         _ = app.screenshot()
         guard let image = app.screenshot().image.cgImage else { XCTFail("no screenshot"); return ([], []) }
         let scale = CGFloat(image.width) / app.windows.firstMatch.frame.width
@@ -137,7 +149,8 @@ final class GlideInkUITests: XCTestCase {
             context.draw(part, in: CGRect(x: 0, y: 0, width: width, height: height))
             return grey
         }
-        return (grey(CGRect(x: 400, y: 300, width: 500, height: 600)), grey(CGRect(x: 0, y: 140, width: 200, height: 500)))
+        let right = app.windows.firstMatch.frame.width
+        return (grey(CGRect(x: 300, y: 300, width: right - 540, height: 600)), grey(CGRect(x: pages ? right - 200 : 0, y: 140, width: 200, height: 500)))
     }
 
     /// The strokes are on another page than the first.

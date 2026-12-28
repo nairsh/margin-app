@@ -184,6 +184,8 @@ final class SharedLibrary {
     }
 
     func register(_ session: AppSession) { sessions.add(session) }
+    /// The Mac's Settings window has no library of its own to show the tour in.
+    func openTour() { sessions.allObjects.first { $0.window.isOpen }?.openTour() }
     /// The other open window that has this notebook on screen.
     func window(showing id: UUID, besides session: AppSession) -> AppSession? {
         sessions.allObjects.first { $0 !== session && $0.window.isOpen && $0.pane(showing: id) != nil }
@@ -199,6 +201,10 @@ final class SharedLibrary {
     #if DEBUG
     /// For the UI tests' `liveEditorCount`.
     var liveEditorCount: Int { openEditors.count }
+    /// Why each one is still there: what it holds (`EditorHolds`), or 0 when only the interface or a task keeps it.
+    var liveEditorHolds: String {
+        openEditors.map { "\($0.document.notebook.title): \($0.holds.rawValue)" }.sorted().joined(separator: ", ")
+    }
     #endif
 
     /// Export from a library window must also include a text draft in another

@@ -46,7 +46,9 @@ public extension CommandID {
     static let showInFolder: CommandID = "document.showInFolder"
     static let documentInfo: CommandID = "document.info"
     static let moveToRecentlyDeleted: CommandID = "document.moveToRecentlyDeleted"
-    static let share: CommandID = "document.share"
+    /// The two groups of a document card's menu: `CommandMenus.share` and `CommandMenus.documentCardMore`.
+    static let shareGroup: CommandID = "document.shareGroup"
+    static let moreGroup: CommandID = "document.moreGroup"
     static let saveCopy: CommandID = "document.saveCopy"
     static let flashcards: CommandID = "document.flashcards"
     static let askAI: CommandID = "document.askAI"
@@ -57,6 +59,7 @@ public extension CommandID {
 
     // Split view (N12 `136:40723`, M5 `129:2970`): the split menu kept from V2.
     static let swapSplitSides: CommandID = "split.swapSides"
+    static let splitEvenly: CommandID = "split.even"
     static let closeLeftSplitSide: CommandID = "split.closeLeft"
     static let closeRightSplitSide: CommandID = "split.closeRight"
     static let unsplit: CommandID = "split.unsplit"
@@ -121,8 +124,8 @@ public struct CommandCatalog: Sendable {
         CommandSpec(.newNotebook, "New Notebook", symbol: "book.closed", shortcut: KeyShortcut("n", [.command, .option]),
                     keywords: ["create", "add"], identifier: "newNotebookMenuItem"),
         CommandSpec(.quickNote, "Quick Note", symbol: "square.and.pencil", keywords: ["create", "add", "new", "notebook"]),
-        CommandSpec(.newDocument, "New Document…", symbol: "plus.square.on.square",
-                    keywords: ["create", "add", "notebook", "paper", "template"], identifier: "newDocumentMenuItem"),
+        CommandSpec(.newDocument, "New Notebook with Options…", symbol: "plus.square.on.square",
+                    keywords: ["create", "add", "document", "paper", "template"], identifier: "newDocumentMenuItem"),
         CommandSpec(.newFolder, "New Folder", symbol: "folder.badge.plus", shortcut: KeyShortcut("n", [.command, .shift]),
                     keywords: ["create"], identifier: "newFolderMenuItem"),
         CommandSpec(.newSmartFolder, "New Smart Folder", symbol: "folder.badge.gearshape",
@@ -167,9 +170,9 @@ public struct CommandCatalog: Sendable {
         CommandSpec(.tags, "Tags…", symbol: "tag", keywords: ["label"]),
         CommandSpec(.findInDocument, "Find in Document", symbol: "magnifyingglass", shortcut: KeyShortcut("f", .command),
                     keywords: ["search"]),
-        CommandSpec(.pageTemplate, "Page Template…", symbol: "doc.richtext", keywords: ["paper", "background"]),
-        CommandSpec(.export, "Export…", symbol: "square.and.arrow.up", shortcut: KeyShortcut("e", [.command, .shift]),
-                    keywords: ["pdf", "save", "share"]),
+        CommandSpec(.pageTemplate, "Page Template…", symbol: "squareshape.split.3x3", keywords: ["paper", "background"]),
+        CommandSpec(.export, "Share or Export…", symbol: "square.and.arrow.up", shortcut: KeyShortcut("e", [.command, .shift]),
+                    keywords: ["pdf", "save", "send"]),
         CommandSpec(.print, "Print…", symbol: "printer", shortcut: KeyShortcut("p", .command)),
         CommandSpec(.showInFolder, "Show in Folder", symbol: "sidebar.left", keywords: ["reveal", "locate"]),
         // No ⌘I: it is Italic in the Format menu. The inspector (⌥⌘I) shows the same information on the Mac.
@@ -177,8 +180,9 @@ public struct CommandCatalog: Sendable {
         CommandSpec(.moveToRecentlyDeleted, "Move to Recently Deleted", symbol: "trash",
                     shortcut: KeyShortcut(.delete, .command), shortTitle: "Delete", destructive: true,
                     keywords: ["delete", "trash", "bin", "remove"]),
-        CommandSpec(.share, "Share…", symbol: "square.and.arrow.up", keywords: ["send"]),
-        CommandSpec(.saveCopy, "Save a Copy…", symbol: "folder.badge.plus", keywords: ["files", "device", "pdf", "disk"]),
+        CommandSpec(.shareGroup, "Share & Export", symbol: "square.and.arrow.up", inPalette: false),
+        CommandSpec(.moreGroup, "More Actions", symbol: "ellipsis.circle", inPalette: false),
+        CommandSpec(.saveCopy, "Save a Copy…", symbol: "arrow.down.doc", keywords: ["files", "device", "pdf", "disk"]),
         CommandSpec(.flashcards, "Flashcards…", symbol: "graduationcap", keywords: ["study", "cards"]),
         CommandSpec(.askAI, "Ask AI…", symbol: "sparkles", keywords: ["question", "assistant"],
                     identifier: "askAINotebookTileButton"),
@@ -190,11 +194,13 @@ public struct CommandCatalog: Sendable {
         // Split view
         CommandSpec(.swapSplitSides, "Swap Sides", symbol: "arrow.left.arrow.right",
                     keywords: ["split", "swap"], identifier: "splitSwapButton", inPalette: false),
+        CommandSpec(.splitEvenly, "50 / 50", symbol: "rectangle.split.2x1",
+                    keywords: ["split", "equal", "half"], identifier: "splitEvenButton", inPalette: false),
         CommandSpec(.closeLeftSplitSide, "Close Left Side", symbol: "xmark",
                     keywords: ["split", "close"], identifier: "splitCloseLeftButton", inPalette: false),
         CommandSpec(.closeRightSplitSide, "Close Right Side", symbol: "xmark",
                     keywords: ["split", "close"], identifier: "splitCloseRightButton", inPalette: false),
-        CommandSpec(.unsplit, "Unsplit into Two Tabs", symbol: "rectangle.split.2x1",
+        CommandSpec(.unsplit, "Unsplit into Two Tabs", symbol: "square.on.square",
                     keywords: ["split", "close"], identifier: "splitUnsplitButton", inPalette: false),
 
         // Folder
@@ -205,9 +211,9 @@ public struct CommandCatalog: Sendable {
         CommandSpec(.deleteFolder, "Delete Folder…", symbol: "trash", destructive: true, inPalette: false),
 
         // Page (Figma B11 `139:99347`). The moves get their titles with the page number where they are shown.
-        CommandSpec(.movePageBefore, "Move Before Previous Page", symbol: "chevron.left",
+        CommandSpec(.movePageBefore, "Move Before Previous Page", symbol: "arrow.up",
                     identifier: "pageAction_moveBefore", inPalette: false),
-        CommandSpec(.movePageAfter, "Move After Next Page", symbol: "chevron.right",
+        CommandSpec(.movePageAfter, "Move After Next Page", symbol: "arrow.down",
                     identifier: "pageAction_moveAfter", inPalette: false),
         CommandSpec(.movePageTo, "Move to Page…", symbol: "square.grid.2x2",
                     identifier: "pageAction_moveToPage", inPalette: false),
@@ -219,10 +225,10 @@ public struct CommandCatalog: Sendable {
                     identifier: "pageAction_duplicate", inPalette: false),
         CommandSpec(.bookmarkPage, "Bookmark", symbol: "bookmark", activeTitle: "Remove Bookmark",
                     identifier: "pageAction_bookmark", inPalette: false),
-        CommandSpec(.changeTemplate, "Change Template…", symbol: "rectangle.split.2x1",
+        CommandSpec(.changeTemplate, "Page Template…", symbol: "squareshape.split.3x3",
                     identifier: "pageAction_template", inPalette: false),
-        CommandSpec(.rotateClockwise, "Rotate Clockwise", symbol: "rotate.right", inPalette: false),
-        CommandSpec(.rotateCounterclockwise, "Rotate Counterclockwise", symbol: "rotate.left", inPalette: false),
+        CommandSpec(.rotateClockwise, "Rotate Right", symbol: "rotate.right", inPalette: false),
+        CommandSpec(.rotateCounterclockwise, "Rotate Left", symbol: "rotate.left", inPalette: false),
         CommandSpec(.sharePageImage, "Share Page as Image", symbol: "photo", inPalette: false),
         CommandSpec(.pageHistory, "Version History", symbol: "clock.arrow.circlepath", inPalette: false),
         CommandSpec(.pageTags, "Page Tags", symbol: "tag", inPalette: false),
@@ -237,7 +243,7 @@ public struct CommandCatalog: Sendable {
         // View and edit
         CommandSpec(.zoomIn, "Zoom In", symbol: "plus.magnifyingglass", shortcut: KeyShortcut("=", .command)),
         CommandSpec(.zoomOut, "Zoom Out", symbol: "minus.magnifyingglass", shortcut: KeyShortcut("-", .command)),
-        CommandSpec(.fitWidth, "Fit Width", symbol: "arrow.left.and.right", shortcut: KeyShortcut("0", .command),
+        CommandSpec(.fitWidth, EditorZoom.wholeTitle, symbol: EditorZoom.wholeSymbol, shortcut: KeyShortcut("0", .command),
                     keywords: ["zoom", "actual size"]),
         CommandSpec(.undo, "Undo", symbol: "arrow.uturn.backward", shortcut: KeyShortcut("z", .command)),
         CommandSpec(.redo, "Redo", symbol: "arrow.uturn.forward", shortcut: KeyShortcut("z", [.command, .shift])),
@@ -247,35 +253,45 @@ public struct CommandCatalog: Sendable {
 /// Menu layouts: sections of command ids, in Figma order. A menu shows the commands the current context can run and
 /// drops empty sections.
 public enum CommandMenus {
-    /// Document title menu (title ▾, active tab ▾, Mac window title), 3.5-1c.
+    /// Document title menu (title ▾, active tab ▾, Mac window title), 3.5-1c. Sharing has its own button (`share`).
     public static let documentTitle: [[CommandID]] = [
         [.rename, .move, .alsoShowIn, .duplicate, .favorite, .tags],
-        [.findInDocument, .pageTemplate, .export, .saveCopy, .print],
+        [.findInDocument, .pageTemplate],
         [.showInFolder, .documentInfo],
         [.moveToRecentlyDeleted],
     ]
 
-    /// The document part of the editor's "…" menu (N10): the view controls (pages, zoom) and page actions sit
-    /// between these groups in the view.
+    /// The "Notebook" group of the editor's "…" menu (THE-147). The view puts bookmarks and deleted pages after the
+    /// first section.
     public static let documentMore: [[CommandID]] = [
         [.rename, .move, .alsoShowIn, .duplicate, .favorite, .tags],
-        [.findInDocument, .pageTemplate],
-        [.export, .share, .saveCopy, .print, .openInSplit, .showInFolder, .documentInfo],
+        [.openInSplit, .showInFolder, .documentInfo],
         [.moveToRecentlyDeleted],
     ]
 
-    /// Context menu of a document card in the library (iPad and Mac share it).
+    /// Everything that takes a document out of the app: the editor's Share button, and a group in the menus without one.
+    public static let share: [[CommandID]] = [[.export, .saveCopy, .print]]
+
+    /// Context menu of a document card in the library (iPad and Mac share it). Short enough to show Delete without
+    /// scrolling; the rest is in its two groups.
     public static let documentCard: [[CommandID]] = [
-        [.favorite, .rename, .duplicate],
-        [.tags, .move, .alsoShowIn, .pageTemplate, .flashcards, .askAI, .openInSplit],
-        [.export, .share, .saveCopy, .print],
-        [.showInFolder, .documentInfo],
+        [.openInSplit, .favorite],
+        [.rename, .move, .tags, .duplicate],
+        [.shareGroup, .moreGroup],
         [.moveToRecentlyDeleted],
     ]
 
-    /// The split menu (N12, `136:40753`): kept from V2, in the frozen order.
+    /// "More Actions" of a document card.
+    public static let documentCardMore: [[CommandID]] = [
+        [.alsoShowIn, .showInFolder],
+        [.pageTemplate, .flashcards, .askAI],
+        [.documentInfo],
+    ]
+
+    /// The split menu (N12, `136:40753`), also behind a tap on the divider.
     public static let split: [[CommandID]] = [
-        [.unsplit, .swapSplitSides, .closeLeftSplitSide, .closeRightSplitSide],
+        [.swapSplitSides, .splitEvenly, .unsplit],
+        [.closeLeftSplitSide, .closeRightSplitSide],
     ]
 
     /// Context menu of a document in Recently Deleted.
@@ -297,9 +313,9 @@ public enum CommandMenus {
         [.deleteFolder],
     ]
 
-    /// The options of every "+".
+    /// The options of every "+". A quick note is a double-click on the button; New Notebook does the same in one press.
     public static let new: [[CommandID]] = [
-        [.newNotebook, .quickNote, .newDocument, .newFolder, .newSmartFolder],
+        [.newNotebook, .newDocument, .newFolder, .newSmartFolder],
         [.importPDF, .scanDocument, .importMargin],
     ]
 

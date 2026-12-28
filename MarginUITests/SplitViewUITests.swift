@@ -92,7 +92,7 @@ final class SplitViewUITests: XCTestCase {
         tapMenuItem("Open in Split", app)
         XCTAssertTrue(header(app, "right").appears(timeout: 8))
         app.buttons["newTabButton"].waitAndTap()
-        XCTAssertTrue(app.documentTab("Untitled Notebook").appears(timeout: 10))
+        XCTAssertTrue(app.button(where: "identifier BEGINSWITH 'documentTab_' AND label CONTAINS 'Notebook · '").appears(timeout: 10))
         XCTAssertTrue(app.pageCanvas(where: "value BEGINSWITH '0 elements'").appears(timeout: 10))
         shot("new notebook from split view", app)
     }
@@ -121,6 +121,71 @@ final class SplitViewUITests: XCTestCase {
         start.press(forDuration: 0.05, thenDragTo: end)
         XCTAssertTrue(waitFor { self.header(app, "left").frame.midX >= before + 60 }, "\(header(app, "left").frame.midX) vs \(before)")
         shot("p6b divider dragged", app)
+    }
+
+    /// Each side has its own "×". The divider's grip opens the split menu, and a double tap makes both sides equal.
+    func testDividerMenuFocusModeAndClosingOneSide() {
+        let app = launchApp(Seed.tabs)
+        let tab = app.documentTab("Chemistry")
+        XCTAssertTrue(tab.appears(timeout: 8))
+        tab.press(forDuration: 1)
+        tapMenuItem("Open in Split", app)
+        XCTAssertTrue(header(app, "right").appears(timeout: 8))
+        XCTAssertFalse(app.buttons["documentTitleMenu"].exists, "the side's header has the name")
+        let divider = app.otherElements["splitDivider"].firstMatch
+        waitStill(divider)
+        let start = divider.point(0.5, 0.5)
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -120, dy: 0)))
+        XCTAssertTrue(waitFor { divider.value as? String != "50 percent" })
+        waitStill(divider)
+        divider.point(0.5, 0.5).tap()
+        tapMenuItem("50 / 50", app)
+        XCTAssertTrue(wait("value == '50 percent'", divider))
+        shot("split even", app)
+
+        // Focus Mode shows the active side alone; leaving it brings the split back.
+        app.buttons["toolbarFocusModeButton"].waitAndTap()
+        XCTAssertTrue(app.element("focusModeOverlay").appears(timeout: 5))
+        XCTAssertFalse(divider.exists)
+        shot("focus from split", app)
+        app.buttons["exitFocusModeButton"].waitAndTap()
+        XCTAssertTrue(divider.appears(timeout: 8))
+        XCTAssertEqual(header(app, "right").value as? String, "active pane")
+        XCTAssertTrue(header(app, "right").label.hasPrefix("Chemistry"))
+
+        let close = app.buttons["closeSplitTab_right"]
+        XCTAssertEqual(close.label, "Close Chemistry")
+        close.tap()
+        XCTAssertTrue(wait("exists == false", divider))
+        XCTAssertTrue(app.pageCanvas.appears(timeout: 8))
+        XCTAssertFalse(app.documentTab("Chemistry").exists, "its tab closed, and only its")
+        shot("right side closed", app)
+    }
+
+    /// The document that stays on screen stays on its page, however the split comes and goes.
+    func testFocusModeAndClosingASideKeepThePage() {
+        let app = launchApp(Seed.tabs)
+        let page = app.staticTexts.matching(NSPredicate(format: "identifier == 'currentPageLabel' AND label ENDSWITH 'of 3'")).firstMatch
+        app.buttons["pageThumbnail2"].waitAndTap()
+        XCTAssertTrue(wait("label == 'Page 2 of 3'", page))
+        app.documentTab("Chemistry").press(forDuration: 1)
+        tapMenuItem("Open in Split", app)
+        XCTAssertTrue(header(app, "left").appears(timeout: 8))
+        XCTAssertTrue(wait("label == 'Page 2 of 3'", page), "opening the split")
+        header(app, "left").tap()
+        XCTAssertTrue(wait("value == 'active pane'", header(app, "left")))
+
+        app.buttons["toolbarFocusModeButton"].waitAndTap()
+        XCTAssertTrue(app.element("focusModeOverlay").appears(timeout: 5))
+        XCTAssertTrue(wait("label == 'Page 2 of 3'", page), "entering Focus Mode")
+        shot("focus on page 2", app)
+        app.buttons["exitFocusModeButton"].waitAndTap()
+        XCTAssertTrue(app.otherElements["splitDivider"].firstMatch.appears(timeout: 8))
+        XCTAssertTrue(wait("label == 'Page 2 of 3'", page), "leaving Focus Mode")
+
+        app.buttons["closeSplitTab_right"].waitAndTap()
+        XCTAssertTrue(wait("exists == false", app.otherElements["splitDivider"].firstMatch))
+        XCTAssertTrue(wait("label == 'Page 2 of 3'", page), "closing the other side")
     }
 
     func testReopeningLeftDocumentMovesSelectionShortcutsWithFocus() {

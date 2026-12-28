@@ -32,7 +32,7 @@ struct MarginCommands: Commands {
             }
         }
         // While a sheet is open these would open a second one behind it, or take its place and what was typed in it.
-        for id in [CommandID.newNotebook, .quickNote, .newDocument, .newFolder, .newSmartFolder, .export, .share, .saveCopy, .pageTemplate, .move, .alsoShowIn, .flashcards] {
+        for id in [CommandID.newNotebook, .quickNote, .newDocument, .newFolder, .newSmartFolder, .export, .saveCopy, .pageTemplate, .move, .alsoShowIn, .flashcards] {
             guard var create = h[id] else { continue }
             let run = create.run
             create.run = { if !Self.sheetIsOpen { run() } }

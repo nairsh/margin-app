@@ -6,7 +6,10 @@ public struct TabsModel: Equatable, Sendable {
     /// Open notebooks in tab order.
     public private(set) var tabs: [UUID]
     /// The paired split view, if any. Both its documents are always in `tabs`.
-    public var split: SplitLayout?
+    public var split: SplitLayout? { didSet { if split != nil { splitInFocus = nil } } }
+    /// The split view Focus Mode put away while it shows one of the two documents alone. Both still count as this window's
+    /// (`onScreen`): no other window opens the hidden one, and a recording in it goes on.
+    public private(set) var splitInFocus: SplitLayout?
 
     public init(tabs: [UUID] = [], split: SplitLayout? = nil) {
         self.tabs = tabs
@@ -23,6 +26,7 @@ public struct TabsModel: Equatable, Sendable {
     @discardableResult
     public mutating func open(_ id: UUID, replacing: UUID? = nil) -> UUID? {
         split = nil
+        if splitInFocus?.contains(id) == false { splitInFocus = nil }
         if let replacing, replacing != id, let index = tabs.firstIndex(of: replacing) {
             tabs[index] = id
             return replacing
@@ -56,21 +60,33 @@ public struct TabsModel: Equatable, Sendable {
         split = layout
     }
 
-    /// Closes the split pair's tabs and the split. Returns the two closed documents.
-    @discardableResult
-    public mutating func closeSplitPair() -> [UUID] {
-        guard let split else { return [] }
-        let ids = [split.leftID, split.rightID]
-        self.split = nil
-        tabs.removeAll { ids.contains($0) }
-        return ids
+    /// Focus Mode shows one page: the active document alone.
+    public mutating func putSplitAwayForFocus() {
+        let current = split
+        split = nil
+        splitInFocus = current
     }
 
-    /// Closes `id`'s tab. Returns the tab that takes its place: the one now at its position, else the new last tab.
+    /// The split Focus Mode put away, with the document now open active. Setting `split` to it brings it back.
+    public func splitAfterFocus(active: UUID?) -> SplitLayout? {
+        guard var back = splitInFocus, let side = active.flatMap(back.side(for:)) else { return nil }
+        back.activate(side)
+        return back
+    }
+
+    /// Focus Mode ended without its split coming back.
+    public mutating func forgetSplitInFocus() { splitInFocus = nil }
+
+    /// Closes `id`'s tab. Returns the tab that takes its place: the other document of a split that Focus Mode put away,
+    /// else the one now at its position, else the new last tab.
     @discardableResult
     public mutating func close(_ id: UUID) -> UUID? {
         let index = tabs.firstIndex(of: id) ?? 0
         tabs.removeAll { $0 == id }
+        if let pair = splitInFocus, let side = pair.side(for: id) {
+            splitInFocus = nil
+            return pair.closing(side)
+        }
         return tabs.isEmpty ? nil : tabs[min(index, tabs.count - 1)]
     }
 
@@ -85,18 +101,19 @@ public struct TabsModel: Equatable, Sendable {
     @discardableResult
     public mutating func prune(live: Set<UUID>) -> Bool {
         if let split, !live.contains(split.leftID) || !live.contains(split.rightID) { self.split = nil }
+        if let pair = splitInFocus, !live.contains(pair.leftID) || !live.contains(pair.rightID) { splitInFocus = nil }
         let before = tabs.count
         tabs.removeAll { !live.contains($0) }
         return tabs.count != before
     }
 
     /// The document that takes the window when some notebooks are gone. Ask before `prune`. `active` itself while it is
-    /// live; else the split's other pane, which is on screen already; else what `close` would open: the tab that ends
+    /// live; else the split's other pane, which is on screen already (or was before Focus Mode); else what `close` would open: the tab that ends
     /// up in its place, or the new last tab. nil = show the library: no tab left, or `opensNextTab` is false (the user
     /// didn't trash it here, so the pen must not land in a notebook they didn't choose).
     func successor(of active: UUID, live: Set<UUID>, opensNextTab: Bool = true) -> UUID? {
         if live.contains(active) { return active }
-        if let split, let side = split.side(for: active), live.contains(split.closing(side)) { return split.closing(side) }
+        if let split = split ?? splitInFocus, let side = split.side(for: active), live.contains(split.closing(side)) { return split.closing(side) }
         guard opensNextTab else { return nil }
         let left = tabs.filter { live.contains($0) }
         let index = tabs.prefix { $0 != active }.filter { live.contains($0) }.count
@@ -104,5 +121,5 @@ public struct TabsModel: Equatable, Sendable {
     }
 
     /// No tabs, no split (a screenshot state that shows the library).
-    public mutating func removeAll() { tabs = []; split = nil }
+    public mutating func removeAll() { tabs = []; split = nil; splitInFocus = nil }
 }

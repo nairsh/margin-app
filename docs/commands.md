@@ -21,11 +21,12 @@ Tests: `MarginCore/Tests/MarginCoreTests/CommandTests.swift`. They check:
 - no two live commands share a shortcut;
 - the design's shortcut table;
 - the title menu's Figma order;
+- the notebook's press-and-hold menu stays short and has every action once;
 - the palette ranking.
 
 ## Adding a command
 
-1. Add a `CommandID` constant and a `CommandSpec` to `CommandCatalog.standard`. Use the frozen V3.5 wording, for example "Move to Recently Deleted", "Add to Favorites" or "Export…".
+1. Add a `CommandID` constant and a `CommandSpec` to `CommandCatalog.standard`. Use the frozen V3.5 wording, for example "Move to Recently Deleted", "Add to Favorites" or "Share or Export…".
    - Give it a `shortTitle` if compact action bars need one.
    - Give it an `activeTitle` if it toggles.
    - Give it `keywords` for ⌘K.
@@ -49,7 +50,7 @@ Commands on the canvas and commands in the library may share a key, because a pa
 | ⌥⌘F | Search | ⌘K | Quick Open (opens search until the palette ships) |
 | ⌘F | Find in Document; Find in the library | ⌃⌘S | Show or Hide Sidebar |
 | ⌘R | Rename | ⌘D | Duplicate |
-| ⇧⌘E | Export… | ⌘⌫ | Move to Recently Deleted |
+| ⇧⌘E | Share or Export… | ⌘⌫ | Move to Recently Deleted |
 | ⌘W | Close Tab | ⌃⇥ / ⌃⇧⇥ | Next / previous tab |
 | ⌘= ⌘- ⌘0 | Zoom in, out, fit width | E H V L P 2 S N T | Tools (canvas focus only) |
 

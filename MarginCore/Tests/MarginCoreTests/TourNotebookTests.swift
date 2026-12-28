@@ -36,6 +36,11 @@ final class TourNotebookTests: XCTestCase {
             }
         }
         XCTAssertFalse(TourNotebook.practice(onPage: 0).isEmpty, "the first page is there to be written on")
+        // Every page but the last says how to get to the next one.
+        for index in TourNotebook.pages.indices {
+            let says = TourNotebook.elements(onPage: index).contains { if case .text(let t) = $0 { t.text.contains("two fingers") } else { false } }
+            XCTAssertEqual(says, index < TourNotebook.pages.count - 1, "page \(index + 1)")
+        }
     }
 
     /// The tour lands in the library like any other notebook: pages exist and the text is on them.
@@ -58,6 +63,14 @@ final class TourNotebookTests: XCTestCase {
         XCTAssertEqual(SettingsSection.restored("appearance"), .appearance)
         XCTAssertEqual(SettingsSection.allCases.first, .general)
         XCTAssertEqual(Set(SettingsSection.allCases.map(\.title)).count, SettingsSection.allCases.count)
+    }
+
+    func testGettingStartedStaysForTheFirstDocuments() {
+        XCTAssertFalse(FirstLaunch.showsGettingStarted(documentCount: 0, closed: false), "the welcome page has it")
+        XCTAssertTrue(FirstLaunch.showsGettingStarted(documentCount: 1, closed: false))
+        XCTAssertTrue(FirstLaunch.showsGettingStarted(documentCount: 5, closed: false))
+        XCTAssertFalse(FirstLaunch.showsGettingStarted(documentCount: 6, closed: false))
+        XCTAssertFalse(FirstLaunch.showsGettingStarted(documentCount: 1, closed: true))
     }
 
     func testWelcomeOnlyForAnEmptyLibrary() {

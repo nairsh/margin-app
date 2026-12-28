@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 @testable import MarginCore
@@ -11,10 +12,38 @@ import Testing
     #expect(options.paperSize == .a4)
     #expect(options.orientation == .portrait)
     #expect(options.title.isEmpty)
-    #expect(options.resolvedTitle == "Untitled Notebook")
+    #expect(options.typedTitle == nil)
     #expect(options.pageSize == .a4)
     #expect(NewDocumentOptions.templatePatterns == [.blank, .dotted, .lined, .grid, .cornell, .music])
     #expect(NewDocumentPaperSize.allCases.map(\.title) == ["A4", "Letter", "A5", "Slide 16:9"])
+}
+
+@Test func paperColourIsChosenKeptAndRemembered() throws {
+    var options = NewDocumentOptions()
+    #expect(options.paper.colour == .white)
+    options.paper.select(.dark)
+    #expect(options.paper.lineColor == PaperColour.dark.line)
+    options.select(.lined)
+    #expect(options.paper.colour == .dark, "another template keeps the colour")
+    let stored = try JSONDecoder().decode(NewDocumentOptions.self, from: JSONEncoder().encode(options))
+    #expect(stored.paper.colour == .dark)
+    options.paper.backgroundColor = ColorRGBA(r: 1, g: 2, b: 3)
+    #expect(options.paper.colour == nil)
+}
+
+@Test func blackInkShowsLightOnDarkPaperOnly() {
+    var dark = PaperStyle(pattern: .lined)
+    dark.select(.dark)
+    let page = PageInfo(size: .a4, paper: dark), here = CGPoint(x: 50, y: 50)
+    #expect(page.hasDarkPaper)
+    #expect(!page.shownInk(.black, at: here, over: []).vanishes(onDark: true))
+    #expect(page.shownInk(ColorRGBA(r: 0, g: 0, b: 0, a: 90), at: here, over: []).a == 90)
+    let red = ColorRGBA(r: 200, g: 30, b: 30)
+    #expect(page.shownInk(red, at: here, over: []) == red)
+    let note = CanvasElement.text(TextElement(frame: CGRect(x: 40, y: 40, width: 60, height: 60), text: "", fillColor: .highlighterYellow))
+    #expect(page.shownInk(.black, at: here, over: [note]) == .black, "a sticky note is a paper of its own")
+    #expect(page.shownInk(.black, at: CGPoint(x: 10, y: 10), over: [note]) != .black)
+    #expect(PageInfo(size: .a4, paper: PaperStyle(pattern: .lined)).shownInk(.black, at: here, over: []) == .black)
 }
 
 @Test func sizeAndOrientationDecideThePage() {
@@ -41,17 +70,17 @@ import Testing
 @Test func titleIsTrimmedCappedAndValidated() {
     var options = NewDocumentOptions()
     options.title = "  Analysis — Übung 3  "
-    #expect(options.resolvedTitle == "Analysis — Übung 3")
+    #expect(options.typedTitle == "Analysis — Übung 3")
     #expect(options.titleProblem == nil)
     options.title = "   \n "
-    #expect(options.resolvedTitle == "Untitled Notebook")
+    #expect(options.typedTitle == nil)
     #expect(options.titleProblem == nil)
     options.title = String(repeating: "a", count: NewDocumentOptions.titleLimit)
     #expect(options.titleProblem == nil)
     options.title += "b"
     #expect(options.titleProblem == "Use 120 characters or fewer.")
     #expect(!options.canCreate)
-    #expect(options.resolvedTitle.count == NewDocumentOptions.titleLimit)
+    #expect(options.typedTitle?.count == NewDocumentOptions.titleLimit)
 }
 
 @Test func optionsRoundTripWithoutTheTitle() {
@@ -134,9 +163,9 @@ private func emptyMemory() -> (memory: NewDocumentMemory, defaults: UserDefaults
     #expect(doc.notebook.pages[0].paper.pattern == .grid)
     #expect(memory.load().paperSize == .letter && memory.load().orientation == .landscape)
     #expect(memory.load().title.isEmpty)
-    // Blank title → "Untitled Notebook"; a folder that has gone falls back to the top level.
+    // Blank title → the dated name; a folder that has gone falls back to the top level.
     let untitled = try NewDocumentCreator.create(NewDocumentOptions(), folderID: UUID(), in: library)
-    #expect(untitled.title == "Untitled Notebook")
+    #expect(untitled.title.hasPrefix("Notebook · "))
     #expect(untitled.folderIDs.isEmpty)
     #expect(library.notebooks.count == 2)
 }
@@ -147,7 +176,7 @@ private func emptyMemory() -> (memory: NewDocumentMemory, defaults: UserDefaults
     defer { forget() }
     let first = try NewDocumentCreator.quickCreate(folderID: nil, in: library, memory: memory)
     let firstDoc = try library.openNotebook(first.id)
-    #expect(first.title == "Untitled Notebook")
+    #expect(first.title.hasPrefix("Notebook · "))
     #expect(firstDoc.notebook.pages[0].paper.pattern == .dotted)
     #expect(firstDoc.notebook.pages[0].size == .a4)
     // After a full-path creation in a folder, the next quick create uses those settings and that folder.
@@ -165,7 +194,25 @@ private func emptyMemory() -> (memory: NewDocumentMemory, defaults: UserDefaults
     let note = try NewDocumentCreator.quickCreate(title: "Quick Note", folderID: nil, in: library, memory: memory)
     #expect(note.title == "Quick Note")
     #expect(try library.openNotebook(note.id).notebook.pages[0].paper.pattern == .music)
-    #expect(try NewDocumentCreator.quickCreate(folderID: nil, in: library, memory: memory).title == "Untitled Notebook")
+    #expect(try NewDocumentCreator.quickCreate(folderID: nil, in: library, memory: memory).title == first.title + " (2)")
+}
+
+@MainActor @Test func aNotebookWithoutANameIsCalledAfterItsFolderAndTheDay() throws {
+    let library = try freshStore()
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = .gmt
+    let day = Date(timeIntervalSince1970: 1_798_416_000)   // 28 December 2026
+    func title(_ folder: UUID?) -> String {
+        NewDocumentCreator.defaultTitle(folderID: folder, in: library, now: day, calendar: calendar, locale: Locale(identifier: "en_US"))
+    }
+    let biology = try library.createFolder(name: "Biology")
+    #expect(title(nil) == "Notebook · Dec 28")
+    #expect(title(biology.id) == "Biology · Dec 28")
+    #expect(title(UUID()) == "Notebook · Dec 28")   // a folder that has gone
+    for next in ["Biology · Dec 28 (2)", "Biology · Dec 28 (3)"] {
+        try library.createNotebook(title: title(biology.id), coverColor: .black)
+        #expect(title(biology.id) == next)
+    }
 }
 
 @MainActor @Test func locationRowsListHomeThenTheFolderTree() throws {
@@ -197,6 +244,7 @@ private func emptyMemory() -> (memory: NewDocumentMemory, defaults: UserDefaults
 @Test func newDocumentCommandsAreInTheNewMenu() {
     #expect(CommandMenus.new.flatMap { $0 }.contains(.newDocument))
     #expect(CommandMenus.new.flatMap { $0 }.contains(.newNotebook))
-    #expect(CommandMenus.new.flatMap { $0 }.contains(.quickNote), "for people who can't double-click +")
+    #expect(!CommandMenus.new.flatMap { $0 }.contains(.quickNote), "two choices: at once, or with options")
+    #expect(CommandCatalog.standard[.quickNote] != nil, "it stays in the menu bar")
     #expect(CommandMenus.new.first?.first == .newNotebook, "the one-tap Notebook stays the first item")
 }

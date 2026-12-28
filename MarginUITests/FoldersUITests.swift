@@ -8,7 +8,8 @@ final class FoldersUITests: XCTestCase {
     func testFoldersLight() { folders(dark: false) }
     func testFoldersDark() { folders(dark: true) }
 
-    func testDragAddsFolderAndCancelPreservesMembership() {
+    /// Dragging onto a folder moves out of the folder on screen, says so, and can be undone. Cancel in "Also Show In…" changes nothing.
+    func testDragMovesToTheFolderWithUndo() {
         let app = launchApp(Seed.folders)
         tapHome(app)
         let tile = app.buttons["notebookTile_Welcome to Margin"]
@@ -21,16 +22,21 @@ final class FoldersUITests: XCTestCase {
         XCTAssertTrue(tile.appears(timeout: 5))
         // Slow, with a hold on the target, so the drop lands every run (a fast release sometimes missed it).
         tile.press(forDuration: 0.5, thenDragTo: app.buttons["folderTile_Archive"], withVelocity: .slow, thenHoldForDuration: 0.5)
+        XCTAssertTrue(tile.waitForNonExistence(timeout: 5), "it left School")
+        shot("Dragged onto a folder", app)
+        app.buttons["undoMoveButton"].waitAndTap()
+        XCTAssertTrue(tile.appears(timeout: 5), "Undo brings it back")
         openFolders(app, tile)
         XCTAssertTrue(app.buttons["moveFolder_School"].isSelected)
-        XCTAssertTrue(app.buttons["moveFolder_Archive"].isSelected)
+        // The list opens School only when something inside it is ticked.
+        let archive = app.buttons["moveFolder_Archive"]
+        XCTAssertFalse(archive.exists && archive.isSelected, "Undo took it out of Archive")
         app.buttons["moveFolder_School"].tap()
         XCTAssertFalse(app.buttons["moveFolder_School"].isSelected)
         app.buttons["Cancel"].tap()
         XCTAssertTrue(waitFor { !app.buttons["foldersDoneButton"].exists })
         openFolders(app, tile)
         XCTAssertTrue(app.buttons["moveFolder_School"].isSelected)
-        XCTAssertTrue(app.buttons["moveFolder_Archive"].isSelected)
     }
 
     /// "Move…" takes a document out of the folder the window shows and leaves it in the others.
@@ -227,7 +233,7 @@ final class FoldersUITests: XCTestCase {
         app.buttons["Delete Smart Folder…"].tap()
         XCTAssertTrue(app.buttons["confirmDeleteSmartFolder"].firstMatch.appears(timeout: 5))
         shot("Smart folder delete asks", app)
-        app.buttons["confirmDeleteSmartFolder"].firstMatch.tap()
+        tapAlertButton("confirmDeleteSmartFolder", app)
         XCTAssertTrue(waitFor { !app.buttons["sidebarSmart_Study favourites"].exists })
         XCTAssertTrue(tile.appears(timeout: 5))
         shot("Smart folder matching notebooks", app)
@@ -274,8 +280,8 @@ final class FoldersUITests: XCTestCase {
 
     private func openFolders(_ app: XCUIApplication, _ tile: XCUIElement) {
         tile.press(forDuration: 1)
-        XCTAssertTrue(app.buttons["notebookAlsoShowButton"].appears(timeout: 5))
-        app.buttons["notebookAlsoShowButton"].tap()
+        tapMenuItem("More Actions", app)
+        tapMenuItem("Also Show In…", app)   // by its title: a system submenu's rows have no identifiers of their own
         XCTAssertTrue(app.buttons["moveFolder_School"].appears(timeout: 5))
     }
 }

@@ -30,6 +30,7 @@ struct PageNavigator: View {
     @State private var selecting = false
     @State private var selected: Set<UUID> = []
     @State private var outline: [PageOutlineEntry] = []
+    @State private var pictures = PagePreviews()
     /// Mac: the thumbnail a single click selected. Cleared when scrolling moves to another page.
     @State private var highlighted: UUID?
     /// The page whose bookmark is being renamed, and the title being typed.
@@ -93,7 +94,7 @@ struct PageNavigator: View {
         Button(selecting ? "Done Selecting" : "Select Pages", systemImage: "checkmark.circle") { toggleSelecting() }
         Button("Add Page", systemImage: "plus") { appendPage() }
         Divider()
-        Button("Deleted Pages", systemImage: "trash") { openPanel(.deleted) }
+        Button("Deleted Pages", systemImage: "trash.slash") { openPanel(.deleted) }
     }
 
     // MARK: Pages
@@ -150,9 +151,9 @@ struct PageNavigator: View {
                 Spacer()
                 if selecting {
                     MMenu {
-                        Button("Rotate Clockwise", systemImage: "rotate.right") { rotateSelected(clockwise: true) }
+                        Button("Rotate Right", systemImage: "rotate.right") { rotateSelected(clockwise: true) }
                             .accessibilityIdentifier("selectedPagesRotateClockwise")
-                        Button("Rotate Counterclockwise", systemImage: "rotate.left") { rotateSelected(clockwise: false) }
+                        Button("Rotate Left", systemImage: "rotate.left") { rotateSelected(clockwise: false) }
                             .accessibilityIdentifier("selectedPagesRotateCounterclockwise")
                     } label: { Text("Rotate").tapTarget() }
                         .disabled(selected.isEmpty).accessibilityIdentifier("selectedPagesRotateMenu")
@@ -171,7 +172,7 @@ struct PageNavigator: View {
 
     @ViewBuilder private func cell(page: PageInfo, index: Int) -> some View {
         let content = VStack(alignment: .leading, spacing: DS.space.xs) {
-            PageThumbnail(page: page, editor: editor)
+            PageThumbnail(page: page, editor: editor) { pictures.shown[page.id] = $0 }
                 .frame(width: fitted(page).width, height: fitted(page).height)   // exact page box, so the ring hugs the page
                 .overlay { if !isHighlighted(page) { Rectangle().strokeBorder(DS.token.borderSeparator, lineWidth: stroke.hairlineWidth) } }   // page edge; the selection ring replaces it
                 .overlay { if isHighlighted(page) { Rectangle().strokeBorder(DS.token.accentFill, lineWidth: stroke.selectionRingWidth) } }
@@ -208,8 +209,14 @@ struct PageNavigator: View {
         .accessibilityAddTraits(selected.contains(page.id) ? .isSelected : [])
         // B11: every drag has a non-drag path (VoiceOver actions here, the same items in the page menu).
         .pageMoveAccessibilityActions(editor: editor, pageID: page.id) { moveTarget = $0 }
-        .draggable(page.id.uuidString) { MDragLabel(title: "Page \(index + 1)") }
+        // Under the finger: the page itself, a little smaller, so it can be told by what is on it.
+        .draggable(page.id.uuidString) { PageDragPreview(page: page, pictures: pictures, size: fitted(page)) }
         .contextMenu { pageMenu(page) }
+        .background(alignment: .topLeading) {
+            PageGhost(page: page).frame(width: fitted(page).width, height: fitted(page).height)
+                .frame(width: DS.metric.thumbnailPage.width)
+                .padding(.leading, DS.metric.thumbnailInset.width).padding(.top, DS.metric.thumbnailInset.height)
+        }
     }
 
     private func pageMenu(_ page: PageInfo) -> some View {
@@ -276,10 +283,10 @@ struct PageNavigator: View {
         Button("Rename Bookmark…", systemImage: "pencil") {
             bookmarkTitle = page.bookmark ?? ""
             bookmarkPage = page.id
-        }
+        }.contextMenuIcon()
         Button("Remove Bookmark", systemImage: "bookmark.slash", role: .destructive) {
             editor.change { try editor.document.setBookmark(nil, forPage: page.id) }
-        }
+        }.contextMenuIcon(destructive: true)
     }
     private var renamingBookmark: Binding<Bool> {
         Binding(get: { bookmarkPage != nil }, set: { (shown: Bool) in if !shown { bookmarkPage = nil } })

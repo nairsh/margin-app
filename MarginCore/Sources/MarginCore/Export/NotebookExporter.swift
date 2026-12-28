@@ -202,7 +202,7 @@ public enum NotebookExporter {
             try ExportFormat.encoder(pretty: true).encode(manifest).write(to: tmp.appending(path: "manifest.json"))
             if !recordings.isEmpty {
                 let dto = ExportFormat.TimelineDTO(formatVersion: ExportFormat.formatVersion, recordings: recordings.map { r in
-                    ExportFormat.RecordingDTO(id: r.id, asset: r.assetID, startedAt: ExportFormat.date(r.startedAt), duration: r.duration,
+                    ExportFormat.RecordingDTO(id: r.id, asset: r.assetID, startedAt: ExportFormat.date(r.startedAt), duration: r.duration, title: r.title, pauses: r.pauses,
                           strokes: (timeline[r.id] ?? []).sorted { ($0.at, $0.page, $0.id.uuidString) < ($1.at, $1.page, $1.id.uuidString) })
                 })
                 try enc.encode(dto).write(to: tmp.appending(path: "audio.json"))

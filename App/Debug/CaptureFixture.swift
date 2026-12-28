@@ -126,7 +126,8 @@ import UniformTypeIdentifiers
         let topics = ["Lecture", "Homework", "Summary of the reading for the seminar on Thursday", "Lab report", "Meeting notes", "Ideas"]
         for i in 0..<count {
             let summary = try library.createNotebook(title: "\(topics[i % topics.count]) \(i + 1)", paper: .lined,
-                                                     coverColor: ColorRGBA.penPalette[i % ColorRGBA.penPalette.count], folderID: i % 3 == 0 ? nil : folders[i % folders.count])
+                                                     coverColor: ColorRGBA.penPalette[i % ColorRGBA.penPalette.count], folderID: i % 3 == 0 ? nil : folders[i % folders.count],
+                                                     createdAt: .now.addingTimeInterval(-86_400 * Double((count - 1 - i) / 10)))   // ten a day, for Home's dates
             if i % 4 == 0 { try library.setTags(summary.id, [tags[i % tags.count]]) }
         }
     }

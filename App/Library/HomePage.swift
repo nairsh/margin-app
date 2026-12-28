@@ -11,7 +11,7 @@ enum HomeSection: String, CaseIterable, Identifiable {
         switch self {
         case .favorites: "Favorites"
         case .recent: "Recent"
-        case .openTabs: "Open tabs"
+        case .openTabs: "Open Tabs"
         case .folders: "Folders"
         }
     }
@@ -64,7 +64,7 @@ extension LibraryView {
     var showsWelcome: Bool {
         let library = session.library
         return FirstLaunch.showsWelcome(documentCount: library.notebooks.count, folderCount: library.folders.count,
-                                        damaged: library.libraryProblem != nil || library.unreadableNotice != nil)
+                                        damaged: library.isPartlyUnreadable)
     }
 
     /// Figma R2 `136:19572`: "Home" with the type filter and Customize, then the sections the person chose. A section
@@ -83,7 +83,7 @@ extension LibraryView {
 
     // MARK: First launch (N15b)
 
-    /// Figma N15b `136:44826`: "Welcome to Margin", New Notebook, three ways to bring notes in, and the "Tour of
+    /// Figma N15b `136:44826`: "Welcome to Margin", New Notebook, two ways to bring notes in, and the "Tour of
     /// Margin" notebook. The frame's quick-create cards are one button now (THE-152). Shown while the library is empty;
     /// the first document or folder ends it.
     private var welcomePage: some View {
@@ -98,21 +98,18 @@ extension LibraryView {
             Button("New Notebook", systemImage: "plus") { newNotebookAction() }
                 .buttonStyle(.mPrimary).accessibilityIdentifier("quickCreateNotebook").padding(.top, 20)
             MSectionTitle(title: "Bring your notes with you").padding(.top, 32)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: homeWidth < 820 ? 1 : 3),
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: homeWidth < 560 ? 1 : 2),
                       alignment: .leading, spacing: 12) {
-                MImportSourceCard(symbol: "square.and.arrow.down", title: "From Goodnotes",
-                                  message: "Export your notebooks as PDFs, then import them here. You can write on every page.") { importPDF = true }
+                MImportSourceCard(symbol: "square.and.arrow.down", title: "From Goodnotes or Notability",
+                                  message: "Export your notebooks there as PDFs, then choose them here. You can write on every page.") { importPDF = true }
                     .accessibilityIdentifier("importFromGoodNotes")
-                MImportSourceCard(symbol: "square.and.arrow.down", title: "From Notability",
-                                  message: "Export your notes as PDFs, then import them here. You can write on every page.") { importPDF = true }
-                    .accessibilityIdentifier("importFromNotability")
                 MImportSourceCard(symbol: "doc.richtext", title: "PDFs",
                                   message: "Lecture slides, scripts, worksheets. Choose several at once: each becomes a document.") { importPDF = true }
                     .accessibilityIdentifier("importPDFs")
             }
             .padding(.top, 12)
             MSectionTitle(title: "Start here").padding(.top, 30)
-            Button { openTour() } label: { MTourCard() }
+            Button { session.openTour() } label: { MTourCard() }
                 .buttonStyle(MPressStyle()).frame(width: 205).frame(minHeight: 206, alignment: .top).padding(.top, 12)
                 .accessibilityIdentifier("tourCard")
         }
@@ -120,13 +117,99 @@ extension LibraryView {
         .accessibilityElement(children: .contain).accessibilityIdentifier("firstLaunchWelcome")
     }
 
-    /// Writes the tour as a normal notebook and opens it.
-    private func openTour() {
-        session.perform {
-            let summary = try TourNotebook.write(to: session.library)
-            session.openFromLibrary(summary.id)
-        }
+    private var showsGettingStarted: Bool {
+        FirstLaunch.showsGettingStarted(documentCount: session.library.notebooks.count, closed: gettingStartedClosed)
     }
+
+    /// The two things the welcome page offered, for as long as the library is new (UX-025).
+    private var gettingStarted: some View {
+        HStack(spacing: 4) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 4) { Text("Get started").mText(.calloutMedium).fixedSize(); Spacer(minLength: 8); gettingStartedButtons }
+                VStack(alignment: .leading, spacing: 0) { Text("Get started").mText(.calloutMedium); gettingStartedButtons }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            MToolButton(symbol: "xmark", label: "Close Get Started") {
+                Prefs.gettingStartedClosed.save(true)
+                gettingStartedClosed = true
+            }
+            .accessibilityIdentifier("gettingStartedClose")
+        }
+        .foregroundStyle(DS.token.textPrimary)
+        .padding(.leading, 16).padding(.trailing, 6).padding(.vertical, 6)
+        .wsCard(fill: DS.token.surfaceRaised)
+        .accessibilityElement(children: .contain).accessibilityIdentifier("gettingStarted")
+    }
+
+    private var gettingStartedButtons: some View {
+        let buttons = Group {
+            Button(TourNotebook.title) { session.openTour() }.accessibilityIdentifier("gettingStartedTour")
+            Button("Import from Goodnotes or Notability") { importPDF = true }.accessibilityIdentifier("gettingStartedImport")
+        }
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) { buttons }
+            VStack(alignment: .leading, spacing: 0) { buttons }   // large text
+        }
+        .buttonStyle(.mPlain)
+    }
+
+    #if os(iOS)
+    // MARK: Pinned header (UX-106)
+
+    /// Home and a folder keep their title and controls in reach however far down the page is. The Mac has its title bar.
+    var headerPinned: Bool {
+        pageScrolled && !usesAccessibleHome && !search.active && (shownFolder != nil || showsHome && !showsWelcome)
+    }
+
+    var pinnedHeader: some View {
+        HStack(spacing: 6) {
+            Text(title).mText(.headline).foregroundStyle(DS.token.textPrimary).lineLimit(1)
+                .accessibilityAddTraits(.isHeader).accessibilityIdentifier("pinnedTitle")
+            Spacer(minLength: 8)
+            if selecting {
+                selectionControls()
+            } else {
+                typeFilter
+                // Only where the page has them. On a narrow page grid and list go into the Sort menu: nothing is left out.
+                if shownFolder != nil || homeLayout.shown.last == .recent {
+                    if pageWidth < 700 { pinnedSort(withViews: true) } else { pinnedSort(withViews: false); viewSwitch }
+                }
+                pinnedActions
+            }
+        }
+        .padding(.horizontal, homePageInsets?.leading ?? 32).padding(.vertical, 6)
+        .frame(minHeight: 52)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { pageWidth = $0 }
+        .background(DS.token.surfaceWindow)
+        .overlay(alignment: .bottom) { DS.token.borderSeparator.frame(height: 1) }
+        .accessibilityElement(children: .contain).accessibilityIdentifier("pinnedHeader")
+    }
+
+    private func pinnedSort(withViews: Bool) -> some View {
+        MMenu {
+            librarySortMenuItems(sort: $sort, newestFirst: $newestFirst)
+            if withViews {
+                Divider()
+                MMenuChoice(title: "Grid", symbol: "square.grid.2x2", chosen: !listMode) { listMode = false }.accessibilityIdentifier("gridViewButton")
+                MMenuChoice(title: "List", symbol: "list.bullet", chosen: listMode) { listMode = true }.accessibilityIdentifier("listViewButton")
+            }
+        } label: {
+            Image(systemName: "arrow.up.arrow.down")
+        }
+        .buttonStyle(MToolButtonStyle())
+        .accessibilityLabel("Sort").accessibilityIdentifier("sortButton").accessibilityValue(LibrarySort(stored: sort).menuOrderItem.title)
+    }
+
+    @ViewBuilder private var pinnedActions: some View {
+        if sidebarCollapsed(workspaceSize) {
+            MToolButton(symbol: "magnifyingglass", label: "Search") { startSearch() }.accessibilityIdentifier("pinnedSearchButton")
+        }
+        if !selectableDocs.isEmpty { selectToolButton() }
+        NewButton(iconOnly: true, filled: true, press: pressNew).accessibilityIdentifier(shownFolder == nil ? "homeNewButton" : "folderNewButton")
+    }
+    #else
+    var headerPinned: Bool { false }
+    #endif
 
     private var sectionsPage: some View {
         let shown = homeLayout.shown
@@ -136,9 +219,10 @@ extension LibraryView {
             if !MPlatformMetrics.current.isMac {
                 homeHeader.padding(.bottom, -8)   // 20 pt to the first section
             }
+            if showsGettingStarted { gettingStarted }
             ForEach(shown) { section in homeSection(section, fills: shown.count == 1) }
             if session.library.notebooks.isEmpty {
-                WSEmpty(symbol: "book.closed", title: "Room for your next idea", message: "Create a notebook with + New, or drop a PDF here.")
+                LibraryEmpty(library: session.library, title: "Room for your next idea", message: "Create a notebook with + New, or drop a PDF here.")
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { homeWidth = $0 }
@@ -149,7 +233,8 @@ extension LibraryView {
             Text("Customize").mText(.calloutMedium).foregroundStyle(DS.token.textSecondary)
                 .padding(.leading, 10).padding(.trailing, 12).frame(height: 36)
                 .background(DS.token.controlActive, in: RoundedRectangle(cornerRadius: 9))
-                .contentShape(RoundedRectangle(cornerRadius: 9))
+                .mContrastEdge(RoundedRectangle(cornerRadius: 9))
+                .mHitOutset()
         }
         .buttonStyle(MPressStyle())
         .accessibilityIdentifier("customizeHomeButton")
@@ -190,6 +275,7 @@ extension LibraryView {
                 NewButton(press: pressNew).accessibilityIdentifier("homeNewButton").padding(.leading, 4)
             }
         }
+        .accessibilityHidden(headerPinned)
     }
 
     /// B4b order: with the default layout, Recent (the document list) comes first, as in the frame; only the folders are
@@ -201,33 +287,35 @@ extension LibraryView {
         return [.folders, .recent] + shown.filter { $0 != .folders && $0 != .recent }
     }
 
-    /// B4/B4b. Keep the primary list first and put actions that don't fit beside the title in its menu.
+    /// B4/B4b. Keep the primary list first. The actions keep buttons of their own: in the type filter's menu nobody found them.
     private var accessibleHomePage: some View {
         let docs = homeNotebooks.filter(filteredByKind)
         let largest = typeMetrics.category >= .accessibility4
         return VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 8) {
-                Text("Home")
-                    .font(.custom(MTextStyle.family, fixedSize: largest ? 60 : 52).bold())
-                    .tracking(-0.5).foregroundStyle(DS.token.textPrimary)
-                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                    .accessibilityAddTraits(.isHeader).accessibilityIdentifier("homeTitle")
-                Spacer(minLength: 0)
-                MPopUpButton(title: filter == "all" ? "All" : MTypeFilterPopUp.title(for: filter), isFiltered: filter != "all") {
-                    MTypeFilterPopUp.choices($filter)
-                    Divider()
-                    librarySortMenuItems(sort: $sort, newestFirst: $newestFirst)
-                    Divider()
-                    Button("Customize Home") { customizingHome = true }
-                    if !session.library.notebooks.isEmpty { Button("Select") { selecting = true } }
+            // Beside the sidebar an upright iPad has no room for the title and every control in one row.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    accessibleHomeTitle(largest: largest)
+                    Spacer(minLength: 0)
+                    accessibleHomeFilter
+                    if !selecting { accessibleHomeActions; accessibleHomeNew }
                 }
-                .accessibilityLabel("Type filter").accessibilityValue(MTypeFilterPopUp.title(for: filter))
-                .accessibilityIdentifier("libraryFilterButton")
-                .popover(isPresented: $customizingHome, arrowEdge: .top) { customizeHome }
-                if !selecting { NewButton(iconOnly: true, press: pressNew).accessibilityIdentifier("homeNewButton") }
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        accessibleHomeTitle(largest: largest)
+                        Spacer(minLength: 0)
+                        if !selecting { accessibleHomeNew }
+                    }
+                    HStack(spacing: 8) {
+                        accessibleHomeFilter
+                        Spacer(minLength: 0)
+                        if !selecting { accessibleHomeActions }
+                    }
+                }
             }
             .frame(minHeight: largest ? 71 : 61)
             if selecting { selectionControls() }
+            if showsGettingStarted { gettingStarted }
             ForEach(accessibleSections) { section in
                 if section == .recent {
                     Text("Recent")
@@ -245,6 +333,42 @@ extension LibraryView {
             }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { homeWidth = $0 }
+    }
+
+    private func accessibleHomeTitle(largest: Bool) -> some View {
+        Text("Home")
+            .font(.custom(MTextStyle.family, fixedSize: largest ? 60 : 52).bold())
+            .tracking(-0.5).foregroundStyle(DS.token.textPrimary)
+            .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+            .accessibilityAddTraits(.isHeader).accessibilityIdentifier("homeTitle")
+    }
+
+    private var accessibleHomeFilter: some View {
+        MPopUpButton(title: filter == "all" ? "All" : MTypeFilterPopUp.title(for: filter), isFiltered: filter != "all") {
+            MTypeFilterPopUp.choices($filter)
+        }
+        .accessibilityLabel("Type filter").accessibilityValue(MTypeFilterPopUp.title(for: filter))
+        .accessibilityIdentifier("libraryFilterButton")
+    }
+
+    /// Select, Sort and Customize. Like a bar's buttons they keep their size; a long press shows each with its name large.
+    @ViewBuilder private var accessibleHomeActions: some View {
+        if !session.library.notebooks.isEmpty { selectToolButton() }
+        MMenu {
+            librarySortMenuItems(sort: $sort, newestFirst: $newestFirst)
+        } label: {
+            Image(systemName: "arrow.up.arrow.down")
+        }
+        .buttonStyle(MToolButtonStyle())
+        .accessibilityShowsLargeContentViewer { Label("Sort", systemImage: "arrow.up.arrow.down") }
+        .accessibilityLabel("Sort").accessibilityIdentifier("sortButton")
+        MToolButton(symbol: "slider.horizontal.3", label: "Customize Home") { customizingHome = true }
+            .accessibilityIdentifier("customizeHomeButton")
+            .popover(isPresented: $customizingHome, arrowEdge: .top) { customizeHome }
+    }
+
+    private var accessibleHomeNew: some View {
+        NewButton(iconOnly: true, filled: true, press: pressNew).accessibilityIdentifier("homeNewButton")
     }
 
     private func accessibleHomeDocuments(_ docs: [NotebookSummary]) -> some View {
@@ -292,7 +416,9 @@ extension LibraryView {
     private var customizeHome: some View {
         ToggleListPopover(title: "Customize Home", message: "Show, hide and reorder sections. If only one section is shown, it fills the screen.",
                           order: homeLayout.order, enabled: homeLayout.enabled, name: \.title,
-                          identifier: "customizeHomePopover", itemIdentifier: "homeSection") { homeSections = ToggleList.encode($0, enabled: $1) }
+                          note: { $0 == .favorites || $0 == .openTabs ? "Hidden while empty" : nil },
+                          identifier: "customizeHomePopover", itemIdentifier: "homeSection",
+                          reset: homeSections == HomeLayout.defaultValue ? nil : { homeSections = HomeLayout.defaultValue }) { homeSections = ToggleList.encode($0, enabled: $1) }
     }
 
     @ViewBuilder private func homeSection(_ section: HomeSection, fills: Bool) -> some View {
@@ -301,7 +427,11 @@ extension LibraryView {
         case .favorites:
             let favorites = all.filter(\.isFavorite)
             if !favorites.isEmpty {
-                homeCards("Favorites", favorites, fills: fills, seeAll: favorites.count > homeColumns ? { select(.favorites) } : nil)
+                if fills || usesAccessibleHome {
+                    homeCards("Favorites", favorites, fills: fills, seeAll: favorites.count > homeColumns ? { select(.favorites) } : nil)
+                } else {
+                    favoritesShelf(favorites)
+                }
             }
         case .recent:
             // The last section is every document (in the sort order, as grid or list), so nothing is out of reach;
@@ -309,10 +439,22 @@ extension LibraryView {
             let last = homeLayout.shown.last == .recent
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 12) {
-                    homeSectionHeader("Recent", seeAll: !last && all.count > homeColumns ? { select(.recents) } : nil)
+                    homeSectionHeader("Recent", count: last ? all.count : nil, seeAll: !last && all.count > homeColumns ? { select(.recents) } : nil)
                     if last { viewOptions }
                 }
-                if last && showsList {
+                if last, let sections = dateSections(all) {
+                    VStack(alignment: .leading, spacing: 20) {
+                        ForEach(sections) { section in
+                            VStack(alignment: .leading, spacing: 10) {
+                                MSectionTitle(title: section.group.title, style: .headlineSmall)
+                                    .accessibilityIdentifier("dateGroup_\(section.group.rawValue)")
+                                if showsList { documentList(section.items) } else { documentGrid(section.items, columns: homeColumns) }
+                            }
+                        }
+                    }
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("homeRecentGrid")
+                } else if last && showsList {
                     documentList(all)
                 } else {
                     documentGrid(last ? all : Array(all.prefix(homeColumns)), columns: homeColumns)
@@ -325,7 +467,7 @@ extension LibraryView {
             }
         case .openTabs:
             let open = session.openTabs.compactMap { id in all.first { $0.id == id } }
-            if !open.isEmpty { homeCards("Open tabs", open, fills: fills, seeAll: nil) }
+            if !open.isEmpty { homeCards("Open Tabs", open, fills: fills, seeAll: nil) }
         case .folders:
             let folders = session.library.childFoldersByName(of: nil)
             if !folders.isEmpty {
@@ -337,9 +479,55 @@ extension LibraryView {
         }
     }
 
-    private func homeSectionHeader(_ title: String, seeAll: (() -> Void)?) -> some View {
+    /// Sorted by a date, the documents come in groups: today, yesterday, …
+    private func dateSections(_ docs: [NotebookSummary]) -> [DateSection<NotebookSummary>]? {
+        switch LibrarySort(stored: sort) {
+        case .modified: DateGroup.sections(docs, date: \.modifiedAt)
+        case .created: DateGroup.sections(docs, date: \.createdAt)
+        default: nil
+        }
+    }
+
+    /// Favorites in one low row, so a single star doesn't push the folders half a page down (UX-106).
+    private func favoritesShelf(_ docs: [NotebookSummary]) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            homeSectionHeader("Favorites", seeAll: docs.count > homeColumns ? { select(.favorites) } : nil)
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: 12) {
+                    ForEach(docs) { notebook in
+                        documentItem(notebook) {
+                            HStack(spacing: 12) {
+                                if selecting { MSelectBadge(selected: selectedDocs.contains(notebook.id)) }
+                                MPageSheet(summary: notebook, session: session).frame(width: 36, height: 48)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(notebook.title).mText(.calloutMedium).foregroundStyle(DS.token.textPrimary).lineLimit(1)
+                                    Text("\(notebook.pagesText) · \(RecencyLabel.timeOrDay(notebook.modifiedAt))")
+                                        .mText(.caption).foregroundStyle(DS.token.textSecondary).lineLimit(1)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 12).padding(.vertical, 8)
+                            .frame(width: 220).frame(minHeight: 64)
+                            .wsCard(fill: DS.token.surfaceRaised)
+                            .contentShape(RoundedRectangle(cornerRadius: 12))
+                        }
+                        .buttonStyle(MPressStyle())
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .scrollIndicators(.hidden).scrollClipDisabled()
+            .accessibilityElement(children: .contain).accessibilityIdentifier("homeDocumentGrid")
+        }
+    }
+
+    private func homeSectionHeader(_ title: String, count: Int? = nil, seeAll: (() -> Void)?) -> some View {
         HStack {
             MSectionTitle(title: title)
+            if let count, count > 0 {
+                Text(Self.countText(folders: 0, documents: count)).mText(.caption).foregroundStyle(DS.token.textSecondary)
+                    .accessibilityIdentifier("homeDocumentCount")
+            }
             Spacer()
             if let seeAll {
                 Button("See all", action: seeAll).buttonStyle(MPressStyle())
@@ -380,6 +568,7 @@ struct MImportSourceCard: View {
                 Text(title).mText(.calloutMedium).foregroundStyle(DS.token.textPrimary)
                 Text(message).mText(.caption).foregroundStyle(DS.token.textSecondary)
                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+                Text("Choose Files…").mText(.calloutMedium).foregroundStyle(DS.token.accentBlue).padding(.top, 4)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
@@ -393,23 +582,18 @@ struct MImportSourceCard: View {
     }
 }
 
-/// N15b "Start here": a DocCard-style tile for the tour before it exists (a sketched page, "4 pages · 2 min").
+/// N15b "Start here": a DocCard-style tile for the tour before it exists (its first page, "4 pages · 2 min").
 struct MTourCard: View {
+    @State private var image: CGImage?
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             RoundedRectangle(cornerRadius: 10).fill(DS.token.surfaceCanvas)
                 .overlay {
-                    VStack(alignment: .leading, spacing: 7) {
-                        Capsule().fill(DS.token.accentBlue.opacity(0.7)).frame(width: 46, height: 3)
-                        ForEach([0.8, 0.62, 0.74, 0.5], id: \.self) { width in
-                            Capsule().fill(DS.workspace.thumbLine).frame(height: 2.5).frame(maxWidth: .infinity, alignment: .leading)
-                                .scaleEffect(x: width, anchor: .leading)
-                        }
-                        Spacer(minLength: 0)
+                    ZStack {
+                        DS.token.paperPage
+                        if let image { Image(decorative: image, scale: 1).resizable().scaledToFill() }
                     }
-                    .padding(12)
-                    .frame(width: 110, height: 140)
-                    .background(DS.token.paperPage)
+                    .frame(width: 99, height: 140)
                     .clipShape(RoundedRectangle(cornerRadius: 1))
                     .shadow(color: .black.opacity(0.08), radius: 1.5, y: 1)
                 }
@@ -427,16 +611,23 @@ struct MTourCard: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(TourNotebook.title), \(TourNotebook.pages.count) pages, \(TourNotebook.minutes) minutes")
         .accessibilityHint("Opens a short tour notebook")
+        .task {
+            let page = PageInfo(size: .a4)
+            image = await ThumbnailCache.shared.image(page: page, content: PageContent(pageID: page.id, elements: TourNotebook.elements(onPage: 0)),
+                                                      pdfURL: nil, key: "tour").image
+        }
     }
 }
 
 /// Figma: DocCard `30:3821` (Corner=Tags), changed by the owner (THE-151): the first page is the card, without the well
-/// around it. The tags are in its top-trailing corner; the type icon and title (Callout/Medium) and "3 pages · 14:02"
-/// (Caption) are centered below. The room for the page is A4 upright; a shorter page (a slide) stands at the bottom of
+/// around it. The tags are in its top-trailing corner; the title (Callout/Medium), then the type icon and
+/// "3 pages · 14:02" (Caption) are centered below. The room for the page is A4 upright; a shorter page (a slide) stands at the bottom of
 /// it, so the titles of a row line up.
 struct MDocCard: View {
     let summary: NotebookSummary
     let session: AppSession
+    /// The folder's name, where the page shows documents of every folder.
+    var folder: String? = nil
     /// T3a: nil outside selection mode; otherwise whether this card is picked (check badge and an `accent/blue` ring).
     var selected: Bool? = nil
     @State private var hovered = false
@@ -451,18 +642,17 @@ struct MDocCard: View {
                 .frame(maxWidth: 220)   // the page's `pixels` are sharp up to here at 2x (iPad, Mac)
             VStack(spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    MDocIcon(pdf: summary.hasPDF).foregroundStyle(DS.token.textSecondary)
-                        .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }   // level with the first line
-                    Text(summary.title).mText(.calloutMedium).foregroundStyle(DS.token.textPrimary).lineLimit(2).truncationMode(.tail)
-                    if summary.isFavorite {
-                        Image(systemName: "star.fill").font(.system(size: 10)).foregroundStyle(DS.workspace.star).accessibilityLabel("Favorite")
-                    }
+                    // Always two lines high, so the dates of a row line up (UX-100).
+                    Text(summary.title).mText(.calloutMedium).foregroundStyle(DS.token.textPrimary).lineLimit(2, reservesSpace: true)
+                    if summary.isFavorite { MFavoriteStar() }
                 }
                 HStack(spacing: 6) {
+                    MDocIcon(pdf: summary.hasPDF, size: 14)
                     Text("\(summary.pagesText) · \(RecencyLabel.timeOrDay(summary.modifiedAt))").lineLimit(2)
                     DocumentBadges(summary: summary, session: session)
                 }
                 .mText(.caption).foregroundStyle(DS.token.textSecondary)
+                if let folder { MFolderName(name: folder) }
             }
             .multilineTextAlignment(.center)
         }
@@ -477,16 +667,10 @@ struct MDocCard: View {
         let edge = RoundedRectangle(cornerRadius: DS.radius.row)
         return MPageSheet(summary: summary, session: session, pixels: 640, cornerRadius: DS.radius.row)
             .overlay(alignment: .topTrailing) {
-                HStack(spacing: 4) {
-                    // T1: two badges, then how many more.
-                    ForEach(tags.prefix(2)) { tag in
-                        MTagBadge(color: (tag.color ?? .inkBlue).swiftUIColor, content: .letter(tag.name))
-                    }
-                    if tags.count > 2 {
-                        Text("+\(tags.count - 2)").font(MTextStyle.captionEmphasis.font).foregroundStyle(DS.token.textSecondary)
-                            .padding(.horizontal, 5).frame(minHeight: 22)
-                            .background(DS.token.surfaceRaised, in: RoundedRectangle(cornerRadius: DS.radius.row))
-                    }
+                // Names, not initials: two tags often start with the same letter (UX-100).
+                ViewThatFits(in: .horizontal) {
+                    MTagPills(tags: tags, limit: 2)
+                    MTagPills(tags: tags, limit: 1)
                 }
                 .padding(8).accessibilityHidden(true)
             }
@@ -505,6 +689,7 @@ struct MDocCard: View {
     /// Figma: "<title>, <type>, <pages>, edited <time>, tags <names>", and the cards to review today.
     private func accessibilityText(tags: [Tag]) -> String {
         var parts = [summary.title, summary.hasPDF ? "PDF" : "notebook", summary.pagesText, "edited \(RecencyLabel.timeOrDay(summary.modifiedAt))"]
+        if let folder { parts.append("in \(folder)") }
         if !tags.isEmpty { parts.append("tags \(tags.map(\.name).joined(separator: ", "))") }
         if due > 0 { parts.append(Self.dueText(due)) }
         return parts.joined(separator: ", ")
@@ -536,22 +721,14 @@ struct MPageSheet: View {
     var pixels = ThumbnailCache.smallPixels
     var cornerRadius: CGFloat = 1
     @State private var image: CGImage?
-    @State private var aspect: CGFloat = 0.75
+    @State private var aspect: CGFloat = 0.707   // A4, the usual paper
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.white
             if let image {
                 Image(decorative: image, scale: 1).resizable().scaledToFill()
-            } else {
-                VStack(alignment: .leading, spacing: 6) {
-                    ForEach([0.8, 0.66, 0.75, 0.53, 0.71], id: \.self) { width in
-                        Capsule().fill(DS.workspace.thumbLine).frame(height: 2.5).frame(maxWidth: .infinity, alignment: .leading)
-                            .scaleEffect(x: width, anchor: .leading)
-                    }
-                }
-                .padding(10)
-            }
+            }   // blank paper until then: drawn lines would be seen going away
         }
         .aspectRatio(aspect, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius))

@@ -76,7 +76,7 @@ final class RecordingRecoveryModel {
     /// The user confirmed: the only way a file that isn't in a notebook is ever removed.
     func delete(_ item: RecordingSweep.Kept, report: (String) -> Void) {
         do {
-            try FileManager.default.removeItem(at: item.found.url)
+            try RecordingRecovery.remove(item.found.file, at: item.found.url)
             kept.removeAll { $0.id == item.id }
         } catch { report(error.localizedDescription) }
     }
