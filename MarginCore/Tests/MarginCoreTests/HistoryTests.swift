@@ -97,6 +97,43 @@ private func bytes(under url: URL) -> Int {
     return e.compactMap { ($0 as? URL).flatMap { try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize } }.reduce(0, +)
 }
 
+// MARK: Which version is on the page
+
+@MainActor
+@Test func onlyTheVersionThatIsOnThePageCountsAsCurrent() async throws {
+    let clock = FakeClock(), f = try Fixture(clock: clock)
+    func text(_ s: String) -> CanvasElement { .text(TextElement(frame: CGRect(x: 0, y: 0, width: 50, height: 20), text: s, fontSize: 12)) }
+    try f.save(.add([text("one")]))
+    clock.advance(3600)
+    try f.save(.add([text("two")]))
+    f.doc.checkpoint()
+    func shown() async throws -> [Bool] {
+        var out: [Bool] = []
+        for v in await f.doc.versions(of: f.page) { out.append(await f.doc.shows(try await f.doc.content(of: v), on: f.page)) }
+        return out
+    }
+    let before = try await shown()
+    #expect(before.count > 1 && before[0] && !before.dropFirst().contains(true), "\(before)")
+
+    // An older version that was brought back is on the page, although a newer one is listed above it.
+    let old = try #require(await f.doc.versions(of: f.page).first { $0.elementCount == 1 })
+    clock.advance(60)
+    try await f.doc.restore(old)
+    #expect(await f.doc.shows(try await f.doc.content(of: old), on: f.page))
+    try f.doc.setPaper(PaperStyle(pattern: .music), for: f.page)
+    #expect(!(await f.doc.shows(try await f.doc.content(of: old), on: f.page)), "the paper changed")
+}
+
+@Test func versionsOfTheSameMinuteShowSeconds() throws {
+    let start = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 20, hour: 17, minute: 35, second: 1)))
+    let versions = [0, 20, 120, 86_400].map { PageVersion(id: UUID(), pageID: UUID(), at: start + Double($0), reason: .pause, elementCount: 1) }
+    let times = PageVersion.times(versions)
+    #expect(times.count == 4)
+    #expect(times[versions[0].id] == versions[0].at.formatted(date: .omitted, time: .standard))
+    #expect(times[versions[0].id] != times[versions[1].id])
+    for v in versions[2...] { #expect(times[v.id] == v.at.formatted(date: .omitted, time: .shortened)) }
+}
+
 // MARK: Blobs and packs
 
 @Test func blobRoundTripsAndRefsFollowBytesNotEquality() throws {

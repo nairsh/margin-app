@@ -23,6 +23,18 @@ import Testing
         #expect(grouped.matches.map(\.source) == [.typed, .handwriting, .pdf])
     }
 
+    @Test func matchesByDocumentAreInPageOrderWithSimilarWordsApart() {
+        let a = UUID(), b = UUID(), pages = (0..<4).map { _ in UUID() }
+        func match(_ notebook: UUID, _ page: Int, similar: Bool = false) -> SearchHit {
+            SearchHit(notebookID: notebook, pageID: pages[page], source: .typed, isSimilar: similar)
+        }
+        let hits = [match(b, 2), match(a, 3), match(b, 0), match(a, 1), match(b, 1, similar: true)]
+        let found = SearchGrouping.byDocument(hits) { pages.firstIndex(of: $0).map { $0 + 1 } }
+        #expect(found.exact.map(\.notebookID) == [b, a], "the best match's document first")
+        #expect(found.exact.map { $0.hits.map(\.pageID) } == [[pages[0], pages[2]], [pages[1], pages[3]]])
+        #expect(found.similar.map(\.notebookID) == [b] && found.similar[0].hits.count == 1)
+    }
+
     @Test func folderAndDocumentScopesFilter() {
         let folder = UUID(), a = UUID(), b = UUID()
         let summaries = [summary("A", id: a, folders: [folder]), summary("B", id: b)]
@@ -48,6 +60,7 @@ import Testing
         #expect(SearchGrouping.countText(documents: 2, matches: 4) == "2 documents · 4 matches inside documents")
         #expect(SearchGrouping.countText(documents: 1, matches: 1) == "1 document · 1 match inside documents")
         #expect(SearchGrouping.countText(documents: 0, matches: 1) == "1 match inside documents")
+        #expect(SearchGrouping.countText(documents: 1, matches: 100, more: true) == "1 document · 100+ matches inside documents")
     }
 
     @Test func highlightMatchesWordPrefixes() {

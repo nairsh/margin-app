@@ -54,7 +54,7 @@ final class SyncNoticeUITests: XCTestCase {
         var item = app.buttons["recoveryShow_\(copy)"].firstMatch
         if !item.appears(timeout: 3) {
             // Menu items don't always carry their identifier; match the label, never the library tile.
-            item = app.button(where: "label == %@ AND NOT (identifier BEGINSWITH 'notebookTile_') AND NOT (identifier BEGINSWITH 'documentTab_')", copy)
+            item = app.button(where: "label == %@ AND NOT (identifier BEGINSWITH 'notebookTile_') AND NOT (identifier BEGINSWITH 'documentTab_') AND NOT (identifier BEGINSWITH 'sidebar_')", copy)
         }
         item.waitAndTap()
         XCTAssertTrue(app.buttons["libraryHomeButton"].appears(timeout: 8))
@@ -64,8 +64,8 @@ final class SyncNoticeUITests: XCTestCase {
         XCTAssertTrue(wait("label == %@", message(app), "Your changes to 2 notebooks deleted on other devices were kept in copies."),
                       message(app).label)
         app.buttons["recoveryShowMenu"].tap()
-        XCTAssertTrue(app.button(where: "identifier BEGINSWITH 'recoveryShow_' OR (label ENDSWITH '(Recovered)' AND NOT (identifier BEGINSWITH 'notebookTile_') AND NOT (identifier BEGINSWITH 'documentTab_'))").appears(timeout: 5))
+        XCTAssertTrue(app.button(where: "identifier BEGINSWITH 'recoveryShow_' OR (label ENDSWITH '(Recovered)' AND NOT (identifier BEGINSWITH 'notebookTile_') AND NOT (identifier BEGINSWITH 'documentTab_') AND NOT (identifier BEGINSWITH 'sidebar_'))").appears(timeout: 5))
         XCTAssertFalse(app.buttons["recoveryShow_\(copy)"].exists)
-        XCTAssertFalse(app.button(where: "label == %@ AND NOT (identifier BEGINSWITH 'notebookTile_') AND NOT (identifier BEGINSWITH 'documentTab_')", copy).exists)
+        XCTAssertFalse(app.button(where: "label == %@ AND NOT (identifier BEGINSWITH 'notebookTile_') AND NOT (identifier BEGINSWITH 'documentTab_') AND NOT (identifier BEGINSWITH 'sidebar_')", copy).exists)
     }
 }

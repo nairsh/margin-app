@@ -98,6 +98,9 @@ public enum BackupStore {
         do {
             var bundleNames: [String] = [], problems: [String] = []
             var organisation = Organisation(folders: library.folders, tags: library.tags)
+            if library.libraryProblem != nil {   // `folders` and `tags` are empty then, and no document's tags have names
+                problems.append("Your folders and tags couldn’t be read, so they aren’t in the backup.")
+            }
             if !unopened.isEmpty {
                 problems.append(unopened.count == 1 ? "1 damaged document isn’t in the backup." : "\(unopened.count) damaged documents aren’t in the backup.")
             }
@@ -284,7 +287,7 @@ public enum BackupStore {
         for (i, bundle) in bundles.enumerated() {
             try Task.checkCancellation()
             do {
-                let result = try await library.importBundle(at: bundle, folderID: folder.id)
+                let result = try await library.importBundle(at: bundle, folderID: folder.id, salvage: true)
                 restored += 1
                 let places = (organisation?.places[bundle.lastPathComponent] ?? []).compactMap { folders[$0] }
                 if !places.isEmpty {
@@ -293,6 +296,20 @@ public enum BackupStore {
                 }
                 if result.missingFiles > 0 {
                     warnings.append("\(bundle.lastPathComponent) — \(result.missingFiles == 1 ? "1 file is" : "\(result.missingFiles) files are") missing (a PDF, image or recording).")
+                }
+                for file in result.unreadableFiles {
+                    let what = switch file {
+                    case "cards.json": "its flashcards couldn’t be read and are missing."
+                    case "audio.json": "its recordings couldn’t be read and are missing."
+                    case "cards.json (part)": "some flashcards were damaged. Their words are back, but they may have lost their review date or their place on the page."
+                    case "audio.json (part)": "some recordings were damaged. One may be missing, or not follow the handwriting."
+                    default: "a PDF, image or recording is damaged in the backup."
+                    }
+                    warnings.append("\(bundle.lastPathComponent) — \(what)")
+                }
+                if !result.partialPages.isEmpty {
+                    let pages = result.partialPages.map(String.init).joined(separator: ", ")
+                    warnings.append("\(bundle.lastPathComponent) — damaged pages restored without the damaged parts: \(pages).")
                 }
                 if !result.unreadablePages.isEmpty {
                     let pages = result.unreadablePages.map(String.init).joined(separator: ", ")

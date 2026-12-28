@@ -328,6 +328,9 @@ struct SyncMenuOverlay: View {
                     .onTapGesture(perform: close)
                     .accessibilityLabel("Close menu").accessibilityIdentifier("syncMenuScrim")
                 SyncStatusMenu(session: session, close: close, openRecovered: openRecovered, openBackup: openBackup)
+                    #if os(macOS)
+                    .mMenuKeys(close: close)
+                    #endif
                     .mPanel(cornerRadius: 16, elevation: .popover)
                     .fixedSize()
                     .padding(.leading, x - frame.minX)

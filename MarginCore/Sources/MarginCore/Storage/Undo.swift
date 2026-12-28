@@ -298,6 +298,10 @@ final class UndoStep: @unchecked Sendable {
         json = data
         return data
     }
+    /// It no longer fits in undo.json. Call under the writer's lock.
+    fileprivate func forgetJSON() { json = nil }
+    /// Call when no save runs. For tests.
+    var jsonBytes: Int { json?.count ?? 0 }
 }
 
 /// The stacks at the time of a save, oldest step first.
@@ -316,7 +320,7 @@ struct UndoSnapshot: Sendable {
             var kept: [Data] = []
             for step in steps.reversed() {
                 let size = step.op.estimatedBytes
-                guard size <= budget else { continue }
+                guard size <= budget else { step.forgetJSON(); continue }
                 budget -= size
                 kept.append(try step.encoded())
             }

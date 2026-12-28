@@ -33,6 +33,10 @@ final class PinchZoom {
     @ObservationIgnored var scrolled = CGPoint.zero
     /// Where the scroll view was told to go and hasn't reported to be yet.
     @ObservationIgnored var landing: CGPoint?
+    /// The last page jumped to, and the offset that shows it: it counts as current until the view leaves that place.
+    @ObservationIgnored var arrival: (pageID: UUID, offset: CGPoint)?
+    /// The places before panels opened or the iPad turned, for when that is undone.
+    @ObservationIgnored var resizes = ResizeTrail()
 
     /// Also in mid-settle: new fingers catch the page where it is.
     func take(_ hold: Hold, spread: CGFloat, fingers: CGPoint) {

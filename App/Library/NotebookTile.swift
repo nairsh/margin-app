@@ -3,7 +3,11 @@ import MarginCore
 import SwiftUI
 
 // CGImage is immutable. Only the background renderer creates it; the UI reads it.
-struct RenderedThumbnail: @unchecked Sendable { let image: CGImage? }
+struct RenderedThumbnail: @unchecked Sendable {
+    let image: CGImage?
+    /// The page's own size, to place marks on its picture.
+    var pageSize = CGSize.zero
+}
 
 actor ThumbnailCache {
     static let shared = ThumbnailCache()
@@ -19,7 +23,7 @@ actor ThumbnailCache {
     private var entries: [String: Entry] = [:]
     private var totalBytes = 0
     private var accessCounter: UInt64 = 0
-    private var inFlight: [String: Task<RenderedThumbnail, Error>] = [:]
+    private let renders = SharedTasks<String, RenderedThumbnail>()
     private let pdf = PDFPageRenderer(capacity: 2)
 
     func removeAll() {
@@ -27,6 +31,9 @@ actor ThumbnailCache {
         totalBytes = 0
         pdf.removeAll()
     }
+
+    /// The pictures stay. An open PDF keeps every font and photo it has decoded.
+    func closePDFs() { pdf.removeAll() }
 
     private func cached(_ key: String) -> RenderedThumbnail? {
         guard var entry = entries[key] else { return nil }
@@ -55,13 +62,15 @@ actor ThumbnailCache {
         }
     }
 
-    func image(rootURL: URL, notebook: NotebookSummary, pixels: Int = smallPixels) async throws -> RenderedThumbnail {
+    /// A page as it was last saved; the first one without a `pageID`.
+    func image(rootURL: URL, notebook: NotebookSummary, pageID: UUID? = nil, pixels: Int = smallPixels) async throws -> RenderedThumbnail {
         let notebookID = notebook.id
         let pdf = self.pdf
-        return try await image(key: "\(notebookID)-\(notebook.modifiedAt.timeIntervalSinceReferenceDate)-\(pixels)") {
-            guard let (page, content) = try LibraryStore.firstPageSnapshot(rootURL: rootURL, notebookID: notebookID) else {
+        return try await image(key: "\(notebookID)-\(pageID?.uuidString ?? "")-\(notebook.modifiedAt.timeIntervalSinceReferenceDate)-\(pixels)") {
+            guard let (page, content) = try LibraryStore.pageSnapshot(pageID, rootURL: rootURL, notebookID: notebookID) else {
                 return RenderedThumbnail(image: nil)
             }
+            try Task.checkCancellation()   // scrolled past
             let assets = LibraryStore.assetsURL(rootURL: rootURL, notebookID: notebookID)
             return Self.renderThumbnail(page: page, content: content,
                                         pdfURL: page.pdfBacking.map { assets.appending(path: $0.assetID) },
@@ -81,11 +90,7 @@ actor ThumbnailCache {
     /// The cached image, the render already running for `key`, or a new one.
     private func image(key: String, render: @escaping @Sendable () throws -> RenderedThumbnail) async throws -> RenderedThumbnail {
         if let hit = cached(key) { return hit }
-        if let running = inFlight[key] { return try await running.value }
-        let task = Task.detached(priority: .utility) { try render() }
-        inFlight[key] = task
-        defer { inFlight[key] = nil }
-        let value = try await task.value
+        let value = try await renders.value(for: key, render)
         store(value, for: key)
         return value
     }
@@ -106,84 +111,7 @@ actor ThumbnailCache {
                let decoded = ImageImport.decode(data, maxPixels: pixels) { images[image.assetID] = decoded }
         }
         return RenderedThumbnail(image: PageRenderer.thumbnail(page: page, content: content, maxPixelSize: pixels,
-            image: { images[$0] }, pdf: { _ in file }))
-    }
-}
-
-struct NotebookTile: View {
-    let summary: NotebookSummary
-    let session: AppSession
-    let listMode: Bool
-    @State private var image: CGImage?
-    @State private var thumbnailFailed = false
-    @Environment(\.dynamicTypeSize) private var typeSize
-    private var large: Bool { typeSize.isAccessibilitySize }
-    var body: some View {
-        HStack(spacing: large ? 12 : 16) {
-            if listMode {
-                cover.frame(width: large ? 88 : 58, height: large ? 118 : 78)
-                details
-                Spacer(minLength: 0)
-            } else {
-                VStack(alignment: .leading, spacing: 12) { cover.frame(height: 205); details }
-                Spacer(minLength: 0)
-            }
-        }
-        .task(id: summary.modifiedAt) {
-            do {
-                let value = try await ThumbnailCache.shared.image(rootURL: session.library.rootURL, notebook: summary)
-                if !Task.isCancelled { image = value.image; thumbnailFailed = false }
-            } catch { if !Task.isCancelled { thumbnailFailed = true } }
-        }
-    }
-    private var cover: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 7).fill(summary.coverColor.swiftUIColor)
-            if let image {
-                GeometryReader { proxy in
-                    Image(decorative: image, scale: 1).resizable().scaledToFill()
-                        .frame(width: proxy.size.width, height: proxy.size.height).clipped()
-                }.padding(.leading, 7)
-            }
-            // Dark text in both appearances: covers are always pastel.
-            if thumbnailFailed { Label("Preview unavailable", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.black.opacity(0.7)).padding() }
-        }.overlay(alignment: .leading) { Rectangle().fill(.black.opacity(0.12)).frame(width: 7) }
-            .clipShape(RoundedRectangle(cornerRadius: 7)).shadow(color: .black.opacity(0.14), radius: 4, y: 3)
-            .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(.separator, lineWidth: 0.5))   // the edge in dark mode
-    }
-    private var details: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(summary.title).mText(.headline).foregroundStyle(DS.token.textPrimary)
-                    .lineLimit(large ? nil : 2)
-                    .fixedSize(horizontal: false, vertical: true)
-                if summary.isFavorite {
-                    Image(systemName: "star.fill").foregroundStyle(DS.workspace.star).font(.caption)
-                        .accessibilityLabel("Favorite")
-                }
-            }
-            if large {
-                // AX3/AX5 (B4/B4b): the metadata wraps under the title instead of sharing one line with the badges.
-                VStack(alignment: .leading, spacing: 4) {
-                    modifiedDate
-                    statusBadges
-                }
-            } else {
-                HStack {
-                    modifiedDate
-                    Spacer()
-                    statusBadges
-                }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-    private var modifiedDate: some View {
-        Text(summary.modifiedAt, style: .date).mText(.caption).foregroundStyle(DS.token.textSecondary)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-    private var statusBadges: some View {
-        HStack(spacing: 8) { DocumentBadges(summary: summary, session: session) }.font(.caption)
+            image: { images[$0] }, pdf: { _ in file }), pageSize: CGSize(width: page.size.width, height: page.size.height))
     }
 }
 

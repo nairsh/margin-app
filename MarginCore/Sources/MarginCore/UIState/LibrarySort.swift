@@ -8,11 +8,11 @@ public enum LibrarySort: String, CaseIterable, Sendable {
     /// A stored value; anything unknown falls back to date modified.
     public init(stored: String) { self = LibrarySort(rawValue: stored) ?? .modified }
 
-    /// The sort menu's title ("Date modified", "Date created", "Name", …).
+    /// The sort menu's title ("Date Modified", "Date Created", "Name", …).
     public var title: String {
         switch self {
-        case .modified: "Date modified"
-        case .created: "Date created"
+        case .modified: "Date Modified"
+        case .created: "Date Created"
         case .name: "Name"
         case .kind: "Kind"
         case .pages: "Pages"

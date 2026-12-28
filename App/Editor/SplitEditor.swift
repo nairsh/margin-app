@@ -15,6 +15,9 @@ struct SplitEditorView: View {
     /// The tab row's "+": the new notebook opens like any other tab.
     let newTab: () -> Void
     @State private var totalWidth: CGFloat = 0
+    /// Where the divider was when the drag began.
+    @GestureState private var dragStart: CGFloat?
+    @State private var dividerMenu = false
     @Environment(\.mMetrics) private var metrics
     @Environment(\.mStroke) private var stroke
 
@@ -41,6 +44,10 @@ struct SplitEditorView: View {
                                 .frame(maxWidth: .infinity)
                                 .zIndex(split.activeSide == .right ? 1 : 0)
                         }
+                        .overlay(alignment: .leading) {
+                            grip(totalWidth: proxy.size.width, split: split).offset(x: leftWidth + 4 - Self.gripWidth / 2)
+                        }
+                        .coordinateSpace(.named(Self.space))
                         .environment(\.mWindowButtons, 0)   // the tab row above has the window's corner
                         .onChange(of: proxy.size.width) { _, width in totalWidth = width }
                         .task { totalWidth = proxy.size.width }
@@ -50,9 +57,9 @@ struct SplitEditorView: View {
                 .background {
                     // ⌘⌥← / ⌘⌥→ moves between panes (coverage report, split accessibility spec).
                     Button("Activate left pane") { session.activateSplitPane(.left) }
-                        .keyboardShortcut(.leftArrow, modifiers: [.command, .option]).hidden()
+                        .paneShortcut(.leftArrow, modifiers: [.command, .option]).hidden()
                     Button("Activate right pane") { session.activateSplitPane(.right) }
-                        .keyboardShortcut(.rightArrow, modifiers: [.command, .option]).hidden()
+                        .paneShortcut(.rightArrow, modifiers: [.command, .option]).hidden()
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("splitEditor")
@@ -92,6 +99,35 @@ struct SplitEditorView: View {
         .simultaneousGesture(TapGesture().onEnded { session.activateSplitPane(side) })
     }
 
+    private static let space = "splitPanes"
+    /// As wide as a finger needs without taking much of the pages beside it.
+    private static let gripWidth: CGFloat = 32
+
+    /// Over both pages, around the pill: a tap opens the split menu, a double tap makes both sides equal, a drag resizes.
+    /// VoiceOver has the same as actions of the divider.
+    private func grip(totalWidth: CGFloat, split: SplitLayout) -> some View {
+        Color.clear.frame(width: Self.gripWidth, height: 64).contentShape(Rectangle())
+            .gesture(resize(totalWidth: totalWidth, split: split))
+            .simultaneousGesture(TapGesture(count: 2).onEnded { session.split?.divideEvenly() }
+                .exclusively(before: TapGesture().onEnded { dividerMenu = true }))
+            .popover(isPresented: $dividerMenu, arrowEdge: .leading) {
+                MMenuPanel(identifier: "splitDividerMenu") { CommandMenuContent(layout: CommandMenus.split, handlers: session.splitCommands) }
+                    .presentationCompactAdaptation(.popover)
+            }
+            .accessibilityHidden(true)
+    }
+
+    private func resize(totalWidth: CGFloat, split: SplitLayout) -> some Gesture {
+        let place = totalWidth * CGFloat(split.fraction(forTotalWidth: Double(totalWidth)))
+        return DragGesture(minimumDistance: 3, coordinateSpace: .named(Self.space))
+            .updating($dragStart) { _, start, _ in start = start ?? place }
+            .onChanged { value in
+                guard totalWidth > 0 else { return }
+                let start = dragStart ?? place
+                session.split?.setDivider(x: Double(start + value.translation.width), totalWidth: Double(totalWidth))
+            }
+    }
+
     /// The 8 pt divider with its grip pill (N12: a 4 × 44 grip centred in the divider). Drag to resize;
     /// VoiceOver adjusts it in 5 % steps. Neither pane goes below the model's minimum width.
     private func divider(totalWidth: CGFloat, split: SplitLayout) -> some View {
@@ -102,17 +138,7 @@ struct SplitEditorView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(DS.token.surfaceWindow)
         .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { value in
-                    guard totalWidth > 0 else { return }
-                    // The gesture location is local to the 8 pt divider; the pane edge sits at the fraction.
-                    let origin = totalWidth * CGFloat(split.fraction(forTotalWidth: Double(totalWidth))) - 4
-                    var next = split
-                    next.setDivider(x: Double(origin + value.location.x), totalWidth: Double(totalWidth))
-                    session.split = next
-                }
-        )
+        .gesture(resize(totalWidth: totalWidth, split: split))
         .accessibilityElement()
         .accessibilityLabel("Split divider")
         .accessibilityValue("\(Int((split.fraction(forTotalWidth: Double(totalWidth)) * 100).rounded())) percent")
@@ -125,13 +151,20 @@ struct SplitEditorView: View {
                                     totalWidth: Double(totalWidth))
             session.split = next
         }
+        .accessibilityAction(named: "Swap Sides") { session.swapSplitSides() }
+        .accessibilityAction(named: "Make Both Sides Equal") { session.split?.divideEvenly() }
+        .accessibilityAction(named: "Unsplit into Two Tabs") { session.unsplit() }
     }
 }
 
 /// Figma: V3.5/Tab Split state — iPad `118:1002` (299 × 36), Mac `118:1059` (240 × 28), in the N12 tab
 /// row (`136:41840`) and the frame M5 tab strip. One paired tab for the two split documents: an icon and a
-/// title for each, a chevron on iPad opening the split menu, and a close button that closes the pair's tabs.
+/// title for each with a close button of its own (the other document then fills the window), and a chevron on iPad opening
+/// the split menu.
 struct MSplitTab: View {
+    /// Wider than drawn: Figma has one close button for both.
+    static func width(mac: Bool) -> CGFloat { mac ? 264 : 340 }
+
     let session: AppSession
     let commands: CommandHandlers
     @Environment(\.mMetrics) private var metrics
@@ -142,16 +175,27 @@ struct MSplitTab: View {
     }
     private func title(_ id: UUID) -> String { session.library.summary(id)?.title ?? "Notebook" }
 
-    /// One document of the pair: its icon and name, half of the room, so both names always show.
-    private func half(_ id: UUID, mac: Bool) -> some View {
-        HStack(spacing: mac ? 4 : 6) {
-            MDocIcon(pdf: session.library.summary(id)?.hasPDF == true, size: mac ? 14 : 16).foregroundStyle(DS.token.textSecondary)
-            Text(title(id)).mText(mac ? .macBodyEmphasised : .navigationEmphasised)
-                .foregroundStyle(DS.token.textPrimary)
-                .lineLimit(1).truncationMode(.tail)
+    /// One document of the pair: its icon, its name and its "×", half of the room, so both names always show.
+    private func half(_ id: UUID, _ side: SplitSide, mac: Bool) -> some View {
+        HStack(spacing: 0) {
+            HStack(spacing: mac ? 4 : 6) {
+                MDocIcon(pdf: session.library.summary(id)?.hasPDF == true, size: mac ? 14 : 16).foregroundStyle(DS.token.textSecondary)
+                Text(title(id)).mText(mac ? .macBodyEmphasised : .navigationEmphasised)
+                    .foregroundStyle(DS.token.textPrimary)
+                    .lineLimit(1).truncationMode(.tail)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityHidden(true)
+            Button { session.closeTab(id) } label: {
+                Image(systemName: "xmark").font(.system(size: mac ? 9 : 11, weight: .semibold))
+                    .foregroundStyle(DS.token.textSecondary)
+                    .frame(width: mac ? 20 : 32, height: mac ? 20 : 32)
+                    .mHitOutset()
+            }
+            .buttonStyle(MPressStyle())
+            .accessibilityLabel("Close \(title(id))")
+            .accessibilityIdentifier("closeSplitTab_\(side.rawValue)")
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityHidden(true)
     }
 
     var body: some View {
@@ -159,38 +203,30 @@ struct MSplitTab: View {
         let shape = RoundedRectangle(cornerRadius: mac ? 6 : 9)
         HStack(spacing: mac ? 6 : 8) {
             if let split = session.split {
-                half(split.leftID, mac: mac)
+                half(split.leftID, .left, mac: mac)
                 DS.token.borderSeparator.frame(width: 1, height: 16).accessibilityHidden(true)
-                half(split.rightID, mac: mac)
+                half(split.rightID, .right, mac: mac)
                 if !mac {
                     MMenu {
                         CommandMenuContent(layout: CommandMenus.split, handlers: session.splitCommands)
                     } label: {
                         Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
                             .foregroundStyle(DS.token.textSecondary)
-                            .frame(width: 28, height: 32).contentShape(Rectangle())
+                            .frame(width: 28, height: 32).mHitOutset()
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Split menu")
                     .accessibilityIdentifier("splitTabMenuButton")
                 }
             }
-            Button { session.closeSplitPair() } label: {
-                Image(systemName: "xmark").font(.system(size: mac ? 9 : 11, weight: .semibold))
-                    .foregroundStyle(DS.token.textSecondary)
-                    .frame(width: mac ? 20 : 32, height: mac ? 20 : 32)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(MPressStyle())
-            .accessibilityLabel("Close split tab")
-            .accessibilityIdentifier("closeSplitTabButton")
         }
         .padding(.leading, mac ? 8 : 10).padding(.trailing, 4)
-        .frame(width: mac ? 240 : 299, height: mac ? 28 : 36)
+        .frame(width: Self.width(mac: mac), height: mac ? 28 : 44)
         .background(shape.fill(DS.token.surfaceRaised)
             .overlay(shape.strokeBorder(DS.token.borderSubtle))
-            .shadow(color: .black.opacity(0.08), radius: 0.75, y: 1))
-        .contentShape(shape)
+            .shadow(color: .black.opacity(0.08), radius: 0.75, y: 1)
+            .padding(.vertical, mac ? 0 : 4))
+        .contentShape(Rectangle())
         .contextMenu { CommandMenuContent(layout: CommandMenus.split, handlers: session.splitCommands) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(titles.map { "\($0.0) and \($0.1), split tab" } ?? "Split tab")
@@ -201,13 +237,15 @@ struct MSplitTab: View {
 }
 
 private extension AppSession {
-    /// The split menu (N12 `136:40753`): Unsplit, Swap, Close left, Close right.
+    /// The split menu (N12 `136:40753`): Swap, 50 / 50, Unsplit, Close left, Close right.
     var splitCommands: CommandHandlers {
         var h = CommandHandlers()
         h.add(.unsplit) { self.unsplit() }
         h.add(.swapSplitSides) { self.swapSplitSides() }
-        h.add(.closeLeftSplitSide) { self.closeSplitSide(.left) }
-        h.add(.closeRightSplitSide) { self.closeSplitSide(.right) }
+        h.add(.splitEvenly) { self.split?.divideEvenly() }
+        // Like the "×" beside each name: the document's tab closes too. Unsplit keeps both tabs.
+        h.add(.closeLeftSplitSide) { if let split = self.split { self.closeTab(split.leftID) } }
+        h.add(.closeRightSplitSide) { if let split = self.split { self.closeTab(split.rightID) } }
         return h
     }
 }

@@ -1,14 +1,19 @@
 import CoreGraphics
 import Foundation
 
-/// A cache shared by the threads that draw tiles.
+/// A cache shared by the threads that draw tiles. `limit` counts entries; `costLimit` adds up what each says it costs.
 final class BoundedCache<Key: Hashable, Value>: @unchecked Sendable {
     private let lock = NSLock()
     private let limit: Int
+    private let costLimit: Int
+    private let cost: @Sendable (Key) -> Int
     private var entries: [Key: Value] = [:]
+    private var total = 0
 
-    init(limit: Int) {
+    init(limit: Int, costLimit: Int = .max, cost: @escaping @Sendable (Key) -> Int = { _ in 0 }) {
         self.limit = limit
+        self.costLimit = costLimit
+        self.cost = cost
         entries.reserveCapacity(limit)
     }
 
@@ -29,15 +34,29 @@ final class BoundedCache<Key: Hashable, Value>: @unchecked Sendable {
     func set(_ new: [(Key, Value)]) {
         lock.withLock {
             if entries.count + new.count > limit {
-                for key in Array(entries.keys.prefix(max(new.count, entries.count / 2))) { entries[key] = nil }
+                for key in Array(entries.keys.prefix(max(new.count, entries.count / 2))) { remove(key) }
             }
-            for (key, value) in new { entries[key] = value }
+            let added = new.reduce(0) { $0 + cost($1.0) }
+            if total + added > costLimit {
+                for key in Array(entries.keys) {
+                    guard total > 0, total + added > costLimit / 2 else { break }
+                    remove(key)
+                }
+            }
+            for (key, value) in new where entries.updateValue(value, forKey: key) == nil { total += cost(key) }
         }
     }
 
-    func removeAll() {
-        lock.withLock { entries.removeAll(keepingCapacity: false) }
+    private func remove(_ key: Key) {
+        if entries.removeValue(forKey: key) != nil { total -= cost(key) }
     }
+
+    func removeAll() {
+        lock.withLock { entries.removeAll(keepingCapacity: false); total = 0 }
+    }
+
+    /// Entries and their cost, for tests.
+    var size: (count: Int, cost: Int) { lock.withLock { (entries.count, total) } }
 }
 
 /// Everything the outline depends on, without comparing every point.
@@ -67,7 +86,7 @@ private struct StrokeOutlineKey: Hashable {
 /// (`isFlipped = true`); `thumbnail` sets up its own bitmap. CoreText and image
 /// drawing assume y up, so each text/image element is flipped locally.
 public enum PageRenderer {
-    private static let strokeCache = BoundedCache<StrokeOutlineKey, CGPath>(limit: 16384)
+    private static let strokeCache = BoundedCache<StrokeOutlineKey, CGPath>(limit: 16384, costLimit: 1_500_000) { $0.pointCount }
 
     /// Frees cached fonts, text layouts and stroke outlines. Call on memory warnings.
     public static func clearCaches() {
@@ -89,7 +108,8 @@ public enum PageRenderer {
                             drawBackground: Bool = true,
                             part: Part = .all,
                             hiddenElementIDs: Set<UUID> = [],
-                            clipsToPage: Bool = true) {
+                            clipsToPage: Bool = true,
+                            dotRadius: CGFloat = PageRenderer.dotRadius) {
         let pageRect = CGRect(x: 0, y: 0, width: page.size.width, height: page.size.height)
         let visible = clipsToPage ? rect.intersection(pageRect) : rect
         guard !visible.isNull, !visible.isEmpty else { return }
@@ -97,15 +117,16 @@ public enum PageRenderer {
         ctx.saveGState()
         defer { ctx.restoreGState() }
         ctx.clip(to: visible)
-        if drawBackground { drawPaper(page.paper, pageSize: pageRect.size, in: ctx, rect: visible) }
-        // Hold the document while drawing: a CGPDFPage does not keep its document alive.
-        let items = inDrawOrder(content.elements, part: part, hidden: hiddenElementIDs, visible: visible)
+        if drawBackground { drawPaper(page.paper, pageSize: pageRect.size, in: ctx, rect: visible, dotRadius: dotRadius) }
         if drawBackground, let ref = page.pdfBacking, let doc = pdf(ref.assetID), let pdfPage = doc.page(index: ref.pageIndex) {
-            withExtendedLifetime(doc) {
+            withExtendedLifetime(doc) {   // a CGPDFPage does not keep its document alive
                 PDFSupport.draw(pdfPage, rotation: ref.rotation, in: ctx)
-                if items.contains(where: { $0.paperOutside != nil }) { PDFBrightness.measure(ref, pdfPage) }
+                if PDFBrightness.isDark(ref) == nil, content.elements.contains(where: \.dependsOnPaper) { PDFBrightness.measure(ref, pdfPage) }
             }
         }
+        // On dark paper black ink is drawn light, and highlights lighten the paper: multiplied with it they would be nearly black.
+        let darkPaper = page.hasDarkPaper
+        let items = inDrawOrder(content.elements, part: part, hidden: hiddenElementIDs, visible: visible, darkPaper: darkPaper)
 
         // The ink colour and blend mode stay set from stroke to stroke; nil = the context's own, for text and images.
         var activeStyle: InkStyle?
@@ -117,28 +138,42 @@ public enum PageRenderer {
             activeStyle = style
         }
 
-        // Multiplying with dark paper gives nearly black: there, highlights lighten the paper instead.
-        let darkPaper = page.hasDarkPaper
+        /// Cut to what lies inside `inside`, or outside each of `outside`.
+        func clipped(inside: [CGRect]?, outside: [CGRect], _ draw: () -> Void) {
+            guard inside != nil || !outside.isEmpty else { return draw() }
+            let style = activeStyle
+            ctx.saveGState()
+            if let inside { inside.forEach { ctx.addRect($0) }; ctx.clip() }
+            for cover in outside {
+                ctx.addRect(visible.union(cover))
+                ctx.addRect(cover)
+                ctx.clip(using: .evenOdd)
+            }
+            draw()
+            ctx.restoreGState()
+            activeStyle = style   // the context's colour and blending are back at what they were
+        }
+        /// Ink and text that show light on dark paper keep their colour on the photos and sticky notes under them.
+        func eachPaper(_ item: Item, _ draw: (CanvasElement) -> Void) {
+            guard let light = item.light else { return clipped(inside: item.inside.map { [$0] }, outside: item.paperOutside ?? []) { draw(item.element) } }
+            clipped(inside: nil, outside: item.covers) { draw(light) }
+            if !item.covers.isEmpty { clipped(inside: item.covers, outside: []) { draw(item.element) } }
+        }
+
         for (item, outline) in zip(items, outlines(of: items.map(\.element))) {
             switch item.element {
             case .stroke(let s):
                 guard let outline, !outline.isEmpty else { continue }
-                setInk(InkStyle(s, onDark: darkPaper && item.inside == nil))
-                let clipped = item.inside != nil || item.paperOutside?.isEmpty == false
-                if clipped { ctx.saveGState() }
-                if let inside = item.inside { ctx.clip(to: inside) }
-                for cover in item.paperOutside ?? [] {
-                    ctx.addRect(visible.union(cover))
-                    ctx.addRect(cover)
-                    ctx.clip(using: .evenOdd)
+                eachPaper(item) { shown in
+                    guard case .stroke(let s) = shown else { return }
+                    setInk(InkStyle(s, onDark: darkPaper && item.inside == nil))
+                    ctx.addPath(outline)
+                    ctx.fillPath()
                 }
-                ctx.addPath(outline)
-                ctx.fillPath()
-                if clipped { ctx.restoreGState() }
                 if s.tool == .pencil { drawPencilGrain(in: outline, ctx) }
-            case .text(let t):
+            case .text:
                 setInk(nil)
-                drawText(t, in: ctx, visible: visible)
+                eachPaper(item) { if case .text(let t) = $0 { drawText(t, in: ctx, visible: visible) } }
             case .image(let i):
                 setInk(nil)
                 drawImage(i, image(i.assetID), in: ctx)
@@ -157,12 +192,15 @@ public enum PageRenderer {
         var paperOutside: [CGRect]?
         /// A highlight on this photo or note.
         var inside: CGRect?
+        /// On dark paper: how black ink or text shows there. On `covers`, the photos and notes under it, it stays black.
+        var light: CanvasElement?
+        var covers: [CGRect] = []
     }
 
     /// What to draw, bottom first. Highlights go under everything on the paper, and right above each photo or sticky note
     /// they were drawn over, on that one only. So a highlight beside a photo is behind the ink whatever the photo does,
     /// and what a tile shows never depends on something outside it.
-    private static func inDrawOrder(_ all: [CanvasElement], part: Part, hidden: Set<UUID>, visible: CGRect) -> [Item] {
+    private static func inDrawOrder(_ all: [CanvasElement], part: Part, hidden: Set<UUID>, visible: CGRect, darkPaper: Bool) -> [Item] {
         var covers: [(index: Int, frame: CGRect)] = []
         var paper: [Item] = [], others: [Item] = [], indices: [Int] = []
         var onCovers: [(cover: Int, item: Item)] = []
@@ -175,7 +213,8 @@ public enum PageRenderer {
             } else {
                 if let cover = element.coveredFrame { covers.append((index, cover)) }
                 guard part != .highlights, mayPaint(element, in: visible) else { continue }
-                others.append(Item(element: element))
+                let light = darkPaper ? element.onDarkPaper : nil
+                others.append(Item(element: element, light: light, covers: light == nil ? [] : covers.map(\.frame).filter { $0.overlaps(visible) }))
                 indices.append(index)
             }
         }
@@ -239,7 +278,9 @@ public enum PageRenderer {
         // Per-axis scale so the rounded-up pixel size is fully covered (no half-transparent last row/column).
         ctx.scaleBy(x: CGFloat(pw) / w, y: -CGFloat(ph) / h)
         ctx.interpolationQuality = .high
-        draw(page: page, content: content, in: ctx, rect: CGRect(x: 0, y: 0, width: w, height: h), image: image, pdf: pdf)
+        // At this size a dot is a fraction of a pixel, and dotted paper looked blank (UX-100).
+        draw(page: page, content: content, in: ctx, rect: CGRect(x: 0, y: 0, width: w, height: h), image: image, pdf: pdf,
+             dotRadius: min(2, max(dotRadius, 1.1 / scale)))
         return ctx.makeImage()
     }
 
@@ -322,6 +363,14 @@ public enum PageRenderer {
         ctx.scaleBy(x: 1, y: -1)
         ctx.draw(img, in: CGRect(x: f.minX, y: 0, width: f.width, height: f.height))
         ctx.restoreGState()
+    }
+}
+
+private extension CanvasElement {
+    /// Drawn differently on dark paper.
+    var dependsOnPaper: Bool {
+        if case .stroke(let s) = self, s.isHighlighter { return true }
+        return onDarkPaper != nil
     }
 }
 

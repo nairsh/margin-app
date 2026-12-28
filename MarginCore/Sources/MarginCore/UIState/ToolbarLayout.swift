@@ -63,7 +63,7 @@ public enum ToolbarItem: String, CaseIterable, Sendable, Hashable, Identifiable 
         case .search: "magnifyingglass"
         case .audio: "mic"
         case .recordings: "waveform"
-        case .shapesSnap: "pencil.tip.crop.circle"
+        case .shapesSnap: "pencil.and.ruler"
         case .versionHistory: "clock.arrow.circlepath"
         }
     }
@@ -147,6 +147,23 @@ public struct ToolbarLayout: Equatable, Sendable {
 
     /// What the toolbar draws, in order: the enabled items.
     public var shown: [ToolbarItem] { order.filter(isEnabled) }
+
+    /// How many of `count` tools fit in `width`, leaving `reserved` for what follows them. When not all fit, one place is for
+    /// the button that holds the rest. All of them before the toolbar has a width.
+    public static func fittingTools(_ count: Int, width: Double, tool: Double, reserved: Double, maximum: Int? = nil) -> Int {
+        guard width > 0 else { return min(count, maximum ?? count) }
+        let slots = max(1, Int(((width - reserved) / tool).rounded(.down))), most = min(slots, maximum ?? slots)
+        return count <= most ? count : max(1, min(most, slots - 1))
+    }
+
+    /// The pens a toolbar with room for `count` shows: the first ones, and the one in use in the last place when it isn't
+    /// among them. None when fewer than two fit: one button with the pen in use says more then.
+    public static func fittingPens<Pen>(_ pens: [Pen], count: Int, isInUse: (Pen) -> Bool) -> [Pen] {
+        guard count >= 2 else { return [] }
+        var fitting = Array(pens.prefix(count))
+        if !fitting.contains(where: isInUse), let used = pens.last(where: isInUse) { fitting[fitting.count - 1] = used }
+        return fitting
+    }
 
     /// VoiceOver "Move Up" / "Move Down" in the N9 sheet: swaps a shown item with its neighbour in the toolbar row.
     @discardableResult

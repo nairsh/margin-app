@@ -77,10 +77,10 @@ public enum LibraryRoute: Hashable, Sendable {
         }
     }
 
-    /// The page's name. `home` is what Home is called where the title shows (iPhone says "Documents"); a folder, tag
-    /// or smart folder that is gone has that name too.
-    @MainActor public func title(in library: LibraryStore, home: String = "Home") -> String {
-        switch self {
+    /// The page's name. A folder, tag or smart folder that is gone is called Home, which shows in its place.
+    @MainActor public func title(in library: LibraryStore) -> String {
+        let home = "Home"
+        return switch self {
         case .home: home
         case .recents: "Recents"
         case .favorites: "Favorites"

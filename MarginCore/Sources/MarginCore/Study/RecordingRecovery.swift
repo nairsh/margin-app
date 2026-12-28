@@ -68,6 +68,8 @@ public enum RecordingRecovery {
         public var created: Date?
         /// Seconds of audio, measured by the App (core has no AVFoundation). nil: the audio can't be read.
         public var duration: TimeInterval?
+        /// Where the recording was paused, so its ink stays in step with the audio.
+        public internal(set) var pauses: [RecordingPause] = []
         /// Why this file couldn't be turned into an `.m4a` although it has audio (a full disk). The next sweep tries again.
         var problem: String?
 
@@ -127,8 +129,26 @@ public enum RecordingRecovery {
         return urls.compactMap { url in
             guard let file = RecordingFile(name: url.lastPathComponent), let values = try? url.resourceValues(forKeys: keys),
                   values.isRegularFile == true, let bytes = values.fileSize, bytes > 0 else { return nil }
-            return Found(file: file, url: url, byteCount: bytes, created: values.creationDate)
+            var found = Found(file: file, url: url, byteCount: bytes, created: values.creationDate)
+            found.pauses = pauses(of: file, in: folder)
+            return found
         }
+    }
+
+    // The pauses of a recording that runs, in a file of their own next to its audio: a crash must not lose them.
+    private static func pausesURL(_ file: RecordingFile, in folder: URL) -> URL {
+        folder.appending(path: "Pauses-\(file.recordingID.uuidString).json")
+    }
+    public static func pauses(of file: RecordingFile, in folder: URL) -> [RecordingPause] {
+        (try? JSONDecoder().decode([RecordingPause].self, from: Data(contentsOf: pausesURL(file, in: folder)))) ?? []
+    }
+    public static func savePauses(_ pauses: [RecordingPause], of file: RecordingFile, in folder: URL) throws {
+        try JSONEncoder().encode(pauses).write(to: pausesURL(file, in: folder), options: .atomic)
+    }
+    /// Removes a recording's file that is saved or unwanted, with its pauses.
+    public static func remove(_ file: RecordingFile, at url: URL) throws {
+        try FileManager.default.removeItem(at: url)
+        try? FileManager.default.removeItem(at: pausesURL(file, in: url.deletingLastPathComponent()))
     }
 
     /// Readies the listed files for `recoverRecordings`, off the main actor: `.aac` files become `.m4a`s, all others are
@@ -275,9 +295,9 @@ extension LibraryStore {
     @discardableResult
     public func attachRecording(_ found: RecordingRecovery.Found, to notebookID: UUID) throws -> AudioRecording {
         let recording = try addRecording(notebookID: notebookID, fileAt: found.url, startedAt: found.startedAt ?? .now,
-                                         duration: found.playable ?? 0, id: found.file.recordingID)
+                                         duration: found.playable ?? 0, pauses: found.pauses, id: found.file.recordingID)
         // If this fails, the next sweep finds the recording saved and only removes the file.
-        try? FileManager.default.removeItem(at: found.url)
+        try? RecordingRecovery.remove(found.file, at: found.url)
         return recording
     }
 
@@ -295,9 +315,10 @@ extension LibraryStore {
 }
 
 extension TabsModel {
-    /// The notebooks this window shows: the active document and both split panes. A recording runs for as long as
+    /// The notebooks this window shows: the active document and both split panes, also while Focus Mode shows only one of them. A recording runs for as long as
     /// its notebook is in here (THE-21), however the window is resized, split, swapped or unsplit.
     public func onScreen(active: UUID?) -> Set<UUID> {
-        Set([active, split?.leftID, split?.rightID].compactMap { $0 })
+        let pair = split ?? splitInFocus
+        return Set([active, pair?.leftID, pair?.rightID].compactMap { $0 })
     }
 }

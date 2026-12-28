@@ -92,10 +92,12 @@ extension XCTestCase {
     /// Launches a fresh app (`-MarginUITestReset YES` plus `arguments`), in dark mode if asked. Waits up to
     /// `canvasTimeout` seconds for the page canvas; pass nil when the app opens on the library. The window is full screen.
     @discardableResult
-    func launchApp(_ arguments: [String] = [], dark: Bool = false, canvasTimeout: TimeInterval? = 15) -> XCUIApplication {
+    /// `gettingStarted`: Home's "Get started" row, which small libraries have, shows.
+    func launchApp(_ arguments: [String] = [], dark: Bool = false, gettingStarted: Bool = false, canvasTimeout: TimeInterval? = 15) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
         app.launchArguments = ["-MarginUITestReset", "YES"] + arguments
+        if !gettingStarted { app.launchArguments += ["-MarginGettingStartedClosed", "YES"] }
         if dark { app.launchArguments += ["-MarginUITestDark", "YES"] }
         app.launch()
         if let canvasTimeout {
@@ -164,18 +166,23 @@ extension XCTestCase {
     /// Attaches a screenshot of `app` (or the whole screen) to the test result and saves it as
     /// `.build/ui-shots/<TestClass>/<name>.jpg` in the repository.
     func shot(_ name: String, _ app: XCUIApplication? = nil) {
-        let screenshot = app?.screenshot() ?? XCUIScreen.main.screenshot()
-        let attachment = XCTAttachment(screenshot: screenshot)
+        var image = XCUIScreen.main.screenshot().image
+        if let app {
+            // `app.screenshot()` takes its size from the window but starts at the screen's corner.
+            let window = app.windows.firstMatch.frame, full = image
+            image = UIGraphicsImageRenderer(size: window.size).image { _ in full.draw(at: CGPoint(x: -window.minX, y: -window.minY)) }
+        }
+        let attachment = XCTAttachment(image: image)
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent(".build/ui-shots/\(type(of: self))", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try? screenshot.image.jpegData(compressionQuality: 0.8)?.write(to: dir.appendingPathComponent("\(name).jpg"))
+        try? image.jpegData(compressionQuality: 0.8)?.write(to: dir.appendingPathComponent("\(name).jpg"))
     }
 
-    /// Drags the iPad window down to compact width (≤ 520 pt, the iPhone layout). The system remembers the size
+    /// Drags the iPad window down to compact width (≤ 520 pt). The system remembers the size
     /// across launches, so teardown widens it again for later classes. `left` is where the corner is dragged to.
     func narrowWindow(_ app: XCUIApplication, left: CGFloat = 0.49) {
         let window = app.windows.firstMatch
@@ -263,7 +270,6 @@ func numbers(after key: String, in value: String, separator: Character = ",") ->
 extension XCTestCase {
     /// Shows the library's documents with the New button.
     func showLibrary(_ app: XCUIApplication) {
-        if !app.buttons["newButton"].appears(timeout: 2) { app.buttons["Documents"].tap() }
         XCTAssertTrue(app.buttons["newButton"].appears(timeout: 10))
     }
 
@@ -314,12 +320,35 @@ extension XCTestCase {
 
 /// Shows the workspace sidebar unless it is already there (hidden with the toggle, the tab row shows the toggle).
 @MainActor func showSidebar(_ app: XCUIApplication) {
-    if !app.buttons["newButton"].exists { app.buttons["toggleSidebarButton"].firstMatch.tap() }
-    XCTAssertTrue(app.buttons["newButton"].appears(timeout: 5))
+    // Settings is only there; New is on a narrow window's page too.
+    if !app.buttons["settingsButton"].exists { app.buttons["toggleSidebarButton"].firstMatch.tap() }
+    XCTAssertTrue(app.buttons["settingsButton"].appears(timeout: 5))
 }
 
 /// A SwiftUI Toggle in a Form: tap the switch itself, not the row.
 @MainActor func flip(_ toggle: XCUIElement) {
     let inner = toggle.switches.firstMatch
     if inner.exists { inner.tap() } else { toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.96, dy: 0.5)).tap() }
+}
+
+@MainActor
+extension XCTestCase {
+    func tapMoreSwitch(_ id: String, _ app: XCUIApplication) {
+        openMoreMenu(at: id, app)
+        let toggle = app.switches[id].firstMatch
+        revealDocumentItem(toggle, app)
+        flip(toggle)
+        XCTAssertTrue(wait("value == '0'", toggle))
+        dismissDocumentMenu(app)
+    }
+}
+
+/// Taps an alert button at its centre: on the iOS 27 simulator XCUITest computes no hit point for alert buttons
+/// ({-1, -1}), so a plain `tap()` lands nowhere and the alert stays open.
+@MainActor func tapAlertButton(_ identifier: String, _ app: XCUIApplication) {
+    let button = app.alerts.buttons[identifier].firstMatch
+    XCTAssertTrue(button.appears(timeout: 5), "no alert button \(identifier)")
+    let frame = button.frame
+    app.point(0, 0).withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
+    XCTAssertTrue(button.waitForNonExistence(timeout: 10), "the alert stayed open after \(identifier)")
 }

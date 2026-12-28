@@ -2,7 +2,7 @@ import MarginCore
 import SwiftUI
 
 /// Document search as a sidebar (ref 089/090): header, search field, Notes / Bookmarks selector, results list.
-/// Same search backend as `NotebookSearch` (the iOS top bar); results jump to the exact spot on the page.
+/// Results jump to the exact spot on the page.
 struct DocumentSearchSidebar: View {
     @Bindable var editor: EditorState
     let session: AppSession

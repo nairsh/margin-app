@@ -14,6 +14,8 @@ struct MEditMenu: View {
         var action: (() -> Void)? = nil
         /// Non-nil: the item is a menu (drawn as "›"), not a button.
         var menu: (() -> AnyView)? = nil
+        /// A menu with its title before a small arrow, not the "›" alone.
+        var showsTitle = false
     }
 
     let items: [Item]
@@ -41,10 +43,13 @@ struct MEditMenu: View {
     @ViewBuilder private func control(_ item: Item) -> some View {
         if let menu = item.menu {
             MMenu { menu() } label: {
-                Image(systemName: "chevron.forward")
-                    .font(.system(size: 13, weight: .semibold))
-                    .frame(width: 14)
-                    .modifier(MEditMenuLabel())
+                HStack(spacing: 4) {
+                    if item.showsTitle { Text(item.title).mText(.bodyMedium) }
+                    Image(systemName: item.showsTitle ? "chevron.down" : "chevron.forward")
+                        .font(.system(size: item.showsTitle ? 10 : 13, weight: .semibold))
+                        .frame(width: 14)
+                }
+                .modifier(MEditMenuLabel())
             }
             .buttonStyle(MPressStyle())
             .accessibilityLabel(item.title)

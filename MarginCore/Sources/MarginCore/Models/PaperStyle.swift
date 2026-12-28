@@ -10,6 +10,21 @@ public struct PageSize: Codable, Hashable, Sendable {
 
     public static let a4 = PageSize(width: 595.28, height: 841.89)
     public static let letter = PageSize(width: 612, height: 792)
+
+    /// Wider than tall. Setting it turns the page.
+    public var isLandscape: Bool {
+        get { width > height }
+        set { if newValue != isLandscape { self = PageSize(width: height, height: width) } }
+    }
+    /// The size as it is upright. Setting it keeps the page turned the way it is.
+    public var upright: PageSize {
+        get { PageSize(width: min(width, height), height: max(width, height)) }
+        set {
+            let landscape = isLandscape
+            self = newValue
+            isLandscape = landscape
+        }
+    }
 }
 
 /// Background template drawn under the ink.

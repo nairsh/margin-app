@@ -18,7 +18,22 @@ struct MActionBar: View {
     let items: [Item]
 
     var body: some View {
-        HStack(spacing: 4) {
+        // Six actions don't fit a phone: first closer together, then the symbols alone.
+        ViewThatFits(in: .horizontal) {
+            row(spacing: 4) { label($0, minWidth: 56, padding: 4) }
+            row(spacing: 0) { label($0, minWidth: 44, padding: 2) }
+            row(spacing: 0) { label($0, minWidth: 44, padding: 0, title: false) }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(DS.token.surfaceRaised, in: RoundedRectangle(cornerRadius: DS.radius.popover))
+        .overlay(RoundedRectangle(cornerRadius: DS.radius.popover).strokeBorder(DS.token.borderSubtle))
+        .mElevation(.popover)
+        .accessibilityElement(children: .contain)
+        .padding(.horizontal, 6)
+    }
+
+    private func row(spacing: CGFloat, @ViewBuilder label: @escaping (Item) -> some View) -> some View {
+        HStack(spacing: spacing) {
             ForEach(items) { item in
                 Group {
                     if let menu = item.menu {
@@ -33,25 +48,23 @@ struct MActionBar: View {
                 .accessibilityIdentifier("actionBar_\(item.id)")
             }
         }
-        .padding(.horizontal, 10).padding(.vertical, 6)
-        .background(DS.token.surfaceRaised, in: RoundedRectangle(cornerRadius: DS.radius.popover))
-        .overlay(RoundedRectangle(cornerRadius: DS.radius.popover).strokeBorder(DS.token.borderSubtle))
-        .mElevation(.popover)
-        .accessibilityElement(children: .contain)
     }
 
-    private func label(_ item: Item) -> some View {
-        let color = !item.enabled ? DS.token.textTertiary : item.destructive ? DS.token.accentRed : DS.token.textSecondary
+    private func label(_ item: Item, minWidth: CGFloat, padding: CGFloat, title: Bool = true) -> some View {
+        let color = !item.enabled ? DS.token.textTertiary : item.destructive ? DS.token.accentRed : DS.token.textPrimary
         return VStack(spacing: 3) {
             Image(systemName: item.symbol).font(.system(size: 18, weight: .regular)).frame(height: 22)
                 .accessibilityHidden(true)
             // The icon is hidden from VoiceOver; the caption stays visible but the label comes from `accessibilityLabel`.
-            Text(item.title).mText(.caption).lineLimit(1)
-                .accessibilityHidden(true)
+            if title {
+                Text(item.title).mText(.caption).lineLimit(1)
+                    .accessibilityHidden(true)
+            }
         }
         .foregroundStyle(color)
-        .frame(minWidth: 56, minHeight: 44)
-        .padding(.horizontal, 4)
+        .opacity(item.enabled ? 1 : disabledOpacity)
+        .frame(minWidth: minWidth, minHeight: 44)
+        .padding(.horizontal, padding)
         .contentShape(Rectangle())
     }
 }

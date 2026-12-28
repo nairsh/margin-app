@@ -16,6 +16,8 @@ struct NewMenu: Equatable {
 /// "+ New", or only the "+" where there is no room for the word.
 struct NewButton: View {
     var iconOnly = false
+    /// The "+" as the page's one blue button.
+    var filled = false
     /// Gets the button's place in the window.
     let press: (CGRect) -> Void
     @State private var frame = CGRect.zero
@@ -24,7 +26,9 @@ struct NewButton: View {
     var body: some View {
         Group {
             let button = Button("New", systemImage: "plus") { press(frame) }
-            if iconOnly {
+            if iconOnly && filled {
+                button.labelStyle(.iconOnly).buttonStyle(.mPrimary).fixedSize()
+            } else if iconOnly {
                 button.labelStyle(.iconOnly).buttonStyle(MToolButtonStyle(size: metrics.isMac ? .compact : .regular))
             } else {
                 button.buttonStyle(.mPrimary).fixedSize()
@@ -88,7 +92,7 @@ extension LibraryView {
             .onChange(of: proxy.size) { newMenu = nil }   // the button is somewhere else now
         }
         .ignoresSafeArea()
-        .onDisappear { newMenu = nil }   // the window went to the iPhone layout
+        .onDisappear { newMenu = nil }
     }
 
     private var newOptions: some View {
@@ -97,6 +101,9 @@ extension LibraryView {
             newRows
             ScrollView { newRows }
         }
+        #if os(macOS)
+        .mMenuKeys { newMenu = nil }
+        #endif
         .mPanel(cornerRadius: DS.radius.menu, elevation: .popover)
         .accessibilityElement(children: .contain).accessibilityIdentifier("newMenu").accessibilityLabel("New")
         .accessibilityAddTraits(.isModal)

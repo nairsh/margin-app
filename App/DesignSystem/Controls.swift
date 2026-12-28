@@ -1,5 +1,8 @@
 import MarginCore
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 // V3.5 base controls (phase 1 of docs/UI/implementation-plan.md). One view or style per Figma component set;
 // each carries its node id. Sizes are the Figma iPad values; Mac sizes come from the V3.5 Mac variants where
@@ -31,6 +34,8 @@ struct MToolButton: View {
     var command: CommandID? = nil
     /// State of a toggle command (e.g. Draw with Finger).
     var active = false
+    /// A small arrow in the corner: another tap opens options, as in the editor's toolbar (THE-130).
+    var showsOptions = false
     let action: () -> Void
     @Environment(\.mMetrics) private var metrics
 
@@ -39,8 +44,11 @@ struct MToolButton: View {
     }
 
     var body: some View {
-        Button(action: action) { icon }
+        Button(action: action) { icon.offset(x: showsOptions ? -4 : 0) }
             .buttonStyle(MToolButtonStyle(isActive: isActive, size: size ?? (metrics.isMac ? .compact : .regular)))
+            .overlay(alignment: .trailing) {
+                if showsOptions { MOptionsArrow() }
+            }
             .help(shortcut.map { "\(voiceOver) (\($0))" } ?? voiceOver)
             .accessibilityLabel(voiceOver)
             .accessibilityAddTraits(isActive ? .isSelected : [])
@@ -51,7 +59,7 @@ struct MToolButton: View {
     }
 
     @ViewBuilder private var icon: some View {
-        if let iconAsset { Image(iconAsset) } else { Image(systemName: symbol) }
+        if let iconAsset { Image(decorative: iconAsset) } else { Image(systemName: symbol) }
     }
 }
 
@@ -194,6 +202,8 @@ struct MSegmented<ID: Hashable>: View {
     /// Equal-width segments across the offered width (sidebars, panels). By default the control hugs its labels.
     var fillsWidth = false
     var compactTrack = false
+    /// What the pop-up at accessibility sizes says while no item is chosen.
+    var noneTitle = ""
     @Environment(\.mMetrics) private var metrics
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -209,7 +219,7 @@ struct MSegmented<ID: Hashable>: View {
     private var selectedItem: Item? { items.first { $0.id == selection } }
 
     private var segmentRow: some View {
-        let mac = metrics.isMac
+        let track = RoundedRectangle(cornerRadius: metrics.isMac ? 7 : 9)
         return HStack(spacing: 2) {
             ForEach(items) { item in
                 let selected = item.id == selection
@@ -228,7 +238,8 @@ struct MSegmented<ID: Hashable>: View {
             }
         }
         .padding(2)
-        .background(DS.token.controlActive, in: RoundedRectangle(cornerRadius: mac ? 7 : 9))
+        .background(DS.token.controlActive, in: track)
+        .mContrastEdge(track)
         .fixedSize(horizontal: !fillsWidth, vertical: true)
     }
 
@@ -244,7 +255,7 @@ struct MSegmented<ID: Hashable>: View {
         } label: {
             HStack(spacing: 6) {
                 if let symbol = selectedItem?.symbol { Image(systemName: symbol) }
-                Text(selectedItem?.title ?? "").mText(mac ? .macBodyEmphasised : .calloutMedium)
+                Text(selectedItem?.title ?? noneTitle).mText(mac ? .macBodyEmphasised : .calloutMedium)
                     .foregroundStyle(DS.token.textPrimary)
                 Image(systemName: "chevron.down").font(.system(size: mac ? 9 : 10, weight: .semibold))
                     .foregroundStyle(DS.token.textSecondary)
@@ -256,7 +267,7 @@ struct MSegmented<ID: Hashable>: View {
         }
         .buttonStyle(.plain)
         .fixedSize()
-        .accessibilityLabel(selectedItem?.title ?? "")
+        .accessibilityLabel(selectedItem?.title ?? noneTitle)
         .accessibilityIdentifier(selectedItem?.identifier ?? selectedItem?.title ?? "segmentedMenu")
     }
 }
@@ -320,6 +331,7 @@ struct MPopUpButton<MenuContent: View>: View {
     var body: some View {
         let mac = metrics.isMac
         let accessible = typeSize.isAccessibilitySize
+        let shape = RoundedRectangle(cornerRadius: mac ? 7 : 9)
         MMenu(content: menu) {
             HStack(spacing: 6) {
                 Text(title).mText(mac ? .macBody : .callout)
@@ -334,9 +346,9 @@ struct MPopUpButton<MenuContent: View>: View {
             .padding(.leading, mac ? 10 : 12).padding(.trailing, 8)
             .padding(.vertical, accessible ? 10 : 0)
             .frame(minHeight: mac ? 26 : 32)
-            .background(isFiltered ? DS.token.controlSelected : DS.token.controlActive,
-                        in: RoundedRectangle(cornerRadius: mac ? 7 : 9))
-            .mFocusRing(RoundedRectangle(cornerRadius: mac ? 7 : 9))
+            .background(isFiltered ? DS.token.controlSelected : DS.token.controlActive, in: shape)
+            .mContrastEdge(shape)
+            .mFocusRing(shape)
             .mHitOutset()
         }
         .buttonStyle(.plain).fixedSize(horizontal: false, vertical: true)   // a long folder name is cut short
@@ -446,6 +458,65 @@ struct MTagBadge: View {
     }
 }
 
+/// A tag by its name: a dot in its colour on a small `surface/raised` pill. One letter can mean several tags (UX-100).
+struct MTagPill: View {
+    let tag: Tag
+    var body: some View {
+        HStack(spacing: 4) {
+            Circle().fill(TagPalette.color(for: tag).swiftUIColor).frame(width: 7, height: 7)
+            Text(tag.name.count > 16 ? tag.name.prefix(15) + "…" : tag.name[...]).mText(.caption).foregroundStyle(DS.token.textPrimary).lineLimit(1)
+        }
+        .modifier(MPillLook())
+        .accessibilityElement(children: .ignore).accessibilityLabel("Tag \(tag.name)")
+    }
+}
+
+/// The first `limit` tags by name, then how many more.
+struct MTagPills: View {
+    let tags: [Tag]
+    let limit: Int
+    var body: some View {
+        if !tags.isEmpty {
+            HStack(spacing: 4) {
+                ForEach(tags.prefix(limit)) { MTagPill(tag: $0) }
+                if tags.count > limit {
+                    Text("+\(tags.count - limit)").mText(.caption).foregroundStyle(DS.token.textSecondary).fixedSize()
+                        .modifier(MPillLook())
+                        .accessibilityLabel("\(tags.count - limit) more tags")
+                }
+            }
+        }
+    }
+}
+
+private struct MPillLook: ViewModifier {
+    func body(content: Content) -> some View {
+        content.padding(.horizontal, 6).frame(minHeight: 20)
+            .background(DS.token.surfaceRaised, in: Capsule())
+            .overlay(Capsule().strokeBorder(DS.token.borderSubtle))
+    }
+}
+
+/// The folder a document is in, where a page shows documents of every folder.
+struct MFolderName: View {
+    let name: String
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "folder").imageScale(.small).accessibilityHidden(true)
+            Text(name).lineLimit(1)
+        }
+        .mText(.caption).foregroundStyle(DS.token.textSecondary)
+        .accessibilityElement(children: .ignore).accessibilityLabel("in \(name)")
+    }
+}
+
+/// The star of a favorite, the same filled one on cards, rows and tiles.
+struct MFavoriteStar: View {
+    var body: some View {
+        Image(systemName: "star.fill").imageScale(.small).mText(.caption).foregroundStyle(DS.workspace.star).accessibilityLabel("Favorite")
+    }
+}
+
 // MARK: - SearchField
 
 /// Figma: SearchField `81:4771`, `state` Default / Focused. 38 pt `surface/raised` field; focus draws a 2 pt
@@ -490,15 +561,18 @@ struct MSearchField: View {
                 .onSubmit(onSubmit)
                 .accessibilityLabel(prompt)
                 .accessibilityIdentifier(identifier ?? "searchField")
-                .onAppear { if autofocus { focused = true } }
-                .onChange(of: focusRequest) { _, _ in focused = true }
+                .onAppear { if autofocus { takeFocus() } }
+                .onChange(of: focusRequest) { _, _ in takeFocus() }
             if let count {
                 Text(count).mText(mac ? .macCaption : .caption).foregroundStyle(DS.token.textSecondary).monospacedDigit()
                     .lineLimit(1).fixedSize()
                     .accessibilityIdentifier(countIdentifier ?? "searchCount")
             }
-            if !text.isEmpty && !inlineFind {
-                Button { text = "" } label: {
+            if !text.isEmpty {
+                Button {
+                    text = ""
+                    if inlineFind { focused = true }
+                } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(DS.token.textTertiary)
                         .frame(width: 24, height: 24).contentShape(Rectangle())
                 }
@@ -509,10 +583,37 @@ struct MSearchField: View {
         .padding(.vertical, accessible ? 8 : 0)
         .frame(minHeight: mac ? 28 : inlineFind ? 32 : 38)
         .background(inlineFind || filled ? DS.token.controlActive : DS.token.surfaceRaised, in: shape)
+        .mContrastEdge(shape)
         .overlay { if focused && !inlineFind { shape.strokeBorder(DS.token.accentBlue, lineWidth: stroke.focusRingWidth) } }
         .contentShape(shape)
         .onTapGesture { focused = true }
     }
+
+    private func takeFocus() {
+        focused = true
+        #if os(iOS)
+        guard inlineFind else { return }
+        // The words of the last find are selected, so typing replaces them. (A Mac text field does that by itself.)
+        let kept = text
+        Task {
+            try? await Task.sleep(for: .milliseconds(60))
+            selectAll(kept)
+            // A menu that is still closing (Find in Document) takes the keyboard back.
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !focused else { return }
+            focused = true
+            try? await Task.sleep(for: .milliseconds(60))
+            selectAll(kept)
+        }
+        #endif
+    }
+
+    #if os(iOS)
+    private func selectAll(_ kept: String) {
+        guard focused, !kept.isEmpty, text == kept else { return }
+        UIApplication.shared.sendAction(#selector(UIResponderStandardEditActions.selectAll(_:)), to: nil, from: nil, for: nil)
+    }
+    #endif
 }
 
 // MARK: - Chip
@@ -593,8 +694,11 @@ struct MSheetHeader: View {
     /// Accessibility identifiers for the two buttons (UI tests). Empty = none.
     var cancelIdentifier = ""
     var confirmIdentifier = ""
+    /// Return presses the blue button. Off for a page with fields where Return ends the typing.
+    var confirmOnReturn = true
     @Environment(\.mMetrics) private var metrics
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.mPhoneLayout) private var phoneLayout
 
     var body: some View {
         let mac = metrics.isMac
@@ -611,9 +715,13 @@ struct MSheetHeader: View {
                 }
             } else {
                 HStack(spacing: 8) {
-                    cancelButton.frame(maxWidth: .infinity, alignment: .leading)
-                    titleBlock(mac: mac).layoutPriority(1)
-                    confirmButton.frame(maxWidth: .infinity, alignment: .trailing)
+                    // The stacks keep their half when a button is missing, so the title stays in the middle. A narrow sheet shortens
+                    // the title, not the buttons.
+                    HStack(spacing: 0) { cancelButton }.fixedSize(horizontal: phoneLayout, vertical: false)
+                        .frame(maxWidth: phoneLayout ? nil : .infinity, alignment: .leading)
+                    titleBlock(mac: mac).frame(maxWidth: phoneLayout ? .infinity : nil).layoutPriority(phoneLayout ? 0 : 1)
+                    HStack(spacing: 0) { confirmButton }.fixedSize(horizontal: phoneLayout, vertical: false)
+                        .frame(maxWidth: phoneLayout ? nil : .infinity, alignment: .trailing)
                 }
             }
         }
@@ -629,9 +737,16 @@ struct MSheetHeader: View {
 
     @ViewBuilder private var confirmButton: some View {
         if let confirm {
-            Button(confirmTitle, action: confirm).buttonStyle(.mPrimary)
-                .disabled(confirmDisabled).keyboardShortcut(.defaultAction)
-                .accessibilityIdentifier(confirmIdentifier)
+            if cancel == nil {
+                // Only closes the sheet, so it is plain text: a blue button in the sheet itself stays the only one.
+                Button(confirmTitle, action: confirm).buttonStyle(.mPlain)
+                    .disabled(confirmDisabled).keyboardShortcut(confirmOnReturn ? .defaultAction : .cancelAction)
+                    .accessibilityIdentifier(confirmIdentifier)
+            } else {
+                Button(confirmTitle, action: confirm).buttonStyle(.mPrimary)
+                    .disabled(confirmDisabled).keyboardShortcut(confirmOnReturn ? .defaultAction : nil)
+                    .accessibilityIdentifier(confirmIdentifier)
+            }
         }
     }
 
@@ -663,6 +778,42 @@ struct MSheet<Header: View, Content: View>: View {
             VStack(alignment: .leading, spacing: 12, content: content)
         }
         .padding(.top, 16).padding([.horizontal, .bottom], 24)
+    }
+}
+
+// MARK: - Small grids
+
+/// A few cells in equal columns, `cell` wide or sharing the width. For pop-ups and sheets: `LazyVGrid` takes its cells away
+/// as soon as one starts to close, so it fades out empty.
+struct EvenGrid: Layout {
+    let columns: Int
+    var cell: CGFloat?
+    let spacing: CGFloat
+
+    private func column(_ width: CGFloat?, _ subviews: Subviews) -> CGFloat {
+        if let cell { return cell }
+        if let width, width.isFinite { return max(0, (width - spacing * CGFloat(columns - 1)) / CGFloat(columns)) }
+        return subviews.map { $0.sizeThatFits(.unspecified).width }.max() ?? 0
+    }
+    private func rowHeights(_ column: CGFloat, _ subviews: Subviews) -> [CGFloat] {
+        stride(from: 0, to: subviews.count, by: columns).map { start in
+            subviews[start..<min(start + columns, subviews.count)].map { $0.sizeThatFits(.init(width: column, height: nil)).height }.max() ?? 0
+        }
+    }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let column = column(proposal.width, subviews), heights = rowHeights(column, subviews)
+        return CGSize(width: column * CGFloat(columns) + spacing * CGFloat(columns - 1), height: heights.reduce(0, +) + spacing * CGFloat(max(0, heights.count - 1)))
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let column = column(bounds.width, subviews), heights = rowHeights(column, subviews)
+        var y = bounds.minY
+        for (row, height) in heights.enumerated() {
+            for index in row * columns..<min((row + 1) * columns, subviews.count) {
+                let x = bounds.minX + CGFloat(index - row * columns) * (column + spacing) + column / 2
+                subviews[index].place(at: CGPoint(x: x, y: y + height / 2), anchor: .center, proposal: .init(width: column, height: height))
+            }
+            y += height + spacing
+        }
     }
 }
 
@@ -718,7 +869,7 @@ struct MToastItem {
     /// A repeated message is still a new toast: it is announced again and gets its full time.
     var id = UUID().uuidString
     let message: String
-    /// An action (Undo) doubles the time to answer; with VoiceOver or Switch Control on, it waits for an answer.
+    /// An action (Undo). With VoiceOver or Switch Control on, the toast waits for an answer.
     var actionTitle: String?
     var actionIdentifier = ""
     var action: () -> Void = {}
@@ -748,8 +899,7 @@ private struct ToastPresenter: ViewModifier {
 
     private var seconds: Double? {
         guard let item, !item.stays, !hovered else { return nil }
-        guard item.actionTitle != nil else { return 5 }
-        return voiceOver || switchControl ? nil : 10
+        return item.actionTitle != nil && (voiceOver || switchControl) ? nil : TestHooks.current.reset ? 15 : 5   // tests also take a picture first
     }
     private struct Timer: Equatable { let id: String?, seconds: Double? }
 
@@ -764,11 +914,11 @@ private struct ToastPresenter: ViewModifier {
                             .onHover { hovered = $0 }
                             .accessibilityIdentifier(item.identifier)
                             .padding(.bottom, bottom).padding(.horizontal, 24)
-                            .id(item.id)
-                            .transition(DS.motion.slide(.bottom))
+                            // It leaves by fading: sliding out, it went through the bar below it (UX-078).
+                            .transition(.asymmetric(insertion: DS.motion.slide(.bottom), removal: DS.motion.fade))   // a new message takes the old one's place: two would lie on each other
                     }
                 }
-                .animation(DS.motion.standard, value: item?.id)
+                .animation(DS.motion.standard, value: item == nil)
             }
             .task(id: Timer(id: item?.id, seconds: seconds)) {
                 guard let seconds else { return }

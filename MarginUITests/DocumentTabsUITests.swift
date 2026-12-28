@@ -37,6 +37,18 @@ final class DocumentTabsUITests: XCTestCase {
         shot("restored document tabs", app)
     }
 
+    /// The tab is drawn 36 pt high; a finger just above or below that still selects it.
+    func testATabTakesTouchesAt44Points() {
+        let app = launch()
+        let first = app.documentTab("Chemistry"), second = app.documentTab("Research Notes")
+        XCTAssertTrue(first.appears(timeout: 10) && second.appears(timeout: 5))
+        first.point(0.3, 0.5).withOffset(CGVector(dx: 0, dy: -20)).tap()
+        XCTAssertTrue(wait("isSelected == true", first), "20 pt above the middle")
+        second.point(0.3, 0.5).withOffset(CGVector(dx: 0, dy: 20)).tap()
+        XCTAssertTrue(wait("isSelected == true", second), "20 pt below the middle")
+        shot("tabs with room for a finger", app)
+    }
+
     /// THE-25: a trashed notebook leaves the screen at once and stays trashed, even though closing it saves the text
     /// box that was still open. What it saves and which tab is next: `TrashTests`, `TabsModelTests`.
     func testTrashingTheOpenNotebookOpensTheNextTabAndSaysWhy() {
@@ -134,9 +146,14 @@ final class DocumentTabsUITests: XCTestCase {
         XCTAssertTrue(inked.appears(timeout: 5))
         app.documentTab("Chemistry").tap()
         XCTAssertTrue(wait("isSelected == true", app.documentTab("Chemistry")))
+        // SwiftUI itself keeps the screen it took away last until the next touch, so go on working first.
+        XCTAssertTrue(empty.appears(timeout: 5))
+        waitStill(empty)
+        empty.drag(from: (0.3, 0.3), to: (0.6, 0.35))
+        XCTAssertTrue(inked.appears(timeout: 5))
         CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
             CFNotificationName("com.nairsh.margin.test.memoryWarning" as CFString), nil, nil, true)
-        XCTAssertTrue(wait("label == '1 editors'", editors), "only the tab on screen keeps its editor")
+        XCTAssertTrue(wait("label == '1 editors'", editors), "only the tab on screen keeps its editor. Now: \(editors.value ?? "")")
         XCTAssertEqual(tabTitles(app).count, 3)
         app.documentTab("Welcome to Margin").tap()
         XCTAssertTrue(wait("label == 'Page 2 of 3'", page))
@@ -145,6 +162,28 @@ final class DocumentTabsUITests: XCTestCase {
         XCTAssertTrue(waitFor { app.buttons["undoButton"].isEnabled })
         app.buttons["undoButton"].tap()
         XCTAssertTrue(waitFor { !inked.exists }, "undo still works")
+    }
+
+    /// An action chosen in a group of the "…" menu, two menus deep, must not keep the menu and the notebook behind it.
+    func testAMenuGroupLetsItsNotebookGo() {
+        XCUIDevice.shared.orientation = .portrait
+        let app = launchApp(Seed.tabs + ["-MarginMemoryWarningTest", "YES"])
+        let editors = app.staticTexts["liveEditorCount"]
+        XCTAssertTrue(wait("label == '3 editors'", editors))
+        tapMoreItem("zoomMenu", app)
+        app.buttons["zoomPreset100"].waitAndTap()
+        XCTAssertTrue(app.element("documentMoreMenu").waitForNonExistence(timeout: 5))
+        app.documentTab("Chemistry").tap()
+        XCTAssertTrue(wait("isSelected == true", app.documentTab("Chemistry")))
+        // As above: SwiftUI itself keeps the screen it took away last until the next touch. A menu that holds its notebook does so for good.
+        let inked = app.pageCanvas(where: "value BEGINSWITH '1 elements'"), empty = app.pageCanvas(where: "value BEGINSWITH '0 elements'")
+        XCTAssertTrue(empty.appears(timeout: 5))
+        waitStill(empty)
+        empty.drag(from: (0.3, 0.3), to: (0.6, 0.35))
+        XCTAssertTrue(inked.appears(timeout: 5))
+        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+            CFNotificationName("com.nairsh.margin.test.memoryWarning" as CFString), nil, nil, true)
+        XCTAssertTrue(wait("label == '1 editors'", editors), "only the tab on screen keeps its editor. Now: \(editors.value ?? "")")
     }
 
     func testDarkEditorTabsAndTemplatePicker() {
@@ -166,19 +205,21 @@ final class DocumentTabsUITests: XCTestCase {
     }
 }
 
-/// A narrow iPad window (compact width): no tabs, the page navigator in a sheet. Its own class keeps the window size
+/// A narrow iPad window: the tabs scroll and the overflow lists them all, the page navigator comes in a sheet. Its own class keeps the window size
 /// out of others.
 @MainActor
 final class NarrowWindowNavigationUITests: XCTestCase {
-    func testNarrowWindowHidesTabsAndShowsNavigatorSheet() {
+    func testNarrowWindowSwitchesTabsAndShowsNavigatorSheet() {
         // The seed turns the sidebar on; in compact width that would open the sheet at launch.
         let app = launchApp(Seed.tabs + ["-MarginOutlineTest", "YES", "-MarginShowPages", "NO"])
         narrowWindow(app)
-        XCTAssertFalse(app.documentTab("Welcome to Margin").exists, "tabs cost too much height in a narrow window")
+        XCTAssertTrue(app.documentTab("Welcome to Margin").isHittable, "the open document's tab")
         shot("narrow editor")
-        app.buttons["editorMoreButton"].tap()
-        XCTAssertTrue(app.buttons["switchNotebookMenu"].appears(timeout: 5), "no tab bar, so the menu switches notebooks")
-        app.buttons["bookmarkPageButton"].tap()
+        chooseInOverflow("Chemistry", app)
+        XCTAssertTrue(wait("isSelected == true", app.documentTab("Chemistry")), "the overflow switches documents")
+        chooseInOverflow("Welcome to Margin", app)
+        XCTAssertTrue(wait("isSelected == true", app.documentTab("Welcome to Margin")))
+        tapMoreItem("bookmarkPageButton", app)
         tapMoreItem("pageSidebarButton", app)
         XCTAssertTrue(app.buttons["Outline"].appears(timeout: 5))
         app.buttons["Bookmarks"].tap()
@@ -188,7 +229,16 @@ final class NarrowWindowNavigationUITests: XCTestCase {
         app.buttons["outline_Results"].waitAndTap()
         XCTAssertTrue(wait("label == 'Page 2 of 4'", app.staticTexts["currentPageLabel"]))
         tapHome(app)
-        XCTAssertTrue(app.buttons["libraryMoreButton"].appears(timeout: 10)) // the iPhone layout's library
+        XCTAssertTrue(app.buttons["librarySearchButton"].appears(timeout: 10))
         shot("narrow library")
+    }
+
+    /// Not `tapMenuItem`: the document's own tab, scrolled out of the row, has the same name.
+    private func chooseInOverflow(_ title: String, _ app: XCUIApplication) {
+        app.buttons["tabOverflowButton"].tap()
+        let item = app.button(where: "label == %@ AND NOT identifier BEGINSWITH 'documentTab_'", title)
+        XCTAssertTrue(item.appears(timeout: 5), title)
+        waitStill(item)
+        item.tap()
     }
 }

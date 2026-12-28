@@ -1,28 +1,24 @@
 import MarginCore
 import SwiftUI
 
-/// Shared by new notebooks, page insertion and changes to selected pages.
+/// The papers for a new page and for changing chosen pages, on iOS.
 struct TemplateGrid: View {
     @Environment(\.mStroke) private var stroke
     @Binding var paper: PaperStyle
     @Binding var size: PageSize
-    var allowsSize = true
+    let allowsSize: Bool
     /// A paper of the user's own is chosen instead (`OwnTemplatesRow`).
-    var own: Binding<PaperTemplate?> = .constant(nil)
-    /// False where the caller shows the colour row itself (the Mac new-notebook form).
-    var showsColour = true
+    let own: Binding<PaperTemplate?>
     var body: some View {
         VStack(alignment: .leading, spacing: DS.space.lg) {
-            if showsColour {
-                DSGroupedCard {
-                    ViewThatFits(in: .horizontal) {
-                        HStack { Text("Paper color"); Spacer(); PaperColourSwatches(paper: $paper) }
-                        VStack(alignment: .leading) { Text("Paper color"); PaperColourSwatches(paper: $paper) }
-                    }.mText(.callout).padding(.horizontal, DS.space.md).frame(minHeight: DS.metric.popoverRow)
-                }
+            DSGroupedCard {
+                ViewThatFits(in: .horizontal) {
+                    HStack { Text("Paper color"); Spacer(); PaperColourSwatches(paper: $paper) }
+                    VStack(alignment: .leading) { Text("Paper color"); PaperColourSwatches(paper: $paper) }
+                }.mText(.callout).padding(.horizontal, DS.space.md).frame(minHeight: DS.metric.popoverRow)
             }
             if allowsSize {
-                Picker("Page size", selection: $size) { Text("A4").tag(PageSize.a4); Text("Letter").tag(PageSize.letter) }
+                Picker("Page size", selection: $size.upright) { Text("A4").tag(PageSize.a4); Text("Letter").tag(PageSize.letter) }
                     .pickerStyle(.segmented).accessibilityIdentifier("paperSizePicker")
             } else {
                 Text("Page sizes and existing content stay in place.").mText(.caption).foregroundStyle(DS.token.textSecondary)
@@ -55,7 +51,7 @@ struct ChangeTemplateView: View {
     var title = "Change template"
     var body: some View {
         let first = editor.document.notebook.pages.first { pageIDs.contains($0.id) }
-        TemplatePicker(title: title, allowsSize: false, apply: { paper, _ in
+        TemplatePicker(title: title, allowsSize: false, apply: { paper, _, _ in
             editor.commitAndChange { try editor.document.setPaper(paper, forPages: pageIDs) }
         }, paper: first?.paper ?? .blank, size: first?.size ?? .a4)
     }
@@ -85,13 +81,11 @@ struct DocumentTemplateSheet: View {
 struct PaperColourSwatches: View {
     @Environment(\.mStroke) private var stroke
     @Binding var paper: PaperStyle
-    private let colors: [ColorRGBA] = [.white, .init(r: 255, g: 249, b: 225), .init(r: 35, g: 39, b: 47)]
     var body: some View {
         HStack(spacing: DS.space.xs) {
-            ForEach(Array(colors.enumerated()), id: \.offset) { index, color in
-                DSColourSwatch(color: color.swiftUIColor, label: ["White paper", "Cream paper", "Dark paper"][index], selected: paper.backgroundColor == color) {
-                    paper.backgroundColor = color
-                    paper.lineColor = index == 2 ? .init(r: 100, g: 110, b: 125) : .ruleBlue
+            ForEach(Array(PaperColour.allCases.enumerated()), id: \.offset) { index, colour in
+                DSColourSwatch(color: colour.background.swiftUIColor, label: "\(colour.title) paper", selected: paper.colour == colour) {
+                    paper.select(colour)
                 }.overlay(Circle().strokeBorder(DS.token.borderSeparator, lineWidth: stroke.hairlineWidth).padding(DS.metric.swatchInset)).accessibilityIdentifier("paperColor\(index)")
             }
         }
@@ -124,17 +118,14 @@ struct PaperPreview: View {
 
 #if os(macOS)
 /// Mac template sheet content (ref 086): a preview with its name beside the Size and Color rows, then the template shelf.
-/// Same bindings and identifiers as `TemplateGrid`, which the new-notebook sheet and iOS keep.
+/// Same bindings and identifiers as iOS's `TemplateGrid`.
 private struct TemplateSheetBody: View {
     @Environment(\.mStroke) private var stroke
     @Binding var paper: PaperStyle
     @Binding var size: PageSize
     var allowsSize: Bool
     var own: Binding<PaperTemplate?>
-    private let colours: [(name: String, color: ColorRGBA, line: ColorRGBA)] = [
-        ("White", .white, .ruleBlue), ("Cream", .init(r: 255, g: 249, b: 225), .ruleBlue), ("Dark", .init(r: 35, g: 39, b: 47), .init(r: 100, g: 110, b: 125)),
-    ]
-    private var colourName: String { colours.first { $0.color == paper.backgroundColor }?.name ?? "Custom" }
+    private var colourName: String { paper.colour?.title ?? "Custom" }
     private func name(_ pattern: PaperStyle.Pattern) -> String { NewDocumentOptions.name(of: pattern) }
 
     var body: some View {
@@ -150,9 +141,9 @@ private struct TemplateSheetBody: View {
                     caps("Paper Templates")
                     DSGroupedCard {
                         if allowsSize {
-                            row("Size", value: size == .letter ? "Letter" : "A4") {
-                                Button("A4") { size = .a4 }
-                                Button("Letter") { size = .letter }
+                            row("Size", value: size.upright == .letter ? "Letter" : size.upright == .a4 ? "A4" : "As Before") {
+                                Button("A4") { size.upright = .a4 }
+                                Button("Letter") { size.upright = .letter }
                             }.accessibilityIdentifier("paperSizePicker")
                         } else {
                             HStack { Text("Size").foregroundStyle(DS.token.textSecondary); Spacer(); Text("Unchanged") }
@@ -160,8 +151,8 @@ private struct TemplateSheetBody: View {
                         }
                         DSSeparator().padding(.horizontal, DS.space.md)
                         row("Color", value: colourName) {
-                            ForEach(Array(colours.enumerated()), id: \.offset) { index, item in
-                                Button(item.name) { paper.backgroundColor = item.color; paper.lineColor = item.line }.accessibilityIdentifier("paperColor\(index)")
+                            ForEach(Array(PaperColour.allCases.enumerated()), id: \.offset) { index, colour in
+                                Button(colour.title) { paper.select(colour) }.accessibilityIdentifier("paperColor\(index)")
                             }
                         }
                     }
@@ -212,66 +203,63 @@ private struct TemplateSheetBody: View {
 
 struct TemplatePicker: View {
     let title: String
+    /// "Add" for a new page, "Apply" for one that is there.
+    var confirmTitle = "Apply"
     let allowsSize: Bool
-    let apply: (PaperStyle, PageSize) -> Bool
+    /// The last value: at the end of the notebook.
+    let apply: (PaperStyle, PageSize, Bool) -> Bool
     /// Set for a new page: the user's own papers can be chosen too. Not for changing a page, whose size and PDF stay.
     var templates: PaperTemplates?
-    var applyOwn: (PaperTemplate) -> Void = { _ in }
+    var applyOwn: (PaperTemplate, Bool) -> Void = { _, _ in }
+    /// A new page's place: after this page number, or at the end. nil: that is the same place, so there is no choice.
+    var afterPage: Int?
+    @State private var atEnd = false
     @State private var own: PaperTemplate?
     @Environment(\.dismiss) private var dismiss
     @State var paper: PaperStyle
     @State var size: PageSize
-    #if os(macOS)
-    /// 27 pt circular header button (ref 086 frames [348,131,27,27]).
-    private func circularButton(_ symbol: String, label: String, confirm: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: DS.metric.smallGlyph, weight: .semibold))
-                .foregroundStyle(confirm ? DS.token.textOnAccent : DS.token.textPrimary)
-                .frame(width: DS.metric.smallToolbar.width, height: DS.metric.smallToolbar.width)
-                .background(Circle().fill(confirm ? DS.token.accentFill : DS.token.controlActive)).contentShape(Circle())
-        }.buttonStyle(.plain).dsTooltip(label).accessibilityLabel(label)
-    }
-    #endif
     private func confirm() {
-        if let own { applyOwn(own); dismiss() } else if apply(paper, size) { dismiss() }
+        if let own { applyOwn(own, atEnd); dismiss() } else if apply(paper, size, atEnd) { dismiss() }
+    }
+    private var place: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let afterPage {
+                row("Insert") {
+                    MSegmented(items: [.init(id: false, title: "After Page \(afterPage)", identifier: "newPagePlace_after"),
+                                       .init(id: true, title: "At End", identifier: "newPagePlace_end")], selection: $atEnd)
+                }
+            }
+            // A paper of the user's own has its shape already.
+            row("Orientation") {
+                MSegmented(items: [.init(id: false, title: "Portrait", identifier: "newPageOrientation_portrait"),
+                                   .init(id: true, title: "Landscape", identifier: "newPageOrientation_landscape")], selection: $size.isLandscape)
+            }
+            .disabled(own != nil).opacity(own == nil ? 1 : DS.metric.disabledOpacity)
+        }
+    }
+    private func row<Control: View>(_ title: String, @ViewBuilder control: () -> Control) -> some View {
+        HStack(spacing: 8) {
+            Text(title).mText(.body).accessibilityHidden(true)
+            Spacer(minLength: 8)
+            control().accessibilityLabel(title)
+        }
     }
     var body: some View {
-        #if os(macOS)
-        // Template sheet (ref 086): circular cancel / confirm around a centred title.
-        VStack(spacing: 0) {
-            HStack {
-                circularButton("xmark", label: "Cancel") { dismiss() }
-                Spacer()
-                Text(title).mText(.headlineSmall)
-                Spacer()
-                circularButton("checkmark", label: "Apply", confirm: true) { confirm() }
-                    .accessibilityIdentifier("applyTemplateButton")
-            }.padding(.horizontal, DS.space.md).frame(height: DS.metric.header)
-            DSSeparator()
-            ScrollView {
-                VStack(alignment: .leading, spacing: DS.space.xl) {
-                    TemplateSheetBody(paper: $paper, size: $size, allowsSize: allowsSize, own: $own)
-                    if let templates { OwnTemplatesRow(templates: templates, selected: $own) }
-                }.padding(DS.space.xl)
-            }
-        }.foregroundStyle(DS.token.textPrimary).background(DS.token.surfaceWindow)
-            .frame(width: DS.metric.sheet.width, height: DS.metric.sheet.height)
-        #else
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    TemplateGrid(paper: $paper, size: $size, allowsSize: allowsSize, own: $own)
-                    if let templates { OwnTemplatesRow(templates: templates, selected: $own) }
-                }.padding(24)
-            }
-                .navigationTitle(title)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Apply") { confirm() }.accessibilityIdentifier("applyTemplateButton")
-                    }
-                }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                if allowsSize { place }
+                #if os(macOS)
+                TemplateSheetBody(paper: $paper, size: $size, allowsSize: allowsSize, own: $own)
+                #else
+                TemplateGrid(paper: $paper, size: $size, allowsSize: allowsSize, own: $own)
+                #endif
+                if let templates { OwnTemplatesRow(templates: templates, selected: $own) }
+            }.padding(24)
         }
+        .foregroundStyle(DS.token.textPrimary)
+        .mSheetPage(title, cancel: { dismiss() }, confirmTitle: confirmTitle, confirm: confirm, confirmIdentifier: "applyTemplateButton")
+        #if os(macOS)
+        .frame(width: DS.metric.sheet.width, height: DS.metric.sheet.height)
         #endif
     }
 }

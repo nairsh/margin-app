@@ -200,15 +200,28 @@ enum Layout {
 
     private struct VersionProbe: Decodable { var formatVersion: Int }
 
-    /// Checks the version before decoding, so a file of another version is refused rather than misread.
-    static func readNotebook(_ package: URL) throws -> Notebook {
+    /// A file of another version is refused rather than misread.
+    static func readNotebook(_ package: URL) throws -> Notebook { try readNotebook(package, as: Notebook.self, version: \.formatVersion) }
+
+    /// notebook.json without what only an open notebook needs: a good part of the file, and most of the time to read it.
+    struct PageList: Decodable {
+        struct Page: Decodable { let id: UUID, bookmark: String? }
+        let formatVersion: Int
+        let pages: [Page]
+    }
+    static func readPageList(_ package: URL) throws -> PageList { try readNotebook(package, as: PageList.self, version: \.formatVersion) }
+
+    private static func readNotebook<T: Decodable>(_ package: URL, as type: T.Type, version: (T) -> Int) throws -> T {
         let url = notebookFile(package)
         guard let data = try readIfExists(url) else { throw CocoaError(.fileReadNoSuchFile, userInfo: [NSURLErrorKey: url]) }
-        let version = try decodeVersion(VersionProbe.self, data, from: url).formatVersion
-        guard version == Notebook.currentFormatVersion else {
-            throw StorageError.unsupportedFormatVersion(found: version, supported: Notebook.currentFormatVersion)
+        // Nearly every file is a good one of this version: only another one is parsed twice, to tell newer from damaged.
+        let read = try? JSONDecoder().decode(type, from: data)
+        let found = try read.map(version) ?? decodeVersion(VersionProbe.self, data, from: url).formatVersion
+        guard found == Notebook.currentFormatVersion else {
+            throw StorageError.unsupportedFormatVersion(found: found, supported: Notebook.currentFormatVersion)
         }
-        return try decode(Notebook.self, data, from: url)
+        guard let read else { throw StorageError.corruptFile(url) }
+        return read
     }
 }
 
@@ -368,7 +381,7 @@ public final class LibraryStore {
     /// Packages that couldn't be read (corrupt or from a newer app). Never modified or deleted.
     internal(set) var unreadableNotebookIDs: [UUID] = []
     /// What the library says about them. nil = every notebook could be read.
-    public var unreadableNotice: String? { Self.unreadableNotice(damagedNotebookIDs.union(unreadableNotebookIDs).count) }
+    public var unreadableNotice: String? { Self.unreadableNotice(unreadableIDs.count) }
     nonisolated static func unreadableNotice(_ count: Int) -> String? {
         switch count {
         case 0: nil
@@ -382,6 +395,8 @@ public final class LibraryStore {
     public internal(set) var damagedNotebookIDs: Set<UUID> = []
     /// Why folders and tags can't be shown or changed. nil = library.json was read (or there is none yet).
     public internal(set) var libraryProblem: LibraryProblem?
+    /// `load` listed every notebook and failed only because of `libraryProblem`, which has its own message.
+    public private(set) var stoppedOnlyAtLibraryFile = false
     /// True after `load()` read the index without rebuilding. Exposed for tests and diagnostics.
     private(set) var lastLoadUsedIndex = false
     @ObservationIgnored var libraryLoaded = false
@@ -477,6 +492,7 @@ public final class LibraryStore {
         trashSightings = nil
 
         libraryLoaded = false
+        stoppedOnlyAtLibraryFile = false
         library = LibraryFile()
         libraryProblem = nil
         damagedNotebookIDs = []
@@ -514,7 +530,7 @@ public final class LibraryStore {
         }
         contentVersion &+= 1
         finishInterruptedPurges(packageIDs)
-        if let libraryError { throw libraryError }
+        if let libraryError { stoppedOnlyAtLibraryFile = true; throw libraryError }
     }
 
     var libraryURL: URL { rootURL.appending(path: "library.json") }
@@ -660,11 +676,13 @@ public final class LibraryStore {
         paper: PaperStyle = .blank,
         pageSize: PageSize = .a4,
         coverColor: ColorRGBA,
-        folderID: Folder.ID? = nil
+        folderID: Folder.ID? = nil,
+        createdAt: Date = .now
     ) throws -> NotebookSummary {
-        var notebook = Notebook(title: title, defaultPageSize: pageSize, defaultPaper: paper, coverColor: coverColor)
+        var notebook = Notebook(title: title, defaultPageSize: pageSize, defaultPaper: paper, coverColor: coverColor, createdAt: createdAt)
         if let folderID { notebook.folderIDs = [folderID] }
         notebook.addPage()
+        notebook.modifiedAt = createdAt
         sync.didCreate(&notebook)
         try sync.persist()
         let package = Layout.package(rootURL, notebook.id)
@@ -786,9 +804,14 @@ public final class LibraryStore {
     /// Thumbnail-only read: never opens a document, updates recency, or writes a cache.
     /// Call from a worker. Open editors should render their in-memory content instead.
     nonisolated public static func firstPageSnapshot(rootURL: URL, notebookID: UUID) throws -> (page: PageInfo, content: PageContent)? {
+        try pageSnapshot(nil, rootURL: rootURL, notebookID: notebookID)
+    }
+
+    /// The same for any page, as it was last saved; nil when the page is gone. No `pageID`: the first page.
+    nonisolated public static func pageSnapshot(_ pageID: UUID?, rootURL: URL, notebookID: UUID) throws -> (page: PageInfo, content: PageContent)? {
         let package = Layout.package(rootURL, notebookID)
         let notebook = try Layout.readNotebook(package)
-        guard let page = notebook.pages.first else { return nil }
+        guard let page = pageID == nil ? notebook.pages.first : notebook.pages.first(where: { $0.id == pageID }) else { return nil }
         return (page, try NotebookDocument.readContent(at: Layout.pageFile(package, page.id), pageID: page.id))
     }
 
@@ -802,8 +825,9 @@ public final class LibraryStore {
         if let firstError { throw firstError }
     }
 
+    /// "Date Modified" is about the pages: a new name doesn't move an old notebook to the top (UX-087).
     public func renameNotebook(_ id: UUID, to title: String) throws {
-        try updateNotebook(id) { $0.title = title; $0.modifiedAt = .now }
+        try updateNotebook(id) { $0.title = title }
     }
 
     public func setFavorite(_ id: UUID, _ isFavorite: Bool) throws {
@@ -878,8 +902,9 @@ public final class LibraryStore {
     // MARK: Folders
 
     /// Independent copy of live pages and their assets, recordings and flashcards (with their schedules).
-    /// Page/element/recording/card ids and sync history are new. `recovering` (a purge met work its purger never
-    /// saw, ADR-015): trashed pages come too, after the live ones, and every page keeps its tags, links and bookmark.
+    /// Page/element/link/recording/card ids and sync history are new. Every page keeps its tags, links and bookmark; links
+    /// within the notebook go to the copy's pages. `recovering` (a purge met work its purger never saw, ADR-015):
+    /// trashed pages come too, after the live ones.
     /// An asset file that is missing is skipped then, so it can't hold the purge forever.
     @discardableResult
     public func duplicateNotebook(_ id: UUID, title: String? = nil, recovering: Bool = false) throws -> NotebookSummary {
@@ -891,9 +916,18 @@ public final class LibraryStore {
         copy.tagIDs = original.tagIDs
         let pages = original.pages + (recovering ? original.sync?.trashedPages ?? [] : [])
         for page in pages {
-            var info = PageInfo(size: page.size, paper: page.paper, pdfBacking: page.pdfBacking)
-            if recovering { info.tagIDs = page.tagIDs; info.links = page.links; info.bookmark = page.bookmark }
+            var info = NotebookDocument.copyInfo(page)
+            info.bookmark = page.bookmark
             copy.insertPage(info)
+        }
+        let pageIDs = Dictionary(zip(pages.map(\.id), copy.pages.map(\.id)), uniquingKeysWith: { a, _ in a })
+        for var page in copy.pages where !page.links.isEmpty {
+            for i in page.links.indices where page.links[i].target.notebookID == id {
+                let target = page.links[i].target
+                if let to = target.pageID, pageIDs[to] == nil { continue }   // a page in the original's trash
+                page.links[i].target = LinkTarget(notebookID: copy.id, pageID: target.pageID.flatMap { pageIDs[$0] }, rect: target.rect)
+            }
+            copy.updatePage(page)
         }
         let staging = Layout.staging(rootURL, ".duplicate-", copy.id)
         do {
@@ -938,12 +972,11 @@ public final class LibraryStore {
             doc.trimCache(keeping: [])
             // Live recordings and cards come along with new ids. Strokes keep `startedAt`, so replay still lines up.
             let recordings = RecordingState.live(audio).map { r in
-                RecordingState(recording: AudioRecording(assetID: r.assetID, startedAt: r.startedAt, duration: r.duration))
+                RecordingState(recording: AudioRecording(assetID: r.assetID, startedAt: r.startedAt, duration: r.duration, pauses: r.pauses ?? [], title: r.title))
             }
             for r in recordings where copiedAssets.insert(r.recording.assetID).inserted {
                 try copyAsset(r.recording.assetID)
             }
-            let pageIDs = Dictionary(zip(pages.map(\.id), copy.pages.map(\.id)), uniquingKeysWith: { a, _ in a })
             let cards = CardState.live(deck).map { old -> CardState in
                 let from = old.card.source.flatMap { s in pageIDs[s.pageID].map { CardSource(pageID: $0, rect: s.rect) } }
                 var state = CardState(card: Card(front: old.card.front, back: old.card.back, source: from,
