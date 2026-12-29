@@ -44,6 +44,7 @@ struct LibraryView: View {
     @State var gettingStartedClosed = Prefs.gettingStartedClosed.value
     /// The ⌘K Quick Open palette (M9) is showing.
     @State var quickOpenShown = false
+    @State var quickOpenKey = HeldKeyToggle()
     /// R4 recent searches, as `RecentSearches` JSON.
     @AppStorage(Prefs.recentSearches) var recentSearchesData
     /// Library type filter: "all", "pdf" or "notes".

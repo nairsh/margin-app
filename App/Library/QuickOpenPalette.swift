@@ -15,7 +15,7 @@ enum QuickOpenRow: Identifiable {
 }
 
 extension LibraryView {
-    func toggleQuickOpen() { quickOpenShown.toggle() }
+    func toggleQuickOpen() { quickOpenShown = quickOpenKey.press(shown: quickOpenShown) }
 
     /// The ⌘K palette over the whole workspace (library or editor), with a dim backdrop that closes it.
     @ViewBuilder var quickOpenOverlay: some View {

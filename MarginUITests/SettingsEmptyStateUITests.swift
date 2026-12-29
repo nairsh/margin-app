@@ -81,7 +81,7 @@ final class SettingsEmptyStateUITests: XCTestCase {
             rows.allElementsBoundByIndex.sorted { $0.frame.minY < $1.frame.minY }.map { String($0.identifier.dropFirst("sidebarItem_".count)) }
         }
         func drag(_ name: String, onto target: String, _ y: CGFloat, gives expected: [String]) {
-            row(name).point(0.2, 0.5).press(forDuration: 0.6, thenDragTo: row(target).point(0.2, y), withVelocity: .slow, thenHoldForDuration: 0.5)
+            row(name).point(0.2, 0.5).press(forDuration: 1, thenDragTo: row(target).point(0.2, y), withVelocity: .slow, thenHoldForDuration: 0.5)
             XCTAssertTrue(waitFor { order() == expected }, "\(name) onto \(target): \(order())")
         }
         XCTAssertTrue(row("trash").appears(timeout: 5))

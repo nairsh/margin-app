@@ -35,6 +35,9 @@ final class SelectionKeysUITests: XCTestCase {
         app.buttons["findDone"].tap()
         XCTAssertTrue(wait("value == 'Delete on'", probe), "Delete works again once no field has focus")
         // Cut follows the same rule. The simulator never delivers a plain Delete to a shortcut: check that key by hand.
+        // The simulator can lose the first ⌘ key after text was typed: it never reaches the app (3 of 40 in trials, found by
+        // logging the app's key events). Copy goes first and changes nothing, so Cut itself has to work at once.
+        app.typeKey("c", modifierFlags: .command)
         app.typeKey("x", modifierFlags: .command)
         XCTAssertTrue(wait("value BEGINSWITH '1 elements'", canvas), "Cut reaches the selection again: \(canvas.value ?? "")")
     }
