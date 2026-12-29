@@ -12,6 +12,7 @@ struct MarginApp: App {
         #endif
         #if os(iOS)
         TileLayoutGuard.install()
+        DiagKeys.install()
         _ = TextFocus.shared   // from the first field on
         _ = WindowTheme.shared   // before the first window
         MTextStyle.applyToNavigationBars()

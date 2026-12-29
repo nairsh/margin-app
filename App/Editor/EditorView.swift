@@ -1453,7 +1453,7 @@ struct EditorView: View {
             #if os(iOS)
             Button("Delete selection") { editor.deleteSelection() }.keyboardShortcut(.delete, modifiers: []).disabled(!keys.reachSelection)
             Button("Copy") { editor.clipboard = editor.selection }.keyboardShortcut("c", modifiers: .command).disabled(!keys.reachSelection)
-            Button("Cut") { editor.cutSelection() }.keyboardShortcut("x", modifiers: .command).disabled(!keys.reachSelection)
+            Button("Cut") { DiagKeys.add("cut"); editor.cutSelection() }.keyboardShortcut("x", modifiers: .command).disabled(!keys.reachSelection)
             Button("Paste") {
                 if let id = currentPageID { editor.pasteFromClipboard(into: id, in: session) }
             }.keyboardShortcut("v", modifiers: .command).disabled(!keys.reachPage)
