@@ -25,8 +25,17 @@ import Testing
         try made.save()
         let doc = try freshStore(store.rootURL).openNotebook(made.notebook.id)
 
-        let slow = Task { try await doc.loadContent(for: page) }
-        await Task.yield()                    // the read starts
+        // On a busy machine the read can already be answered when `yield` returns: then it was not slow, so start again.
+        var slow: Task<PageContent, Error>, answered = false
+        repeat {
+            doc.trimCache(keeping: [])
+            answered = false
+            slow = Task {
+                defer { answered = true }
+                return try await doc.loadContent(for: page)
+            }
+            await Task.yield()                // the read starts
+        } while answered
         keepBusy(0.3)                         // and ends, but its answer waits for the main actor
         try doc.apply(.add([second]), to: page)
         try doc.save()
