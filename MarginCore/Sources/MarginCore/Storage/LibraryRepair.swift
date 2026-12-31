@@ -80,6 +80,39 @@ public struct UnreadableNotebook: Equatable, Identifiable, Sendable {
     }
 }
 
+/// What one Repair covers, and the question before it: the folders and tags, damaged notebooks, or both.
+public struct RepairOffer: Equatable, Sendable {
+    public let library: Bool
+    public let notebooks: [UnreadableNotebook]
+
+    public init(library: Bool, notebooks: [UnreadableNotebook]) {
+        self.library = library
+        self.notebooks = notebooks
+    }
+
+    public var isEmpty: Bool { !library && notebooks.isEmpty }
+
+    public var title: String {
+        let name = notebooks.count == 1 ? notebooks[0].title.map { "“\($0)”" } : nil
+        let count = notebooks.count == 1 ? "1 notebook" : "\(notebooks.count) notebooks"
+        if library { return notebooks.isEmpty ? "Repair your folders and tags?" : "Repair your folders, tags and \(name ?? count)?" }
+        return "Repair \(name ?? (notebooks.count == 1 ? "this notebook" : count))?"
+    }
+
+    public var message: String {
+        if notebooks.isEmpty {
+            return "Margin rebuilds them from what it can still read and from your notebooks. Some names may be lost. Your notebooks aren't changed, and the damaged file is kept."
+        }
+        let names = notebooks.count > 1 ? UnreadableNotebook.names(notebooks).joined(separator: "\n") + "\n\n" : ""
+        if library {
+            return names + "Margin rebuilds them from what it can still read. Some names, page order or sizes may be lost, and deleted pages may come back. The damaged files are kept, and so are pages that can't be read."
+        }
+        return names + (notebooks.count == 1
+            ? "Margin rebuilds the notebook from its pages. Page order, sizes or the title may be lost, and deleted pages may come back. The damaged file is kept, and so are pages that can't be read."
+            : "Margin rebuilds each notebook from its pages. Page order, sizes or titles may be lost, and deleted pages may come back. The damaged files are kept, and so are pages that can't be read.")
+    }
+}
+
 extension LibraryStore {
     /// Part of the library is there but couldn't be read: an empty page must not look like an empty library.
     public var isPartlyUnreadable: Bool { libraryProblem != nil || !unreadableIDs.isEmpty }

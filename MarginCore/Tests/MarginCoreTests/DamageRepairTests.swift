@@ -77,6 +77,23 @@ import Testing
         #expect(UnreadableNotebook.names([UnreadableNotebook(id: UUID(), title: nil, changedAt: nil, isRepairable: false)]) == ["A notebook without a name"])
     }
 
+    @Test func oneQuestionCoversEverythingThatIsDamaged() {
+        func offer(_ library: Bool, _ titles: String?...) -> RepairOffer {
+            RepairOffer(library: library, notebooks: titles.map { UnreadableNotebook(id: UUID(), title: $0, changedAt: nil, isRepairable: true) })
+        }
+        #expect(offer(false).isEmpty && !offer(true).isEmpty && !offer(false, "A").isEmpty)
+        #expect(offer(true).title == "Repair your folders and tags?")
+        #expect(offer(false, "A").title == "Repair “A”?")
+        #expect(offer(false, nil).title == "Repair this notebook?")
+        #expect(offer(false, "A", nil).title == "Repair 2 notebooks?")
+        #expect(offer(true, "A").title == "Repair your folders, tags and “A”?")
+        #expect(offer(true, nil).title == "Repair your folders, tags and 1 notebook?")
+        #expect(offer(true, "A", "B").title == "Repair your folders, tags and 2 notebooks?")
+        #expect(offer(true, "A", "B").message.hasPrefix("“A”\n“B”\n\n"))
+        #expect(offer(true).message.contains("Your notebooks aren't changed"))
+        #expect(!offer(true, "A").message.contains("aren't changed"), "a notebook is rebuilt too")
+    }
+
     // MARK: Library
 
     /// Notebooks in a folder, in a subfolder and at the top level, with a tag on a notebook and one on a page.
