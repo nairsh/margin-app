@@ -1,62 +1,50 @@
 import MarginCore
 import SwiftUI
 
-/// Library messages for a damaged library.json or notebook.json, with a Repair button (ADR-032). Nothing is repaired
-/// before the person confirms. A file that can't be read right now, or that a newer Margin wrote, gets the message only.
-/// Each notebook is named: "1 notebook couldn't be read" leaves people guessing which one.
+/// One library message for a damaged library.json, damaged notebooks or both, with one Repair button (ADR-032, THE-160).
+/// Nothing is repaired before the person confirms. A file that can't be read right now, or that a newer Margin wrote,
+/// gets the message only. Each notebook is named: "1 notebook couldn't be read" leaves people guessing which one.
 struct RepairBanner: View {
     let session: AppSession
-    @State private var confirmsLibrary = false
-    @State private var confirmsNotebooks = false
+    @State private var confirms = false
     @State private var unreadable: [UnreadableNotebook] = []
 
-    private var damaged: [UUID] { session.library.damagedNotebookIDs.sorted { $0.uuidString < $1.uuidString } }
+    private var library: LibraryStore { session.library }
 
     var body: some View {
-        if let problem = session.library.libraryProblem {
-            MBanner(kind: .warning, symbol: "exclamationmark.triangle", message: problem.message,
-                    actionTitle: problem == .damaged ? "Repair…" : nil, actionIdentifier: "repairLibraryButton",
-                    action: { confirmsLibrary = true })
-                .confirmationDialog("Repair your folders and tags?", isPresented: $confirmsLibrary, titleVisibility: .visible) {
-                    Button("Repair") { repairLibrary() }
+        if library.isPartlyUnreadable {
+            let offer = RepairOffer(library: library.libraryProblem == .damaged, notebooks: unreadable.filter(\.isRepairable))
+            MBanner(kind: .warning, symbol: "exclamationmark.triangle", message: message,
+                    actionTitle: offer.isEmpty ? nil : "Repair…", actionIdentifier: "repairLibraryButton",
+                    action: { confirms = true })
+                .confirmationDialog(offer.title, isPresented: $confirms, titleVisibility: .visible) {
+                    Button("Repair") { repair(offer) }
                     Button("Cancel", role: .cancel) {}
                 } message: {
-                    Text("Margin rebuilds them from what it can still read and from your notebooks. Some names may be lost. Your notebooks aren't changed, and the damaged file is kept.")
+                    Text(offer.message)
                 }
-        }
-        if let notice = session.library.unreadableNotice {
-            MBanner(kind: .warning, symbol: "exclamationmark.triangle", message: ([notice] + UnreadableNotebook.names(unreadable)).joined(separator: "\n"),
-                    actionTitle: damaged.isEmpty ? nil : "Repair…", actionIdentifier: "repairNotebooksButton",
-                    action: { confirmsNotebooks = true })
-                .confirmationDialog(notebooksTitle, isPresented: $confirmsNotebooks, titleVisibility: .visible) {
-                    Button("Repair") { repairNotebooks() }
-                    Button("Cancel", role: .cancel) {}
-                } message: {
-                    Text((damaged.count > 1 ? UnreadableNotebook.names(unreadable.filter(\.isRepairable)).joined(separator: "\n") + "\n\n" : "")
-                         + "Margin rebuilds the notebook from its pages. Page order, sizes or the title may be lost, and deleted pages may come back. The damaged file is kept, and so are pages that can't be read.")
-                }
-                .onChange(of: session.library.unreadableIDs, initial: true) { unreadable = session.library.unreadableNotebooks() }
+                .onChange(of: [library.unreadableIDs, library.damagedNotebookIDs], initial: true) { unreadable = library.unreadableNotebooks() }
         }
     }
 
-    private var notebooksTitle: String {
-        guard damaged.count == 1 else { return "Repair \(damaged.count) notebooks?" }
-        return unreadable.first { $0.id == damaged[0] }?.title.map { "Repair “\($0)”?" } ?? "Repair this notebook?"
+    private var message: String {
+        ([library.libraryProblem?.message, library.unreadableNotice].compactMap(\.self) + UnreadableNotebook.names(unreadable)).joined(separator: "\n")
     }
 
-    private func repairLibrary() {
-        session.perform {
-            let repair = try session.library.repairLibrary()
-            session.load()   // the first load stopped at the damaged file
-            session.tellLibrary(repair.message)
+    /// What can't be repaired doesn't stop the rest. The library goes first: its repair looks up which folders and tags the
+    /// damaged notebooks use. The notebooks are those the person agreed to: loading forgets damage found by opening one.
+    private func repair(_ offer: RepairOffer) {
+        var told: [String] = []
+        if offer.library {
+            session.perform {
+                told.append(try library.repairLibrary().message)
+                session.load()   // the first load stopped at the damaged file
+            }
         }
-    }
-
-    /// One that can't be repaired doesn't stop the others.
-    private func repairNotebooks() {
         var repairs: [NotebookRepair] = []
-        for id in damaged { session.perform { repairs.append(try session.library.repairNotebook(id)) } }
-        if !repairs.isEmpty { session.tellLibrary(NotebookRepair.message(repairs)) }
+        for notebook in offer.notebooks { session.perform { repairs.append(try library.repairNotebook(notebook.id)) } }
+        if !repairs.isEmpty { told.append(NotebookRepair.message(repairs)) }
+        if !told.isEmpty { session.tellLibrary(told.joined(separator: " ")) }
     }
 }
 
